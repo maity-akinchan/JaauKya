@@ -38,6 +38,8 @@ fun art(index: Int) = listOf(
 fun JaauKya(
     initialTripId: String = "",
     initialTab: Int = 0,
+    initialHomeTab: Int = 0,
+    openNewTripOnStart: Boolean = false,
     openFamilyDeckOnStart: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -54,10 +56,10 @@ fun JaauKya(
 
     var selectedTripId by rememberSaveable { mutableStateOf(initialTripId) }
     var selectedRegionCode by rememberSaveable { mutableStateOf("") }
-    var homeTab by rememberSaveable { mutableIntStateOf(0) } // 0: Trips, 1: Explore, 2: Community, 3: Profile
+    var homeTab by rememberSaveable { mutableIntStateOf(initialHomeTab) } // 0: Trips, 1: Explore, 2: Community, 3: Profile
     var activeTab by rememberSaveable { mutableIntStateOf(initialTab) }
 
-    var editingTrip by rememberSaveable { mutableStateOf(false) }
+    var editingTrip by rememberSaveable { mutableStateOf(openNewTripOnStart) }
     var showAccountSheet by rememberSaveable { mutableStateOf(false) }
     var awsSession by remember { mutableStateOf(aws.currentSession()) }
     var syncNotice by remember { mutableStateOf("") }
@@ -349,10 +351,11 @@ fun JaauKya(
                                     session = awsSession,
                                     statusNotice = syncNotice,
                                     onSaveProfile = ::saveUserProfile,
-                                    onAddCircleContact = { name, email, relation, role ->
+                                    onAddCircleContact = { name, email, phone, relation, role ->
                                         val localContact = CircleContact(
                                             displayName = name,
                                             email = email,
+                                            phone = phone,
                                             relation = relation,
                                             role = role,
                                         )
@@ -364,7 +367,9 @@ fun JaauKya(
                                                 aws.addCircleContact(name, email, relation, role)
                                                     .onSuccess { remote ->
                                                         val synced = updated.map {
-                                                            if (it.connectionId == localContact.connectionId) remote else it
+                                                            if (it.connectionId == localContact.connectionId) {
+                                                                remote.copy(phone = phone)
+                                                            } else it
                                                         }
                                                         circle = synced
                                                         profileStore.saveCircle(synced)

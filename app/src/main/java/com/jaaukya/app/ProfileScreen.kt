@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,12 +27,13 @@ fun ProfileScreen(
     session: AwsSession?,
     statusNotice: String,
     onSaveProfile: (UserProfile) -> Unit,
-    onAddCircleContact: (displayName: String, email: String?, relation: String, role: String) -> Unit,
+    onAddCircleContact: (displayName: String, email: String?, phone: String?, relation: String, role: String) -> Unit,
     onRemoveCircleContact: (String) -> Unit,
     onOpenAccountDialog: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var editingProfile by rememberSaveable { mutableStateOf(false) }
     var displayName by rememberSaveable(profile.displayName) { mutableStateOf(profile.displayName.ifBlank { "Traveler" }) }
     var homeCity by rememberSaveable(profile.homeCity) { mutableStateOf(profile.homeCity) }
@@ -43,9 +45,16 @@ fun ProfileScreen(
     var showAddContact by rememberSaveable { mutableStateOf(false) }
     var newContactName by rememberSaveable { mutableStateOf("") }
     var newContactEmail by rememberSaveable { mutableStateOf("") }
+    var newContactPhone by rememberSaveable { mutableStateOf("") }
     var newContactRelation by rememberSaveable { mutableStateOf("friend") }
     var newContactRole by rememberSaveable { mutableStateOf("traveler") }
     var contactError by rememberSaveable { mutableStateOf("") }
+
+    val pickCircleContact = rememberContactPicker { picked ->
+        newContactName = picked.displayName
+        newContactPhone = picked.phone.orEmpty()
+        contactError = ""
+    }
 
     val selectedRegion = regions.firstOrNull { it.code == homeRegionCode }
 
@@ -198,11 +207,19 @@ fun ProfileScreen(
                             Text(
                                 listOfNotNull(
                                     contact.relation.replaceFirstChar { it.uppercase() },
-                                    contact.email,
+                                    contact.phone ?: contact.email,
                                 ).joinToString(" · "),
                                 fontSize = 11.sp,
                                 color = JaauKyaColors.Muted,
                             )
+                        }
+                        if (!contact.phone.isNullOrBlank()) {
+                            IconButton(onClick = { AndroidIntegrations.openDialer(context, contact.phone) }) {
+                                Icon(Icons.Rounded.Call, "Call ${contact.displayName}", tint = JaauKyaColors.Coral, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(onClick = { AndroidIntegrations.openSms(context, contact.phone, "Hi from Jaau Kya?!") }) {
+                                Icon(Icons.Rounded.Sms, "Message ${contact.displayName}", tint = JaauKyaColors.Charcoal, modifier = Modifier.size(19.dp))
+                            }
                         }
                         IconButton(onClick = { onRemoveCircleContact(contact.connectionId) }) {
                             Icon(Icons.Rounded.DeleteOutline, "Remove ${contact.displayName}", tint = JaauKyaColors.Muted)
@@ -309,20 +326,37 @@ fun ProfileScreen(
                     onAddCircleContact(
                         newContactName.trim(),
                         newContactEmail.trim().takeIf { it.isNotBlank() },
+                        newContactPhone.trim().takeIf { it.isNotBlank() },
                         newContactRelation,
                         newContactRole,
                     )
                     newContactName = ""
                     newContactEmail = ""
+                    newContactPhone = ""
                     contactError = ""
                     showAddContact = false
                 }
             },
         ) {
+            CoralPillButton(
+                text = "Pick from contacts",
+                leadingIcon = Icons.Rounded.Contacts,
+                soft = true,
+                onClick = pickCircleContact,
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(
                 value = newContactName,
                 onValueChange = { newContactName = it.take(80); contactError = "" },
                 label = { Text("Name") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = newContactPhone,
+                onValueChange = { newContactPhone = it.take(24) },
+                label = { Text("Phone (optional)") },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),

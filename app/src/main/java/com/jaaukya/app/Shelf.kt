@@ -20,7 +20,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -459,6 +462,8 @@ fun TripDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     var showGroupEditor by rememberSaveable(trip.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val answered = trip.tasks.size - trip.open.size
     val perPerson = trip.cost.shares.firstOrNull()?.let { money(it) } ?: "Add quotes"
     val coordinator = trip.people.firstOrNull()?.name ?: "You"
@@ -644,9 +649,68 @@ fun TripDetailScreen(
             CoralPillButton(
                 text = "Show my family",
                 leadingIcon = Icons.Rounded.Favorite,
-                onClick = { onNavigateTab(3) },
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onNavigateTab(3)
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            // Native Android actions: Maps, Calendar & Share
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconTagPill(
+                    icon = Icons.Rounded.Map,
+                    label = "Maps",
+                    onClick = {
+                        AndroidIntegrations.openInMaps(
+                            context = context,
+                            label = trip.destination.ifBlank { trip.title },
+                            coordinates = region?.centroid,
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                IconTagPill(
+                    icon = Icons.Rounded.Event,
+                    label = "Calendar",
+                    onClick = {
+                        AndroidIntegrations.addToCalendar(
+                            context = context,
+                            title = "${trip.title} Trip",
+                            location = trip.destination.ifBlank { trip.title },
+                            description = listOf(
+                                listOf(trip.origin, trip.destination).filter(String::isNotBlank).joinToString(" → "),
+                                trip.dates,
+                                trip.reason,
+                            ).filter(String::isNotBlank).joinToString("\n"),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                IconTagPill(
+                    icon = Icons.Rounded.Share,
+                    label = "Share",
+                    onClick = {
+                        val summary = buildString {
+                            append(trip.title)
+                            val route = listOf(trip.origin, trip.destination).filter(String::isNotBlank).joinToString(" → ")
+                            if (route.isNotBlank()) append(" ($route)")
+                            if (trip.dates.isNotBlank()) append("\nDates: ${trip.dates}")
+                            append("\nEst. $perPerson · $answered/${trip.tasks.size} checks answered")
+                        }
+                        AndroidIntegrations.shareSpotOrTrip(
+                            context = context,
+                            text = summary,
+                            localPhotoPath = trip.heroPhotoUrl,
+                            chooserTitle = "Share trip",
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -786,6 +850,16 @@ private fun GroupEditor(t: Trip, close: () -> Unit, save: (Trip) -> Unit) {
     var people by remember { mutableStateOf(t.members) }
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
+    val launchContactPicker = rememberContactPicker { picked ->
+        if (people.none { it.name.equals(picked.displayName, ignoreCase = true) }) {
+            people = people + Member(picked.displayName)
+            error = ""
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        } else {
+            error = "${picked.displayName} is already added"
+        }
+    }
     fun append(): Boolean {
         val v = name.trim()
         if (v.isEmpty() || people.any { it.name.equals(v, true) }) {
@@ -837,6 +911,13 @@ private fun GroupEditor(t: Trip, close: () -> Unit, save: (Trip) -> Unit) {
                     Icon(Icons.Rounded.Add, "Add friend", tint = JaauKyaColors.Coral)
                 }
             },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        CoralPillButton(
+            text = "Pick from contacts",
+            soft = true,
+            leadingIcon = Icons.Rounded.Contacts,
+            onClick = launchContactPicker,
             modifier = Modifier.fillMaxWidth(),
         )
         if (error.isNotEmpty()) Text(error, color = JaauKyaColors.StatusAmber, fontSize = 12.sp)

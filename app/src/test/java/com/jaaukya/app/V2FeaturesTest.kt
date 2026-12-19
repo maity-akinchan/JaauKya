@@ -1,6 +1,11 @@
 package com.jaaukya.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.CalendarContract
+import android.provider.ContactsContract
+import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.network.ConsumerApiException
@@ -11,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -270,5 +276,74 @@ class V2FeaturesTest {
         ).first { it.id == customSpot.id }
         assertFalse(afterOff.highlightedByUser == true)
         assertEquals(0, afterOff.highlightCount)
+    }
+
+    @Test
+    fun androidIntegrationsBuildPrivacyFirstIntents() {
+        val pickIntent = AndroidIntegrations.buildPickContactIntent()
+        assertEquals(Intent.ACTION_PICK, pickIntent.action)
+        assertEquals(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE, pickIntent.type)
+
+        val dialIntent = AndroidIntegrations.buildDialIntent("+91 9876543210")
+        assertEquals(Intent.ACTION_DIAL, dialIntent.action)
+        assertTrue(dialIntent.dataString.orEmpty().startsWith("tel:"))
+
+        val smsIntent = AndroidIntegrations.buildSmsIntent("+91 9876543210", "Reached hotel!")
+        assertEquals(Intent.ACTION_SENDTO, smsIntent.action)
+        assertTrue(smsIntent.dataString.orEmpty().startsWith("smsto:"))
+        assertEquals("Reached hotel!", smsIntent.getStringExtra("sms_body"))
+
+        val mapsWithCoords = AndroidIntegrations.buildMapsIntent("Solang Valley", Coordinates(32.316, 77.157))
+        assertEquals(Intent.ACTION_VIEW, mapsWithCoords.action)
+        assertTrue(mapsWithCoords.dataString.orEmpty().startsWith("geo:32.316,77.157"))
+
+        val mapsFallback = AndroidIntegrations.buildMapsIntent("Manali")
+        assertEquals(Intent.ACTION_VIEW, mapsFallback.action)
+        assertEquals("geo:0,0?q=Manali", mapsFallback.dataString)
+
+        val calendarIntent = AndroidIntegrations.buildCalendarEventIntent(
+            title = "Manali Trip",
+            location = "Manali",
+            description = "26-28 Dec",
+        )
+        assertEquals(Intent.ACTION_INSERT, calendarIntent.action)
+        assertEquals(CalendarContract.Events.CONTENT_URI, calendarIntent.data)
+        assertEquals("Manali Trip", calendarIntent.getStringExtra(CalendarContract.Events.TITLE))
+        assertEquals("Manali", calendarIntent.getStringExtra(CalendarContract.Events.EVENT_LOCATION))
+        assertEquals("26-28 Dec", calendarIntent.getStringExtra(CalendarContract.Events.DESCRIPTION))
+
+        val textShare = AndroidIntegrations.buildShareIntent(context, "Check out Solang Valley")
+        assertEquals(Intent.ACTION_SEND, textShare.action)
+        assertEquals("text/plain", textShare.type)
+        assertEquals("Check out Solang Valley", textShare.getStringExtra(Intent.EXTRA_TEXT))
+
+        val photosDir = File(context.filesDir, "photos").apply { mkdirs() }
+        val photoFile = File(photosDir, "test_spot.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        try {
+            val photoShare = AndroidIntegrations.buildShareIntent(context, "Photo caption", photoFile.absolutePath)
+            assertEquals(Intent.ACTION_SEND, photoShare.action)
+            assertEquals("image/*", photoShare.type)
+            assertEquals("Photo caption", photoShare.getStringExtra(Intent.EXTRA_TEXT))
+            assertNotNull(IntentCompat.getParcelableExtra(photoShare, Intent.EXTRA_STREAM, Uri::class.java))
+            assertTrue((photoShare.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+        } finally {
+            photoFile.delete()
+        }
+    }
+
+    @Test
+    fun circleContactPhonePersistsLocally() {
+        val store = LocalProfileStore(context)
+        val contact = CircleContact(
+            connectionId = "c-mum-phone",
+            displayName = "Maa",
+            relation = "parent",
+            phone = "+91 9811122233",
+        )
+        store.saveCircle(listOf(contact))
+        val loaded = store.loadCircle()
+        assertEquals(1, loaded.size)
+        assertEquals("Maa", loaded.first().displayName)
+        assertEquals("+91 9811122233", loaded.first().phone)
     }
 }

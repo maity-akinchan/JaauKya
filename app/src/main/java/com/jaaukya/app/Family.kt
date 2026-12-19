@@ -247,6 +247,13 @@ fun Family(
                 val message = "${value.trim()} · ${now()}"
                 update(t.copy(checkIns = t.checkIns + message))
                 val nextIso = if (scheduleReminder) Instant.now().plus(2, ChronoUnit.HOURS).toString() else null
+                if (scheduleReminder) {
+                    AndroidIntegrations.postCheckInNotification(
+                        context = context,
+                        title = "Check-in reminder set",
+                        body = "Remember to send an update home about ${t.title} in 2 hours.",
+                    )
+                }
                 scope.launch {
                     aws.postQuickUpdate(t.id, value.trim(), if (scheduleReminder) "away" else "custom", nextIso)
                 }

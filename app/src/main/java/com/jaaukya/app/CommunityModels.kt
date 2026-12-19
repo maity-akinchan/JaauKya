@@ -73,6 +73,7 @@ data class CircleContact(
     val ownerSub: String = "guest-local",
     val displayName: String,
     val email: String? = null,
+    val phone: String? = null,
     val contactSub: String? = null,
     val relation: String = "friend",
     val role: String = "traveler",

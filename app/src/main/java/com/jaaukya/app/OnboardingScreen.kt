@@ -14,7 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,6 +46,18 @@ fun OnboardingScreen(
     var contactName by rememberSaveable { mutableStateOf("") }
     var contactRelation by rememberSaveable { mutableStateOf("friend") }
     var showRegionPicker by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val pickContact = rememberContactPicker { picked ->
+        if (circle.none { it.displayName.equals(picked.displayName, ignoreCase = true) }) {
+            circle = circle + CircleContact(
+                displayName = picked.displayName,
+                phone = picked.phone,
+                relation = contactRelation,
+                role = if (contactRelation == "parent" || contactRelation == "guardian") "parent" else "traveler",
+            )
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
 
     val selectedRegion = regions.firstOrNull { it.code == homeRegionCode } ?: regions.firstOrNull()
 
@@ -158,6 +172,7 @@ fun OnboardingScreen(
                     onRemoveContact = { id ->
                         circle = circle.filterNot { it.connectionId == id }
                     },
+                    onPickFromContacts = pickContact,
                 )
             }
         }
@@ -424,6 +439,7 @@ private fun CircleStep(
     onSelectRelation: (String) -> Unit,
     onAddContact: () -> Unit,
     onRemoveContact: (String) -> Unit,
+    onPickFromContacts: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -442,6 +458,12 @@ private fun CircleStep(
             text = "Optional — add family or friends now, or later.",
             fontSize = 14.sp,
             color = JaauKyaColors.Muted,
+        )
+        CoralPillButton(
+            text = "Pick from contacts",
+            leadingIcon = Icons.Rounded.Contacts,
+            soft = true,
+            onClick = onPickFromContacts,
         )
         Panel(containerColor = JaauKyaColors.PastelCream) {
             Row(

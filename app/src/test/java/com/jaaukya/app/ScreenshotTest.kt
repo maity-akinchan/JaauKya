@@ -49,6 +49,7 @@ class ScreenshotTest {
 
         compose.onNodeWithText("Continue").performClick()
         compose.onNodeWithText("Your circle").assertIsDisplayed()
+        snap("onboarding_circle.png")
 
         compose.onNodeWithText("Start exploring").performClick()
 
@@ -98,6 +99,9 @@ class ScreenshotTest {
         compose.onNodeWithText("Andhra Pradesh").performClick()
         compose.onNodeWithText("Amaravati", substring = true).assertIsDisplayed()
         snap("region_detail.png")
+
+        compose.onNodeWithText("Spots", substring = true).performClick()
+        snap("region_spots.png")
 
         // 8. Community Hub Screen
         compose.onNodeWithContentDescription("Back to Explore").performClick()

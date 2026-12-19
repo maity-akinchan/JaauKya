@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_trip"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_trip_short"
+        android:shortcutLongLabel="@string/shortcut_new_trip_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jaaukya.app"
+            android:targetClass="com.jaaukya.app.MainActivity">
+            <extra android:name="jaaukya_shortcut" android:value="new_trip" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="explore_india"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_explore_short"
+        android:shortcutLongLabel="@string/shortcut_explore_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jaaukya.app"
+            android:targetClass="com.jaaukya.app.MainActivity">
+            <extra android:name="jaaukya_shortcut" android:value="explore" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="community"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_community_short"
+        android:shortcutLongLabel="@string/shortcut_community_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jaaukya.app"
+            android:targetClass="com.jaaukya.app.MainActivity">
+            <extra android:name="jaaukya_shortcut" android:value="community" />
+        </intent>
+    </shortcut>
+</shortcuts>

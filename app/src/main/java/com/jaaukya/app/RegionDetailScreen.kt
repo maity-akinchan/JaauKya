@@ -17,7 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -360,6 +362,22 @@ fun RegionDetailScreen(
                             Text(event.venue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Muted)
                             Spacer(Modifier.height(4.dp))
                             Text(event.summary, fontSize = 13.sp, color = JaauKyaColors.Charcoal)
+                            Spacer(Modifier.height(10.dp))
+                            CoralPillButton(
+                                text = "Add to calendar",
+                                soft = true,
+                                leadingIcon = Icons.Rounded.Event,
+                                onClick = {
+                                    AndroidIntegrations.addToCalendar(
+                                        context = context,
+                                        title = event.title,
+                                        location = listOf(event.venue, region.name)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(", "),
+                                        description = "${event.dateLabel}\n${event.summary}",
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -428,6 +446,8 @@ private fun SpotCard(
     onRate: (Int) -> Unit,
     onToggleHighlight: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     Panel(containerColor = JaauKyaColors.Canvas) {
         if (spot.photoUrls.isNotEmpty()) {
             AsyncLocalOrRemoteImage(
@@ -491,16 +511,63 @@ private fun SpotCard(
                         tint = if (filled) JaauKyaColors.SunYellow else JaauKyaColors.Muted,
                         modifier = Modifier
                             .size(24.dp)
-                            .clickable { onRate(stars) },
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRate(stars)
+                            },
                     )
                 }
             }
             Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = {
+                    AndroidIntegrations.openInMaps(
+                        context = context,
+                        label = listOf(spot.name, spot.city).filter { it.isNotBlank() }.joinToString(", "),
+                        coordinates = spot.coordinates,
+                    )
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Map,
+                    contentDescription = "Open ${spot.name} in Maps",
+                    tint = JaauKyaColors.Muted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(
+                onClick = {
+                    val shareText = buildString {
+                        append(spot.name)
+                        if (spot.city.isNotBlank()) append(" (${spot.city})")
+                        append("\n${spot.summary}")
+                    }
+                    AndroidIntegrations.shareSpotOrTrip(
+                        context = context,
+                        text = shareText,
+                        localPhotoPath = spot.photoUrls.firstOrNull(),
+                        chooserTitle = "Share spot",
+                    )
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = "Share ${spot.name}",
+                    tint = JaauKyaColors.Muted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
             CoralPillButton(
-                text = if (spot.highlightedByUser == true) "Highlighted (${spot.highlightCount})" else "Highlight (${spot.highlightCount})",
+                text = if (spot.highlightedByUser == true) "Saved (${spot.highlightCount})" else "Save (${spot.highlightCount})",
                 soft = spot.highlightedByUser != true,
                 leadingIcon = Icons.Rounded.Bookmark,
-                onClick = onToggleHighlight,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleHighlight()
+                },
             )
         }
     }
