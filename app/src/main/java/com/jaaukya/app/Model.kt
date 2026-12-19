@@ -1,0 +1,426 @@
+package com.jaaukya.app
+
+import android.content.Context
+import java.math.BigDecimal
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private fun newId() = UUID.randomUUID().toString()
+fun now(): String = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
+
+/** All prices and shares are integer paise. */
+fun money(paise: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "IN")).run {
+    minimumFractionDigits = if (paise % 100L == 0L) 0 else 2
+    format(BigDecimal.valueOf(paise, 2))
+}
+
+val priceUnits = listOf("Per person", "Per room/night", "Per room", "Per night", "Group")
+val items = listOf("Stay", "Return", "Outing", "Group", "Budget", "Plan", "Pickup", "Occupancy", "Personal")
+
+@Serializable
+data class Member(val name: String, val going: Boolean = true, val consent: Boolean = false)
+
+@Serializable
+data class Stop(val day: Int, val time: String, val title: String)
+
+@Serializable
+data class Price(
+    val label: String,
+    val amount: Long?,
+    val unit: String = "Per person",
+    val date: String = "",
+    val link: String = "",
+    val item: String = "Other",
+    val party: Int = 0,
+    val scope: List<String> = emptyList()
+)
+
+@Serializable
+data class Plan(
+    val name: String = "Option A",
+    val stay: String = "",
+    val rooms: Int = 1,
+    val nights: Int = 1,
+    val bus: String = "",
+    val departure: String = "",
+    val outing: String = "",
+    val backup: String = "",
+    val itinerary: List<Stop> = emptyList(),
+    val prices: List<Price> = emptyList(),
+    val end: String = "",
+    val transfer: Int = 45,
+    val buffer: Int = 30
+) {
+    private fun minutes(value: String): Int? {
+        val match = Regex("""([01]?\d|2[0-3]):([0-5]\d)""").matchEntire(value.trim()) ?: return null
+        return match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
+    }
+
+    private val cutoff: Int? get() = minutes(departure)?.minus(transfer)?.minus(buffer)
+    val shortBy: Int? get() {
+        val finish = minutes(end) ?: return null
+        return (finish - (cutoff ?: return null)).coerceAtLeast(0)
+    }
+    val latestEnd: String get() {
+        val limit = cutoff ?: return ""
+        val time = Math.floorMod(limit, 1440)
+        return "%02d:%02d".format(Locale.ROOT, time / 60, time % 60) +
+            if (limit < 0) " the previous day" else ""
+    }
+}
+
+@Serializable
+data class Answer(
+    val text: String,
+    val source: String,
+    val date: String,
+    val result: String,
+    val expiry: String,
+    val owner: String,
+    val scope: List<String>
+)
+
+@Serializable
+data class Task(
+    val question: String,
+    val item: String = "Stay",
+    val owner: String = "",
+    val due: String = "",
+    val required: Boolean = true,
+    val visible: Boolean = true,
+    val answers: List<Answer> = emptyList(),
+    val id: String = newId(),
+    val frozenStatus: String? = null
+) {
+    val answer: Answer? get() = answers.lastOrNull()
+}
+
+@Serializable
+data class Feedback(val item: String, val text: String, val date: String = now(), val action: String = "Ask")
+
+@Serializable
+data class Version(
+    val number: Int,
+    val recipient: String,
+    val note: String,
+    val promise: String,
+    val date: String,
+    val trip: Trip,
+    val feedback: List<Feedback> = emptyList(),
+    val revoked: Boolean = false,
+    val costs: Boolean = true
+)
+
+data class Cost(val total: Long, val shares: List<Long>, val missing: List<String>)
+data class Diff(val changed: List<String>, val again: List<String>, val still: List<String>)
+
+@Serializable
+data class Trip(
+    val title: String = "",
+    val origin: String = "",
+    val destination: String = "",
+    val dates: String = "",
+    val budget: Long = 0,
+    val reason: String = "",
+    val art: Int = 0,
+    val members: List<Member> = listOf(Member("You", consent = true)),
+    val options: List<Plan> = listOf(Plan()),
+    val selected: Int = 0,
+    val tasks: List<Task> = emptyList(),
+    val versions: List<Version> = emptyList(),
+    val checkIns: List<String> = emptyList(),
+    val id: String = newId(),
+    val revision: Int = 0
+) {
+    val plan: Plan get() = options[selected]
+    val people: List<Member> get() = members.filter { it.going }
+    val open: List<Task> get() = tasks.filter { status(it) != "Answered" }
+
+    fun choose(index: Int): Trip = if (index in options.indices) copy(selected = index) else this
+
+    /** The snapshot of input values is part of the record, so switching back restores matching work. */
+    private fun facts(item: String, p: Plan = plan): List<String> {
+        val location = listOf(destination, dates)
+        val room = location + p.stay
+        val ride = location + listOf(origin, p.bus, p.departure)
+        val occupancy = room + listOf(p.rooms.toString(), p.nights.toString(), people.size.toString())
+        return when (item) {
+            "Stay" -> room
+            "Return" -> ride
+            "Pickup" -> room + ride + listOf(p.transfer.toString(), p.buffer.toString())
+            "Personal" -> emptyList()
+            "Occupancy" -> occupancy
+            "Group" -> people.map { it.name }.sorted()
+            "Outing" -> location + listOf(p.outing, p.end, p.backup)
+            "Budget" -> occupancy + ride + listOf(budget.toString(), p.outing) +
+                p.prices.map { it.copy(link = "", scope = emptyList()).toString() }
+            "Other" -> location + origin
+            else -> occupancy + ride + facts("Outing", p) + facts("Group", p) +
+                listOf(p.transfer.toString(), p.buffer.toString()) + p.itinerary.map { it.toString() }
+        }
+    }
+
+    private fun priceFacts(price: Price, p: Plan): List<String> =
+        facts(price.item, p) + if (price.item == "Stay") listOf(p.rooms.toString(), p.nights.toString()) else emptyList()
+
+    fun withPlan(p: Plan): Trip {
+        val priced = p.prices.map { price ->
+            val old = plan.prices.firstOrNull { it == price }
+            val scope = if (old == null) priceFacts(price, p)
+                else old.scope.ifEmpty { priceFacts(old, plan) }
+            price.copy(scope = scope)
+        }
+        return copy(options = options.mapIndexed { i, old -> if (i == selected) p.copy(prices = priced) else old })
+    }
+
+    fun amount(price: Price): Long? {
+        val n = people.size
+        if (n == 0 || (price.party != 0 && price.party != n)) return null
+        if (price.scope.isNotEmpty() && price.scope != priceFacts(price, plan)) return null
+        val value = price.amount?.takeIf { it >= 0 } ?: return null
+        val count = when (price.unit) {
+            "Per person" -> n.toLong()
+            "Per room/night" -> plan.rooms.toLong() * plan.nights
+            "Per room" -> plan.rooms.toLong()
+            "Per night" -> plan.nights.toLong()
+            "Group" -> 1L
+            else -> return null
+        }
+        if (count <= 0 || value > Long.MAX_VALUE / count) return null
+        return value * count
+    }
+
+    val cost: Cost get() {
+        val n = people.size
+        val missing = mutableListOf<String>()
+        if (n == 0) missing += "Travelers"
+        if (plan.prices.isEmpty()) missing += "Trip costs"
+        var total = 0L
+        for (price in plan.prices) {
+            val value = amount(price)
+            if (value == null || value > Long.MAX_VALUE - total) missing += price.label
+            else total += value
+        }
+        // Only split once. Stable board order determines who takes the remaining paise.
+        return Cost(total, List(n) { total / n + if (it < total % n) 1L else 0L }, missing)
+    }
+
+    private fun scope(task: Task): List<String> {
+        val linked = when (task.item) {
+            "Occupancy" -> plan.prices.filter { it.item == "Stay" && it.party > 0 }
+            "Return" -> plan.prices.filter { it.item == "Return" }
+            else -> emptyList()
+        }
+        val amounts = linked.flatMap { listOf(it.label, it.amount.toString(), it.unit, it.date) }
+        return listOf(task.question, task.item) + facts(task.item) + amounts
+    }
+
+    fun answer(task: Task, text: String, source: String, date: String = now(),
+               result: String = "Answered", expiry: String = ""): Trip {
+        val record = Answer(text, source, date, result, expiry, task.owner, scope(task))
+        return copy(tasks = tasks.map {
+            if (it.id == task.id) task.copy(answers = it.answers + record) else it
+        })
+    }
+
+    fun status(task: Task): String {
+        task.frozenStatus?.let { return it }
+        val answer = task.answer ?: return "Open"
+        if (scope(task) != answer.scope || expired(answer.expiry)) return "Check again"
+        return answer.result
+    }
+
+    fun diff(old: Trip): Diff {
+        val changed = mutableListOf<String>()
+        fun change(label: String, before: Any, after: Any) {
+            if (before != after) changed += "$label · ${before.toString().ifBlank { "Pending" }} → ${after.toString().ifBlank { "Pending" }}"
+        }
+        change("Dates", old.dates, dates)
+        change("From", old.origin, origin)
+        change("Destination", old.destination, destination)
+        change("Travelers", old.people.joinToString { it.name }, people.joinToString { it.name })
+        change("Stay", old.plan.stay, plan.stay)
+        change("Rooms", old.plan.rooms, plan.rooms)
+        change("Nights", old.plan.nights, plan.nights)
+        change("Return", old.plan.bus, plan.bus)
+        change("Departure", old.plan.departure, plan.departure)
+        change("Outing", old.plan.outing, plan.outing)
+        change("Finish", old.plan.end, plan.end)
+        change("Transfer (min)", old.plan.transfer, plan.transfer)
+        change("Buffer (min)", old.plan.buffer, plan.buffer)
+        change("Backup", old.plan.backup, plan.backup)
+        if (old.plan.itinerary != plan.itinerary) changed += "Daily itinerary updated"
+        change("Target", money(old.budget), money(budget))
+        val before = old.cost
+        val after = cost
+        val previous = before.shares.firstOrNull()
+        val current = after.shares.firstOrNull()
+        if (previous != null && current != null && previous != current) {
+            val delta = current - previous
+            changed += "Known share · ${money(current)} (${if (delta > 0) "+" else ""}${money(delta)})"
+        }
+        if (before.missing != after.missing) changed +=
+            "Missing prices · ${after.missing.joinToString().ifEmpty { "None" }}"
+        if (old.plan.prices != plan.prices && previous == current) changed += "Cost breakdown updated"
+        val again = mutableListOf<String>()
+        val still = mutableListOf<String>()
+        for (task in tasks) {
+            val prior = old.tasks.find { it.id == task.id }
+            when {
+                status(task) == "Check again" -> again += task.question
+                prior == null -> changed += "Added · ${task.question}"
+                task.answer != prior.answer || status(task) != old.status(prior) ->
+                    changed += "${task.question} · ${task.answer?.text ?: status(task)}"
+                task.owner != prior.owner || task.due != prior.due ->
+                    changed += "${task.question} · ${task.owner} ${task.due}"
+                status(task) == "Answered" -> still += task.question
+            }
+        }
+        old.tasks.filter { oldTask -> tasks.none { it.id == oldTask.id } }.forEach {
+            changed += "Removed · ${it.question}"
+        }
+        return Diff(changed, again, still)
+    }
+
+    /** Only one option and the latest visible summaries cross the family boundary. */
+    fun publish(recipient: String = "Mum", note: String = reason, names: Boolean = true,
+                costs: Boolean = true, promise: String = ""): Trip {
+        val group = people.mapIndexed { i, person ->
+            person.copy(name = if (names && person.consent) person.name else "Traveler ${i + 1}")
+        }
+        fun alias(name: String): String {
+            if (name.isBlank()) return ""
+            return group.getOrNull(people.indexOfFirst { it.name == name })?.name ?: "Group member"
+        }
+        val summaries = tasks.filter { it.visible && (costs || it.item != "Budget") }.map { task ->
+            val state = status(task)
+            val answer = task.answer?.takeUnless { state == "Check again" || !costs }?.let {
+                it.copy(owner = alias(it.owner), scope = emptyList(), source = "")
+            }
+            task.copy(owner = alias(task.owner), frozenStatus = state, answers = listOfNotNull(answer))
+        }
+        val prices = if (costs) plan.prices.map {
+            it.copy(link = "", scope = emptyList(), amount = if (amount(it) == null) null else it.amount)
+        } else emptyList()
+        val snapshot = copy(members = group, tasks = summaries, options = listOf(plan.copy(prices = prices)),
+            budget = if (costs) budget else 0, selected = 0, versions = emptyList(), reason = note,
+            checkIns = emptyList())
+        val number = (versions.maxOfOrNull { it.number } ?: 0) + 1
+        val version = Version(number, recipient, note, promise, now(), snapshot, costs = costs)
+        return copy(versions = versions + version)
+    }
+
+    fun respond(number: Int, feedback: Feedback) = copy(versions = versions.map {
+        if (it.number == number && !it.revoked) it.copy(feedback = it.feedback + feedback) else it
+    })
+
+    fun revoke(number: Int) = copy(versions = versions.map {
+        if (it.number == number) it.copy(revoked = true) else it
+    })
+}
+
+private fun expired(value: String): Boolean {
+    if (value.isBlank()) return false
+    val today = LocalDate.now()
+    val date = runCatching { LocalDate.parse(value) }.getOrNull() ?: runCatching {
+        val dated = if (value.trim().split(" ").size == 2) "$value ${today.year}" else value
+        LocalDate.parse(dated, DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
+    }.getOrNull()
+    return date == null || date.isBefore(today)
+}
+
+fun winterTasks(): List<Task> = listOf(
+    Task("Does this room have heating?", "Stay"),
+    Task("How much is heater rental, including taxes?", "Stay"),
+    Task("Will these rooms fit everyone at the quoted rate?", "Occupancy"),
+    Task("How far is the stay from the pickup point?", "Pickup"),
+    Task("What are the seasonal opening hours?", "Outing"),
+    Task("Where can we rent warm clothing?", "Outing", required = false),
+    Task("Is there enough time to reach the bus?", "Pickup"),
+    Task("What are the cancellation terms?", "Stay"),
+    Task("Is our indoor alternative open and affordable?", "Outing"),
+    Task("Who will check local road notices before departure?", "Return")
+)
+
+private fun manali(): Trip {
+    val first = Plan(
+        name = "Stay A", stay = "Stay A", rooms = 2, nights = 2,
+        bus = "Manali to Delhi", departure = "17:00",
+        outing = "Solang Valley", backup = "Lunch and games at the stay",
+        itinerary = listOf(
+            Stop(1, "09:00", "Arrive in Manali"),
+            Stop(1, "12:00", "Check in and have lunch"),
+            Stop(2, "10:00", "Solang Valley outing"),
+            Stop(3, "11:00", "Mall Road and lunch"),
+            Stop(3, "17:00", "Bus home to Delhi")
+        ),
+        prices = listOf(
+            Price("Rooms", 240000L, "Per room/night", "18 Dec", item = "Stay", party = 4),
+            Price("Return bus", 150000L, date = "18 Dec", item = "Return"),
+            Price("Outbound bus", 150000L, date = "18 Dec"),
+            Price("Food and local travel", 220000L),
+            Price("Heater rental", null, "Group", item = "Stay")
+        ),
+        end = "16:00"
+    )
+    val cheaper = first.copy(name = "Stay B", stay = "Stay B", prices = first.prices.map {
+        if (it.label == "Rooms") it.copy(amount = 200000L) else it
+    })
+    val earlier = first.copy(name = "Earlier bus", departure = "15:30", prices = first.prices.map {
+        if (it.item == "Return") it.copy(amount = null, date = "") else it
+    }, itinerary = first.itinerary.map { if (it.day == 3 && it.time == "17:00") it.copy(time = "15:30") else it })
+    val winter = winterTasks()
+    val tasks = listOf(
+        winter[0].copy(owner = "Riya"),
+        winter[1].copy(owner = "Riya", due = "20 Dec"),
+        Task("Is the return pickup at the listed stop?", "Return", "Aman", "21 Dec"),
+        winter[2].copy(owner = "Riya"),
+        winter[3].copy(owner = "Dev"),
+        Task("What is the return fare?", "Return", "Aman"),
+        Task("When will I message home?", "Personal", "Aanya")
+    )
+    var trip = Trip(
+        title = "Manali", origin = "Delhi", destination = "Manali", dates = "26–28 Dec",
+        budget = 800000L, reason = "This is our last winter break together before placements.",
+        members = listOf("Aanya", "Riya", "Aman", "Dev").map { Member(it, consent = true) },
+        options = listOf(first, cheaper, earlier), tasks = tasks
+    )
+    for (i in trip.options.indices) trip = trip.choose(i).withPlan(trip.options[i])
+    return trip.choose(0)
+        .answer(tasks[0], "Reception says heating is available for an extra fee.", "Phone", "18 Dec")
+        .answer(tasks[3], "Two rooms for four people at ₹9,600 for both nights.", "Phone", "18 Dec")
+        .answer(tasks[4], "About 45 minutes to the listed stop.", "Local estimate", "18 Dec")
+        .answer(tasks[5], "₹1,500 each for the 17:00 bus.", "Operator quote", "18 Dec")
+        .answer(tasks[6], "After check-in and before boarding the bus home.", "Personal plan", "18 Dec")
+}
+
+fun sampleTrips(): List<Trip> = listOf(
+    manali(),
+    Trip("Goa", "Pune", "Goa", "12–15 Jan", 1200000L, "A long weekend by the sea.", 1,
+        members = listOf(Member("Aanya", consent = true), Member("Riya"), Member("Dev")),
+        options = listOf(Plan(nights = 3, outing = "Beach walk", backup = "Museum visit")),
+        tasks = listOf(Task("Which train works for everyone?", "Return", "Dev"))),
+    Trip("Jaipur", "Delhi", "Jaipur", "8–9 Feb", 550000L, "Explore the old city.", 2,
+        options = listOf(Plan(outing = "Amer Fort"))),
+    Trip("Darjeeling", "Kolkata", "Darjeeling", "5–8 Mar", 900000L, "Tea gardens and mountain views.", 3,
+        options = listOf(Plan(nights = 3, outing = "Tea garden walk")))
+)
+
+class TripStore(context: Context) {
+    private val prefs = context.getSharedPreferences("local_boards", Context.MODE_PRIVATE)
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+    fun load(): List<Trip> {
+        val data = prefs.getString("trips", null) ?: return sampleTrips().also(::save)
+        return json.decodeFromString<List<Trip>>(data)
+    }
+    fun save(trips: List<Trip>) {
+        prefs.edit().putString("trips", json.encodeToString(trips)).apply()
+    }
+}
