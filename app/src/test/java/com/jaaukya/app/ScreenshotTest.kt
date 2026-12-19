@@ -36,6 +36,11 @@ class ScreenshotTest {
 
     @Test
     fun capturesFullUserJourney() {
+        // 0. First-run Onboarding Screen
+        compose.onNodeWithText("Welcome to Jaau Kya?").assertIsDisplayed()
+        snap("onboarding.png")
+        compose.onNodeWithText("Continue as guest").performScrollTo().performClick()
+
         // 1. Home Shelf (Featured trip + My Trips grid + search + dark filter pills)
         compose.onNodeWithText("Manali").assertIsDisplayed()
         snap("home.png")
@@ -70,5 +75,23 @@ class ScreenshotTest {
         compose.onNodeWithText("Preview deck").performClick()
         compose.onNodeWithText("Why we want to go").assertIsDisplayed()
         snap("family_deck.png")
+        compose.onNodeWithContentDescription("Close deck").performClick()
+
+        // 6. Return Home -> Explore 36 Indian States & UTs
+        compose.onNodeWithContentDescription("All trips").performClick()
+        compose.onNodeWithText("Explore").performClick()
+        compose.onNodeWithText("Explore India").assertIsDisplayed()
+        snap("explore.png")
+
+        // 7. Dedicated Region Detail Screen (Andhra Pradesh)
+        compose.onNodeWithText("Andhra Pradesh").performClick()
+        compose.onNodeWithText("Capital: Amaravati", substring = true).assertIsDisplayed()
+        snap("region_detail.png")
+
+        // 8. Profile & Family/Friends Circle Screen
+        compose.onNodeWithContentDescription("Back to Explore").performClick()
+        compose.onNodeWithText("Profile").performClick()
+        compose.onNodeWithText("Profile settings").assertIsDisplayed()
+        snap("profile.png")
     }
 }

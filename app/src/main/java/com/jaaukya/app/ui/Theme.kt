@@ -15,20 +15,21 @@ import com.jaaukya.app.R
  * Brand logo lives in res/drawable-nodpi/ic_jaaukya_logo.webp for one-file swapping later.
  */
 object JaauKyaColors {
-    val Canvas = Color(0xFFF7F8FA)
+    val Canvas = Color(0xFFFAF8F5)
     val SurfaceWhite = Color(0xFFFFFFFF)
     val SearchFill = Color(0xFFF1F3F5)
     val Coral = Color(0xFFEE7A44)
     val CoralDeep = Color(0xFFD5622B)
     val CoralSoft = Color(0xFFFCE0CE)
-    val Charcoal = Color(0xFF141923)
+    val Charcoal = Color(0xFF1C2120)
     val Muted = Color(0xFF6B7280)
     val Divider = Color(0xFFECEFF3)
 
-    val PastelSky = Color(0xFFE6F3F6)
+    val PastelSky = Color(0xFFEAF4F4)
     val PastelMint = Color(0xFFEAF6F0)
     val PastelCream = Color(0xFFFFF4EA)
     val PastelBlush = Color(0xFFFDECE8)
+    val SunYellow = Color(0xFFF6C84C)
 
     val StatusGreen = Color(0xFF1D7A56)
     val StatusAmber = Color(0xFFB85C14)

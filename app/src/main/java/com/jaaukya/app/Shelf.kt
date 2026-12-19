@@ -33,11 +33,14 @@ import com.jaaukya.app.ui.*
 @Composable
 fun TripShelf(
     trips: List<Trip>,
-    awsConnected: Boolean,
+    isSignedIn: Boolean,
     userName: String,
+    homeCity: String = "",
+    regions: List<IndiaRegion> = emptyList(),
     onOpenTrip: (Trip) -> Unit,
     onCreateTrip: () -> Unit,
-    onOpenAccount: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onExploreRegions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -81,14 +84,17 @@ fun TripShelf(
             )
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = if (awsConnected) "AWS Synced" else "Jaau Kya?",
+                    text = if (isSignedIn) "Signed in" else "Jaau Kya?",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = JaauKyaColors.Muted,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.clickable(onClick = onExploreRegions),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = filtered.firstOrNull()?.origin?.ifBlank { "India" } ?: "India",
+                        text = homeCity.ifBlank { filtered.firstOrNull()?.origin?.ifBlank { "India" } ?: "India" },
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = JaauKyaColors.Charcoal,
@@ -102,19 +108,19 @@ fun TripShelf(
                 }
             }
             CircleIconButton(
-                icon = Icons.Rounded.NotificationsNone,
-                contentDescription = "Updates & AWS sync",
-                onClick = onOpenAccount,
+                icon = Icons.Rounded.Public,
+                contentDescription = "Explore India",
+                onClick = onExploreRegions,
             )
             Surface(
-                onClick = onOpenAccount,
+                onClick = onOpenProfile,
                 modifier = Modifier.size(42.dp),
                 shape = CircleShape,
                 color = JaauKyaColors.CoralSoft,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = userName.take(1).uppercase(),
+                        text = userName.take(1).uppercase().ifBlank { "J" },
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
                         color = JaauKyaColors.Charcoal,
@@ -230,7 +236,11 @@ fun TripShelf(
                 )
             }
 
-            FeaturedTripCard(trip = filtered.first(), onOpen = { onOpenTrip(filtered.first()) })
+            FeaturedTripCard(
+                trip = filtered.first(),
+                region = regions.firstOrNull { it.code == filtered.first().regionCode },
+                onOpen = { onOpenTrip(filtered.first()) },
+            )
 
             // 2-column "My Trips" grid (Mockup Right)
             if (filtered.size > 1) {
@@ -267,6 +277,7 @@ fun TripShelf(
                         pair.forEachIndexed { colIdx, trip ->
                             CompactTripGridCard(
                                 trip = trip,
+                                region = regions.firstOrNull { it.code == trip.regionCode },
                                 background = pastels[(rowIdx * 2 + colIdx) % pastels.size],
                                 onOpen = { onOpenTrip(trip) },
                                 modifier = Modifier.weight(1f),
@@ -284,6 +295,7 @@ fun TripShelf(
 @Composable
 private fun FeaturedTripCard(
     trip: Trip,
+    region: IndiaRegion?,
     onOpen: () -> Unit,
 ) {
     val answered = trip.tasks.size - trip.open.size
@@ -305,15 +317,26 @@ private fun FeaturedTripCard(
                 icon = Icons.Rounded.CheckCircle,
                 modifier = Modifier.align(Alignment.TopStart),
             )
-            ArchedArt(
-                artRes = art(trip.art),
-                contentDescription = trip.destination,
-                modifier = Modifier
-                    .padding(top = 8.dp)
-                    .size(162.dp)
-                    .align(Alignment.TopCenter),
-                borderWidth = 4.dp,
-            )
+            if (region != null && trip.isPredefined) {
+                RegionVectorArt(
+                    region = region,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .size(162.dp)
+                        .align(Alignment.TopCenter),
+                    borderWidth = 4.dp,
+                )
+            } else {
+                ArchedArt(
+                    artRes = art(trip.art),
+                    contentDescription = trip.destination,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .size(162.dp)
+                        .align(Alignment.TopCenter),
+                    borderWidth = 4.dp,
+                )
+            }
             CircleIconButton(
                 icon = Icons.Rounded.Favorite,
                 contentDescription = "Family card ready",
@@ -357,6 +380,7 @@ private fun FeaturedTripCard(
 @Composable
 private fun CompactTripGridCard(
     trip: Trip,
+    region: IndiaRegion?,
     background: Color,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
@@ -369,12 +393,20 @@ private fun CompactTripGridCard(
             .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ArchedArt(
-            artRes = art(trip.art),
-            contentDescription = trip.destination,
-            modifier = Modifier.size(104.dp),
-            borderWidth = 3.dp,
-        )
+        if (region != null && trip.isPredefined) {
+            RegionVectorArt(
+                region = region,
+                modifier = Modifier.size(104.dp),
+                borderWidth = 3.dp,
+            )
+        } else {
+            ArchedArt(
+                artRes = art(trip.art),
+                contentDescription = trip.destination,
+                modifier = Modifier.size(104.dp),
+                borderWidth = 3.dp,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             text = trip.title,
@@ -419,6 +451,7 @@ private fun CompactTripGridCard(
 @Composable
 fun TripDetailScreen(
     trip: Trip,
+    region: IndiaRegion? = null,
     onBack: () -> Unit,
     onEditTrip: () -> Unit,
     onUpdate: (Trip) -> Unit,
@@ -441,12 +474,26 @@ fun TripDetailScreen(
                 .fillMaxWidth()
                 .height(250.dp),
         ) {
-            Image(
-                painter = painterResource(art(trip.art)),
-                contentDescription = trip.destination,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            when {
+                !trip.heroPhotoUrl.isNullOrBlank() -> AsyncLocalOrRemoteImage(
+                    pathOrUrl = trip.heroPhotoUrl,
+                    contentDescription = trip.destination,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                region != null && trip.isPredefined -> RegionVectorArt(
+                    region = region,
+                    circular = false,
+                    borderWidth = 0.dp,
+                    cornerRadius = 0.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                else -> Image(
+                    painter = painterResource(art(trip.art)),
+                    contentDescription = trip.destination,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

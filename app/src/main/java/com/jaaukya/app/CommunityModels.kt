@@ -1,0 +1,505 @@
+package com.jaaukya.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Photo
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.jaaukya.app.ui.JaauKyaColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+
+val supportedLanguages = listOf(
+    "en-IN" to "English",
+    "hi-IN" to "हिन्दी",
+    "bn-IN" to "বাংলা",
+    "hinglish" to "Hinglish",
+)
+
+val spotCategories = listOf(
+    "all" to "All",
+    "hotel" to "Hotel",
+    "monument" to "Monument",
+    "restaurant" to "Restaurant",
+    "cafe" to "Cafe",
+    "nature" to "Nature",
+    "spiritual" to "Spiritual",
+    "market" to "Market",
+)
+
+val circleRelations = listOf("friend", "parent", "sibling", "guardian", "other")
+
+@Serializable
+data class UserProfile(
+    val userSub: String = "guest-local",
+    val displayName: String = "",
+    val email: String = "",
+    val role: String = "traveler",
+    val homeCity: String = "",
+    val homeRegionCode: String? = null,
+    val preferredLanguage: String = "en-IN",
+    val onboardingCompleted: Boolean = false,
+    val avatarUrl: String? = null,
+    val updatedAt: String = "",
+) {
+    val isParent: Boolean get() = role.equals("parent", ignoreCase = true)
+    val authorType: String get() = if (isParent) "parent" else "traveler"
+}
+
+@Serializable
+data class CircleContact(
+    val connectionId: String = UUID.randomUUID().toString(),
+    val ownerSub: String = "guest-local",
+    val displayName: String,
+    val email: String? = null,
+    val contactSub: String? = null,
+    val relation: String = "friend",
+    val role: String = "traveler",
+    val status: String = "active",
+    val createdAt: String = now(),
+)
+
+@Serializable
+data class Coordinates(
+    val lat: Double,
+    val lng: Double,
+)
+
+@Serializable
+data class RegionVisualTheme(
+    val skyHex: String,
+    val hillBackHex: String,
+    val hillFrontHex: String,
+    val accentHex: String,
+    val sunHex: String,
+    val motif: String,
+)
+
+@Serializable
+data class IndiaRegion(
+    val code: String,
+    val slug: String,
+    val name: String,
+    val type: String,
+    val capital: String,
+    val macroZone: String,
+    val tagline: String,
+    val bestMonths: String,
+    val centroid: Coordinates,
+    val highlights: List<String>,
+    val artIndex: Int,
+    val visualTheme: RegionVisualTheme,
+)
+
+@Serializable
+data class PredefinedTripTemplate(
+    val templateId: String,
+    val regionCode: String,
+    val tagline: String,
+    val trip: Trip,
+)
+
+@Serializable
+data class Spot(
+    val id: String = UUID.randomUUID().toString(),
+    val regionCode: String,
+    val name: String,
+    val category: String = "other",
+    val city: String = "",
+    val address: String = "",
+    val summary: String = "",
+    val source: String = "community",
+    val externalPlaceId: String? = null,
+    val coordinates: Coordinates? = null,
+    val averageRating: Double = 0.0,
+    val ratingCount: Int = 0,
+    val ratingSum: Int = 0,
+    val highlightCount: Int = 0,
+    val highlightedByUser: Boolean? = null,
+    val tags: List<String> = emptyList(),
+    val mediaIds: List<String> = emptyList(),
+    val photoUrls: List<String> = emptyList(),
+    val authorSub: String? = null,
+    val authorName: String? = null,
+    val isCuratedStarter: Boolean = false,
+    val createdAt: String = now(),
+)
+
+@Serializable
+data class CreateSpotRequest(
+    val regionCode: String,
+    val name: String,
+    val category: String,
+    val city: String,
+    val address: String = "",
+    val summary: String,
+    val tags: List<String> = emptyList(),
+    val mediaIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class RateSpotRequest(
+    val rating: Int,
+    val note: String? = null,
+)
+
+@Serializable
+data class PresignMediaRequest(
+    val scope: String,
+    val targetId: String,
+    val contentType: String = "image/jpeg",
+    val fileSizeBytes: Int,
+    val fileName: String? = null,
+)
+
+@Serializable
+data class PresignMediaResponse(
+    val mediaId: String,
+    val objectKey: String,
+    val uploadUrl: String,
+    val previewUrl: String,
+    val expiresAt: String,
+)
+
+@Serializable
+data class CommunityThread(
+    val id: String = UUID.randomUUID().toString(),
+    val regionCode: String,
+    val title: String,
+    val body: String,
+    val postType: String = "discussion",
+    val authorSub: String = "guest-local",
+    val authorName: String = "Traveler",
+    val authorRole: String = "traveler",
+    val authorType: String = "traveler",
+    val isCuratedStarter: Boolean = false,
+    val spotId: String? = null,
+    val spotName: String? = null,
+    val mediaIds: List<String> = emptyList(),
+    val photoUrls: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val likeCount: Int = 0,
+    val commentCount: Int = 0,
+    val createdAt: String = now(),
+)
+
+@Serializable
+data class CreateThreadRequest(
+    val regionCode: String,
+    val title: String,
+    val body: String,
+    val postType: String = "discussion",
+    val spotId: String? = null,
+    val spotName: String? = null,
+    val mediaIds: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+)
+
+@Serializable
+data class CommunityComment(
+    val id: String = UUID.randomUUID().toString(),
+    val threadId: String,
+    val regionCode: String,
+    val body: String,
+    val authorSub: String = "guest-local",
+    val authorName: String = "Traveler",
+    val authorRole: String = "traveler",
+    val authorType: String = "traveler",
+    val isCuratedStarter: Boolean = false,
+    val createdAt: String = now(),
+)
+
+@Serializable
+data class CreateCommentRequest(
+    val body: String,
+)
+
+@Serializable
+data class ExternalSearchResult(
+    val title: String,
+    val snippet: String = "",
+    val url: String = "",
+)
+
+@Serializable
+data class PlaceSearchSourcesUsed(
+    val community: Boolean = true,
+    val locationPlaces: Boolean = false,
+    val webSearch: Boolean = false,
+    val aiSynthesis: Boolean = false,
+)
+
+@Serializable
+data class PlaceSearchResponse(
+    val query: String,
+    val regionCode: String? = null,
+    val aiOverview: String = "",
+    val spots: List<Spot> = emptyList(),
+    val communityMentions: List<CommunityThread> = emptyList(),
+    val externalResults: List<ExternalSearchResult> = emptyList(),
+    val sourcesUsed: PlaceSearchSourcesUsed = PlaceSearchSourcesUsed(),
+    val searchNotice: String? = null,
+)
+
+@Serializable
+data class UpcomingEvent(
+    val id: String,
+    val regionCode: String,
+    val title: String,
+    val dateLabel: String,
+    val venue: String,
+    val category: String = "cultural",
+    val summary: String,
+    val sourceType: String = "curated_calendar",
+    val sourceUrl: String? = null,
+)
+
+@Serializable
+data class UpcomingEventsResponse(
+    val regionCode: String,
+    val regionName: String,
+    val aiOverview: String = "",
+    val events: List<UpcomingEvent> = emptyList(),
+    val externalSearchConfigured: Boolean = false,
+    val notice: String? = null,
+)
+
+@Serializable
+data class SeedsBundle(
+    val version: String = "2.0.0",
+    val regions: List<IndiaRegion> = emptyList(),
+    val tripTemplates: List<PredefinedTripTemplate> = emptyList(),
+    val spots: List<Spot> = emptyList(),
+    val communityThreads: List<CommunityThread> = emptyList(),
+    val events: List<UpcomingEvent> = emptyList(),
+)
+
+@Serializable
+data class ModerationResult(
+    val approved: Boolean,
+    val reasonCode: String? = null,
+    val consumerMessage: String? = null,
+)
+
+/**
+ * Persists user profile, Family & Friends circle, custom spots, ratings/highlights,
+ * and regional community threads/comments locally on-device for instant guest usage & restarts.
+ */
+class LocalProfileStore(context: Context) {
+    private val prefs = context.getSharedPreferences("jaaukya_v2_community", Context.MODE_PRIVATE)
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+
+    fun loadProfile(): UserProfile {
+        val raw = prefs.getString("profile", null) ?: return UserProfile()
+        return runCatching { json.decodeFromString<UserProfile>(raw) }.getOrDefault(UserProfile())
+    }
+
+    fun saveProfile(profile: UserProfile) {
+        prefs.edit().putString("profile", json.encodeToString(profile)).apply()
+    }
+
+    fun loadCircle(): List<CircleContact> {
+        val raw = prefs.getString("circle", null) ?: return defaultCircle()
+        return runCatching { json.decodeFromString<List<CircleContact>>(raw) }.getOrDefault(defaultCircle())
+    }
+
+    fun saveCircle(contacts: List<CircleContact>) {
+        prefs.edit().putString("circle", json.encodeToString(contacts)).apply()
+    }
+
+    private fun defaultCircle(): List<CircleContact> = listOf(
+        CircleContact(
+            connectionId = "circle-default-mum",
+            displayName = "Mum",
+            relation = "parent",
+            role = "parent",
+            status = "active",
+        ),
+        CircleContact(
+            connectionId = "circle-default-riya",
+            displayName = "Riya",
+            relation = "friend",
+            role = "traveler",
+            status = "active",
+        ),
+    )
+
+    fun loadLocalSpots(): List<Spot> {
+        val raw = prefs.getString("local_spots", null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<Spot>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun saveLocalSpots(spots: List<Spot>) {
+        prefs.edit().putString("local_spots", json.encodeToString(spots)).apply()
+    }
+
+    fun loadUserRatings(): Map<String, Int> {
+        val raw = prefs.getString("spot_ratings", null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    fun saveUserRating(spotId: String, rating: Int): Map<String, Int> {
+        val next = loadUserRatings().toMutableMap().apply { put(spotId, rating.coerceIn(1, 5)) }
+        prefs.edit().putString("spot_ratings", json.encodeToString(next)).apply()
+        return next
+    }
+
+    fun loadUserHighlights(): Set<String> {
+        return prefs.getStringSet("spot_highlights", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun toggleUserHighlight(spotId: String): Set<String> {
+        val next = loadUserHighlights().toMutableSet()
+        if (!next.add(spotId)) next.remove(spotId)
+        prefs.edit().putStringSet("spot_highlights", next).apply()
+        return next
+    }
+
+    fun loadLocalThreads(): List<CommunityThread> {
+        val raw = prefs.getString("local_threads", null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<CommunityThread>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun saveLocalThreads(threads: List<CommunityThread>) {
+        prefs.edit().putString("local_threads", json.encodeToString(threads)).apply()
+    }
+
+    fun loadLocalComments(): Map<String, List<CommunityComment>> {
+        val raw = prefs.getString("local_comments", null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, List<CommunityComment>>>(raw) }
+            .getOrDefault(emptyMap())
+    }
+
+    fun addLocalComment(comment: CommunityComment): Map<String, List<CommunityComment>> {
+        val current = loadLocalComments().toMutableMap()
+        val list = (current[comment.threadId] ?: emptyList()) + comment
+        current[comment.threadId] = list
+        prefs.edit().putString("local_comments", json.encodeToString(current)).apply()
+        return current
+    }
+}
+
+/**
+ * Copies picked device photos into app-private storage (`filesDir/photos/<uuid>.jpg`)
+ * so previews remain valid across process restarts without external dependencies.
+ */
+object PhotoPersistenceHelper {
+    private const val MAX_BYTES = 5 * 1024 * 1024
+
+    fun photosDir(context: Context): File =
+        File(context.filesDir, "photos").apply { mkdirs() }
+
+    fun saveStreamToLocalPhoto(context: Context, bytes: ByteArray): Result<File> = runCatching {
+        require(bytes.isNotEmpty()) { "Please choose a valid photo." }
+        require(bytes.size <= MAX_BYTES) { "Please pick an image smaller than 5 MB." }
+        val file = File(photosDir(context), "${UUID.randomUUID()}.jpg")
+        file.writeBytes(bytes)
+        file
+    }
+
+    fun copyPickedUri(context: Context, uri: Uri): Result<Pair<File, ByteArray>> = runCatching {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: error("Unable to open the selected photo.")
+        val rawBytes = stream.use { input ->
+            val buffer = ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(chunk)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_BYTES) {
+                    error("Please pick an image smaller than 5 MB.")
+                }
+                buffer.write(chunk, 0, read)
+            }
+            buffer.toByteArray()
+        }
+        val file = saveStreamToLocalPhoto(context, rawBytes).getOrThrow()
+        file to rawBytes
+    }
+}
+
+@Composable
+fun AsyncLocalOrRemoteImage(
+    pathOrUrl: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val context = LocalContext.current
+    var bitmap by remember(pathOrUrl) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(pathOrUrl) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://") -> {
+                        val conn = (URL(pathOrUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 5000
+                            readTimeout = 8000
+                        }
+                        conn.inputStream.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        }
+                    }
+                    pathOrUrl.startsWith("file://") -> {
+                        val file = File(Uri.parse(pathOrUrl).path.orEmpty())
+                        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                    }
+                    pathOrUrl.startsWith("/") -> {
+                        val file = File(pathOrUrl)
+                        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                    }
+                    else -> {
+                        val file = File(context.filesDir, pathOrUrl)
+                        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+
+    val loaded = bitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+    } else {
+        Box(
+            modifier = modifier.background(JaauKyaColors.PastelSky),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Photo,
+                contentDescription = contentDescription,
+                tint = JaauKyaColors.Muted,
+                modifier = Modifier.fillMaxSize(0.45f),
+            )
+        }
+    }
+}

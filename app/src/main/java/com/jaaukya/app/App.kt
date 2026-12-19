@@ -24,7 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.AwsGatewayClient
-import com.jaaukya.app.network.AwsSession
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.launch
 
@@ -33,7 +32,7 @@ fun art(index: Int) = listOf(
     R.drawable.trip1,
     R.drawable.trip2,
     R.drawable.trip3,
-).getOrElse(index) { R.drawable.trip0 }
+).getOrElse(index.coerceIn(0, 3)) { R.drawable.trip0 }
 
 @Composable
 fun JaauKya(
@@ -43,18 +42,30 @@ fun JaauKya(
 ) {
     val context = LocalContext.current
     val store = remember { TripStore(context) }
+    val profileStore = remember { LocalProfileStore(context) }
     val aws = remember { AwsGatewayClient(context) }
     val scope = rememberCoroutineScope()
 
+    val regions = remember { SeedRepository.regions(context) }
+
     var trips by remember { mutableStateOf(store.load()) }
+    var profile by remember { mutableStateOf(profileStore.loadProfile()) }
+    var circle by remember { mutableStateOf(profileStore.loadCircle()) }
+
     var selectedTripId by rememberSaveable { mutableStateOf(initialTripId) }
+    var selectedRegionCode by rememberSaveable { mutableStateOf("") }
+    var homeTab by rememberSaveable { mutableIntStateOf(0) } // 0: Trips, 1: Explore, 2: Community, 3: Profile
     var activeTab by rememberSaveable { mutableIntStateOf(initialTab) }
+
     var editingTrip by rememberSaveable { mutableStateOf(false) }
     var showAccountSheet by rememberSaveable { mutableStateOf(false) }
     var awsSession by remember { mutableStateOf(aws.currentSession()) }
     var syncNotice by remember { mutableStateOf("") }
+    var localDataVersion by remember { mutableIntStateOf(0) }
 
     val currentTrip = trips.find { it.id == selectedTripId }
+    val currentRegion = regions.find { it.code == selectedRegionCode }
+    val isSignedIn = awsSession != null && aws.isConfigured
 
     fun saveAll(next: List<Trip>) {
         store.save(next)
@@ -63,162 +74,319 @@ fun JaauKya(
 
     fun updateTrip(next: Trip) {
         saveAll(trips.map { if (it.id == next.id) next else it })
-        if (awsSession != null && aws.isConfigured) {
+        if (isSignedIn) {
             scope.launch {
                 aws.saveTripOptimistic(next).onSuccess { synced ->
                     saveAll(trips.map { if (it.id == synced.id) synced else it })
+                    syncNotice = ""
                 }.onFailure { err ->
-                    syncNotice = err.message ?: "Saved locally"
+                    syncNotice = err.message ?: "Saved on this device"
                 }
             }
         }
     }
 
+    fun saveUserProfile(next: UserProfile) {
+        profile = next
+        profileStore.saveProfile(next)
+        if (isSignedIn) {
+            scope.launch {
+                aws.saveProfile(next)
+                    .onSuccess { synced ->
+                        profile = synced
+                        profileStore.saveProfile(synced)
+                        syncNotice = "Profile saved"
+                    }
+                    .onFailure {
+                        syncNotice = "Saved on this device"
+                    }
+            }
+        } else {
+            syncNotice = "Profile saved on this device"
+        }
+    }
+
     fun goHome() {
         selectedTripId = ""
+        selectedRegionCode = ""
         activeTab = 0
     }
 
-    BackHandler(currentTrip != null) {
-        if (activeTab == 0) goHome() else activeTab = 0
+    BackHandler(currentTrip != null || currentRegion != null) {
+        when {
+            currentTrip != null && activeTab != 0 -> activeTab = 0
+            currentTrip != null -> selectedTripId = ""
+            currentRegion != null -> selectedRegionCode = ""
+        }
     }
 
     JaauKyaTheme {
-        Scaffold(
-            containerColor = JaauKyaColors.Canvas,
-            bottomBar = {
-                if (currentTrip == null) {
-                    HomeBottomBar(
-                        onNewTrip = { editingTrip = true },
-                        onAccount = { showAccountSheet = true },
-                    )
-                } else {
-                    TripBottomBar(
-                        selectedTab = activeTab,
-                        onSelectTab = { activeTab = it },
+        if (!profile.onboardingCompleted) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = JaauKyaColors.Canvas,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .safeDrawingPadding(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    OnboardingScreen(
+                        initialProfile = profile,
+                        initialCircle = circle,
+                        regions = regions,
+                        onCompleteGuest = { completedProfile, initialContacts ->
+                            profile = completedProfile
+                            profileStore.saveProfile(completedProfile)
+                            circle = initialContacts
+                            profileStore.saveCircle(initialContacts)
+                        },
+                        onOpenSignIn = { draftProfile, initialContacts ->
+                            profile = draftProfile
+                            profileStore.saveProfile(draftProfile)
+                            circle = initialContacts
+                            profileStore.saveCircle(initialContacts)
+                            showAccountSheet = true
+                        },
                     )
                 }
-            },
-        ) { pad ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(JaauKyaColors.Canvas)
-                    .padding(pad),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                if (currentTrip == null) {
-                    TripShelf(
-                        trips = trips,
-                        awsConnected = awsSession != null && aws.isConfigured,
-                        userName = awsSession?.name ?: "Aanya",
-                        onOpenTrip = { trip ->
-                            selectedTripId = trip.id
-                            activeTab = 0
-                        },
-                        onCreateTrip = { editingTrip = true },
-                        onOpenAccount = { showAccountSheet = true },
-                    )
-                } else {
-                    key(currentTrip.id) {
-                        Column(
-                            modifier = Modifier
-                                .widthIn(max = 640.dp)
-                                .fillMaxSize(),
-                        ) {
-                            if (activeTab != 0) {
-                                Row(
+            }
+        } else {
+            Scaffold(
+                containerColor = JaauKyaColors.Canvas,
+                bottomBar = {
+                    when {
+                        currentTrip != null -> TripBottomBar(
+                            selectedTab = activeTab,
+                            onSelectTab = { activeTab = it },
+                        )
+                        currentRegion != null -> {}
+                        else -> HomeBottomBar(
+                            selectedTab = homeTab,
+                            onSelectTab = { homeTab = it },
+                        )
+                    }
+                },
+            ) { pad ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(JaauKyaColors.Canvas)
+                        .padding(pad),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    when {
+                        currentTrip != null -> {
+                            key(currentTrip.id) {
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        .widthIn(max = 640.dp)
+                                        .fillMaxSize(),
                                 ) {
-                                    CircleIconButton(
-                                        icon = Icons.Rounded.ArrowBackIosNew,
-                                        contentDescription = "All trips",
-                                        onClick = ::goHome,
-                                    )
-                                    Column(Modifier.weight(1f)) {
+                                    if (activeTab != 0) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            CircleIconButton(
+                                                icon = Icons.Rounded.ArrowBackIosNew,
+                                                contentDescription = "All trips",
+                                                onClick = ::goHome,
+                                            )
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = currentTrip.title,
+                                                    fontSize = 20.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = JaauKyaColors.Charcoal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = listOf(currentTrip.origin, currentTrip.destination)
+                                                        .filter(String::isNotBlank)
+                                                        .joinToString(" → ")
+                                                        .ifBlank { currentTrip.dates },
+                                                    fontSize = 12.sp,
+                                                    color = JaauKyaColors.Muted,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                            CircleIconButton(
+                                                icon = Icons.Rounded.Edit,
+                                                contentDescription = "Edit trip",
+                                                onClick = { editingTrip = true },
+                                            )
+                                        }
+                                    }
+                                    if (syncNotice.isNotBlank()) {
                                         Text(
-                                            text = currentTrip.title,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = JaauKyaColors.Charcoal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = listOf(currentTrip.origin, currentTrip.destination)
-                                                .filter(String::isNotBlank)
-                                                .joinToString(" → ")
-                                                .ifBlank { currentTrip.dates },
+                                            text = syncNotice,
+                                            color = JaauKyaColors.StatusAmber,
                                             fontSize = 12.sp,
-                                            color = JaauKyaColors.Muted,
-                                            maxLines = 1,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                                         )
                                     }
-                                    CircleIconButton(
-                                        icon = Icons.Rounded.Edit,
-                                        contentDescription = "Edit trip",
-                                        onClick = { editingTrip = true },
-                                    )
+                                    key(activeTab) {
+                                        when (activeTab) {
+                                            0 -> TripDetailScreen(
+                                                trip = currentTrip,
+                                                region = regions.firstOrNull { it.code == currentTrip.regionCode },
+                                                onBack = ::goHome,
+                                                onEditTrip = { editingTrip = true },
+                                                onUpdate = ::updateTrip,
+                                                onNavigateTab = { activeTab = it },
+                                            )
+                                            1 -> Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(horizontal = 20.dp)
+                                                    .padding(bottom = 28.dp),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            ) {
+                                                PlanScreen(currentTrip, ::updateTrip)
+                                            }
+                                            2 -> Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(horizontal = 20.dp)
+                                                    .padding(bottom = 28.dp),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            ) {
+                                                Checks(currentTrip, ::updateTrip)
+                                            }
+                                            3 -> Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(horizontal = 20.dp)
+                                                    .padding(bottom = 28.dp),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            ) {
+                                                Family(
+                                                    t = currentTrip,
+                                                    aws = aws,
+                                                    update = ::updateTrip,
+                                                    openFirstDeckOnStart = openFamilyDeckOnStart,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            if (syncNotice.isNotBlank()) {
-                                Text(
-                                    text = syncNotice,
-                                    color = JaauKyaColors.StatusAmber,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                        }
+
+                        currentRegion != null -> {
+                            RegionDetailScreen(
+                                region = currentRegion,
+                                profile = profile,
+                                profileStore = profileStore,
+                                aws = aws,
+                                isSignedIn = isSignedIn,
+                                onBack = { selectedRegionCode = "" },
+                                onUseTemplateTrip = { cloned ->
+                                    val updated = listOf(cloned) + trips
+                                    saveAll(updated)
+                                    if (isSignedIn) {
+                                        scope.launch {
+                                            aws.saveTripOptimistic(cloned).onSuccess { synced ->
+                                                saveAll(trips.map { if (it.id == synced.id) synced else it })
+                                            }
+                                        }
+                                    }
+                                    selectedRegionCode = ""
+                                    selectedTripId = cloned.id
+                                    activeTab = 1
+                                },
+                                onLocalDataChanged = { localDataVersion++ },
+                            )
+                        }
+
+                        else -> {
+                            when (homeTab) {
+                                0 -> TripShelf(
+                                    trips = trips,
+                                    isSignedIn = isSignedIn,
+                                    userName = profile.displayName.ifBlank { awsSession?.name ?: "Aanya" },
+                                    homeCity = profile.homeCity,
+                                    regions = regions,
+                                    onOpenTrip = { trip ->
+                                        selectedTripId = trip.id
+                                        activeTab = 0
+                                    },
+                                    onCreateTrip = { editingTrip = true },
+                                    onOpenProfile = { homeTab = 3 },
+                                    onExploreRegions = { homeTab = 1 },
                                 )
-                            }
-                            key(activeTab) {
-                                when (activeTab) {
-                                    0 -> TripDetailScreen(
-                                        trip = currentTrip,
-                                        onBack = ::goHome,
-                                        onEditTrip = { editingTrip = true },
-                                        onUpdate = ::updateTrip,
-                                        onNavigateTab = { activeTab = it },
-                                    )
-                                    1 -> Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 20.dp)
-                                            .padding(bottom = 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                    ) {
-                                        PlanScreen(currentTrip, ::updateTrip)
-                                    }
-                                    2 -> Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 20.dp)
-                                            .padding(bottom = 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                    ) {
-                                        Checks(currentTrip, ::updateTrip)
-                                    }
-                                    3 -> Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 20.dp)
-                                            .padding(bottom = 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                    ) {
-                                        Family(
-                                            t = currentTrip,
-                                            aws = aws,
-                                            update = ::updateTrip,
-                                            openFirstDeckOnStart = openFamilyDeckOnStart,
+                                1 -> ExploreScreen(
+                                    regions = regions,
+                                    localSpots = remember(localDataVersion) { profileStore.loadLocalSpots() },
+                                    localThreads = remember(localDataVersion) { profileStore.loadLocalThreads() },
+                                    aws = aws,
+                                    isSignedIn = isSignedIn,
+                                    onOpenRegion = { reg -> selectedRegionCode = reg.code },
+                                )
+                                2 -> CommunityHubScreen(
+                                    regions = regions,
+                                    profile = profile,
+                                    profileStore = profileStore,
+                                    aws = aws,
+                                    isSignedIn = isSignedIn,
+                                    onOpenRegion = { reg -> selectedRegionCode = reg.code },
+                                    onLocalDataChanged = { localDataVersion++ },
+                                )
+                                3 -> ProfileScreen(
+                                    profile = profile,
+                                    circle = circle,
+                                    regions = regions,
+                                    session = awsSession,
+                                    statusNotice = syncNotice,
+                                    onSaveProfile = ::saveUserProfile,
+                                    onAddCircleContact = { name, email, relation, role ->
+                                        val localContact = CircleContact(
+                                            displayName = name,
+                                            email = email,
+                                            relation = relation,
+                                            role = role,
                                         )
-                                    }
-                                }
+                                        val updated = circle + localContact
+                                        circle = updated
+                                        profileStore.saveCircle(updated)
+                                        if (isSignedIn) {
+                                            scope.launch {
+                                                aws.addCircleContact(name, email, relation, role)
+                                                    .onSuccess { remote ->
+                                                        val synced = updated.map {
+                                                            if (it.connectionId == localContact.connectionId) remote else it
+                                                        }
+                                                        circle = synced
+                                                        profileStore.saveCircle(synced)
+                                                    }
+                                            }
+                                        }
+                                    },
+                                    onRemoveCircleContact = { id ->
+                                        val updated = circle.filterNot { it.connectionId == id }
+                                        circle = updated
+                                        profileStore.saveCircle(updated)
+                                        if (isSignedIn) {
+                                            scope.launch { aws.removeCircleContact(id) }
+                                        }
+                                    },
+                                    onOpenAccountDialog = { showAccountSheet = true },
+                                    onSignOut = {
+                                        aws.signOut()
+                                        awsSession = null
+                                        syncNotice = "Signed out"
+                                    },
+                                )
                             }
                         }
                     }
@@ -244,15 +412,33 @@ fun JaauKya(
         }
 
         if (showAccountSheet) {
-            AwsAccountDialog(
+            AccountAuthDialog(
                 aws = aws,
                 session = awsSession,
+                defaultDisplayName = profile.displayName,
                 onDismiss = { showAccountSheet = false },
                 onSignedIn = { nextSession ->
                     awsSession = nextSession
+                    val updatedProfile = profile.copy(
+                        email = nextSession.email,
+                        displayName = profile.displayName.ifBlank { nextSession.name },
+                        onboardingCompleted = true,
+                    )
+                    profile = updatedProfile
+                    profileStore.saveProfile(updatedProfile)
                     scope.launch {
-                        aws.fetchTrips().onSuccess { remote ->
-                            if (remote.isNotEmpty()) saveAll(remote)
+                        aws.saveProfile(updatedProfile).onSuccess { remoteProf ->
+                            profile = remoteProf
+                            profileStore.saveProfile(remoteProf)
+                        }
+                        aws.fetchCircle().onSuccess { remoteCircle ->
+                            if (remoteCircle.isNotEmpty()) {
+                                circle = remoteCircle
+                                profileStore.saveCircle(remoteCircle)
+                            }
+                        }
+                        aws.fetchTrips().onSuccess { remoteTrips ->
+                            if (remoteTrips.isNotEmpty()) saveAll(remoteTrips)
                         }
                     }
                     showAccountSheet = false
@@ -269,9 +455,15 @@ fun JaauKya(
 
 @Composable
 private fun HomeBottomBar(
-    onNewTrip: () -> Unit,
-    onAccount: () -> Unit,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
 ) {
+    val entries = listOf(
+        "Trips" to Icons.Rounded.Home,
+        "Explore" to Icons.Rounded.Explore,
+        "Community" to Icons.Rounded.Forum,
+        "Profile" to Icons.Rounded.Person,
+    )
     Surface(
         color = JaauKyaColors.SurfaceWhite,
         shadowElevation = 6.dp,
@@ -281,13 +473,18 @@ private fun HomeBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BottomTabItem(Icons.Rounded.Home, "Home", selected = true, onClick = {})
-            BottomTabItem(Icons.Rounded.AddCircleOutline, "New Trip", selected = false, onClick = onNewTrip)
-            BottomTabItem(Icons.Rounded.CloudQueue, "AWS Sync", selected = false, onClick = onAccount)
+            entries.forEachIndexed { idx, (label, icon) ->
+                BottomTabItem(
+                    icon = icon,
+                    label = label,
+                    selected = selectedTab == idx,
+                    onClick = { onSelectTab(idx) },
+                )
+            }
         }
     }
 }
@@ -357,77 +554,5 @@ private fun BottomTabItem(
                 .clip(CircleShape)
                 .background(if (selected) JaauKyaColors.Coral else Color.Transparent),
         )
-    }
-}
-
-@Composable
-private fun AwsAccountDialog(
-    aws: AwsGatewayClient,
-    session: AwsSession?,
-    onDismiss: () -> Unit,
-    onSignedIn: (AwsSession) -> Unit,
-    onSignOut: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var error by rememberSaveable { mutableStateOf("") }
-    var busy by rememberSaveable { mutableStateOf(false) }
-
-    Editor(
-        title = if (session != null) "AWS Account" else "AWS Cognito Sync",
-        onDismiss = onDismiss,
-        confirmLabel = if (session != null) "Sign out" else if (aws.isConfigured) "Sign in" else "Done",
-        onSave = {
-            if (session != null) {
-                onSignOut()
-            } else if (!aws.isConfigured) {
-                onDismiss()
-            } else {
-                busy = true
-                error = ""
-                scope.launch {
-                    aws.signInCognito(email, password)
-                        .onSuccess { onSignedIn(it) }
-                        .onFailure { error = it.message ?: "Sign-in failed" }
-                    busy = false
-                }
-            }
-        },
-    ) {
-        StatusPill(
-            text = if (session != null) "Connected · ${aws.awsRegion}" else if (aws.isConfigured) "Ready to sign in" else "Local Demo Mode",
-            backgroundColor = if (session != null) JaauKyaColors.PastelMint else JaauKyaColors.PastelCream,
-            contentColor = if (session != null) JaauKyaColors.StatusGreen else JaauKyaColors.StatusAmber,
-        )
-        if (session != null) {
-            Text(session.email, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
-            Text("Region: ${aws.awsRegion}", fontSize = 13.sp, color = JaauKyaColors.Muted)
-        } else if (aws.isConfigured) {
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Password") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
-            if (error.isNotBlank()) Text(error, color = JaauKyaColors.StatusRed, fontSize = 12.sp)
-        } else {
-            Text(
-                "Add JAAUKYA_API_BASE_URL and JAAUKYA_COGNITO_CLIENT_ID to local.properties after running cdk deploy.",
-                fontSize = 13.sp,
-                color = JaauKyaColors.Muted,
-            )
-        }
     }
 }

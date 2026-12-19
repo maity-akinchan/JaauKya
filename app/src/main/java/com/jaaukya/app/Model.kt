@@ -23,7 +23,7 @@ fun money(paise: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "
 
 val priceUnits = listOf("Per person", "Per room/night", "Per room", "Per night", "Group")
 val items = listOf("Stay", "Return", "Outing", "Group", "Budget", "Plan", "Pickup", "Occupancy", "Personal")
-val tripCategories = listOf("All", "Winter", "Beach", "Heritage", "Hills")
+val tripCategories = listOf("All", "Winter", "Beach", "Heritage", "Hills", "Spiritual", "Nature", "Island")
 
 @Serializable
 data class ConcernCitation(
@@ -167,6 +167,10 @@ data class Trip(
     val reason: String = "",
     val art: Int = 0,
     val category: String = "Winter",
+    val regionCode: String? = null,
+    val isPredefined: Boolean = false,
+    val templateId: String? = null,
+    val heroPhotoUrl: String? = null,
     val members: List<Member> = listOf(Member("You", consent = true)),
     val options: List<Plan> = listOf(Plan()),
     val selected: Int = 0,

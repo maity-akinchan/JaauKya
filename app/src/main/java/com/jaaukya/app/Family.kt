@@ -185,7 +185,7 @@ fun Family(
         }
     }
 
-    // Quick Updates + EventBridge Reminder
+    // Quick Updates + Optional Reminder
     Panel(containerColor = JaauKyaColors.PastelMint) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -235,7 +235,7 @@ fun Family(
         }
     }
 
-    // Dialog: Quick Update + Optional Away Reminder (EventBridge Scheduler on AWS)
+    // Dialog: Quick Update + Optional Away Reminder
     if (checkIn) {
         val presets = listOf("We’ve departed", "We’ve arrived", "Checked into hotel", "Away — back in 2h")
         var value by rememberSaveable { mutableStateOf(presets.first()) }
@@ -267,7 +267,7 @@ fun Family(
                 }
             }
             FamilyField("Message", value) { value = it }
-            FamilyToggle("Remind me in 2 hrs (AWS Scheduler)", scheduleReminder) { scheduleReminder = it }
+            FamilyToggle("Remind me in 2 hrs", scheduleReminder) { scheduleReminder = it }
         }
     }
 

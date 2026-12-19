@@ -1,0 +1,408 @@
+package com.jaaukya.app
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jaaukya.app.network.AwsGatewayClient
+import com.jaaukya.app.ui.*
+import kotlinx.coroutines.launch
+
+private val macroZones = listOf("All zones", "North", "South", "East", "West", "Northeast", "Central", "Islands")
+
+@Composable
+fun ExploreScreen(
+    regions: List<IndiaRegion>,
+    localSpots: List<Spot>,
+    localThreads: List<CommunityThread>,
+    aws: AwsGatewayClient,
+    isSignedIn: Boolean,
+    onOpenRegion: (IndiaRegion) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var typeFilter by rememberSaveable { mutableStateOf("all") } // "all", "state", "ut"
+    var zoneFilter by rememberSaveable { mutableStateOf("All zones") }
+
+    var searchResult by remember { mutableStateOf<PlaceSearchResponse?>(null) }
+    var searching by remember { mutableStateOf(false) }
+
+    val statesCount = remember(regions) { regions.count { it.type == "state" } }
+    val utCount = remember(regions) { regions.count { it.type == "ut" } }
+
+    val filteredRegions = remember(regions, query, typeFilter, zoneFilter) {
+        val q = query.trim()
+        regions.filter { reg ->
+            val matchesType = typeFilter == "all" || reg.type == typeFilter
+            val matchesZone = zoneFilter == "All zones" || reg.macroZone.equals(zoneFilter, ignoreCase = true)
+            val matchesQuery = q.isBlank() || listOf(
+                reg.name,
+                reg.capital,
+                reg.macroZone,
+                reg.tagline,
+                reg.highlights.joinToString(" "),
+            ).any { it.contains(q, ignoreCase = true) }
+            matchesType && matchesZone && matchesQuery
+        }
+    }
+
+    fun runAiPlaceSearch() {
+        val q = query.trim()
+        if (q.isBlank()) {
+            searchResult = null
+            return
+        }
+        searching = true
+        scope.launch {
+            val localFallback = SeedRepository.searchLocally(
+                context = context,
+                query = q,
+                localSpots = localSpots,
+                localThreads = localThreads,
+            )
+            if (isSignedIn && aws.isConfigured) {
+                aws.searchPlaces(q)
+                    .onSuccess { res -> searchResult = res }
+                    .onFailure {
+                        searchResult = localFallback.copy(
+                            searchNotice = "Unable to fetch live search right now. Showing local regional guides.",
+                        )
+                    }
+            } else {
+                searchResult = localFallback
+            }
+            searching = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .widthIn(max = 640.dp)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Explore India",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                )
+                Text(
+                    text = "$statesCount States & $utCount Union Territories",
+                    fontSize = 13.sp,
+                    color = JaauKyaColors.Muted,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            StatusPill(
+                text = "${regions.size} Regions",
+                backgroundColor = JaauKyaColors.PastelSky,
+                contentColor = JaauKyaColors.Charcoal,
+                icon = Icons.Rounded.Public,
+            )
+        }
+
+        // Search bar + Place Search CTA
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .background(JaauKyaColors.SearchFill)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = JaauKyaColors.Muted, modifier = Modifier.size(20.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Search states, spots, or food", color = JaauKyaColors.Muted, fontSize = 14.sp, maxLines = 1)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            if (it.isBlank()) searchResult = null
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = JaauKyaColors.Charcoal,
+                            fontSize = 14.sp,
+                            fontFamily = JakartaFont,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = JaauKyaColors.Muted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable {
+                                query = ""
+                                searchResult = null
+                            },
+                    )
+                }
+            }
+            CoralPillButton(
+                text = "Ask",
+                leadingIcon = Icons.Rounded.AutoAwesome,
+                onClick = ::runAiPlaceSearch,
+                soft = true,
+            )
+        }
+
+        if (searching) {
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
+        }
+
+        // AI Place Search Results Panel
+        searchResult?.let { res ->
+            Panel(containerColor = JaauKyaColors.PastelCream) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(
+                        text = "Place Discovery",
+                        backgroundColor = JaauKyaColors.SurfaceWhite,
+                        contentColor = JaauKyaColors.CoralDeep,
+                        icon = Icons.Rounded.AutoAwesome,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { searchResult = null }) {
+                        Text("Close", color = JaauKyaColors.Muted, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(res.aiOverview, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                res.searchNotice?.takeIf { it.isNotBlank() }?.let { note ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(note, fontSize = 12.sp, color = JaauKyaColors.StatusAmber)
+                }
+
+                if (res.spots.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Matching spots", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    Spacer(Modifier.height(6.dp))
+                    res.spots.take(4).forEach { spot ->
+                        val reg = regions.firstOrNull { it.code == spot.regionCode }
+                        Surface(
+                            onClick = { if (reg != null) onOpenRegion(reg) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = JaauKyaColors.SurfaceWhite,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(spot.name, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal, fontSize = 14.sp)
+                                    Text(
+                                        "${spot.category.replaceFirstChar { it.uppercase() }} · ${spot.city}${reg?.let { ", ${it.name}" } ?: ""}",
+                                        fontSize = 12.sp,
+                                        color = JaauKyaColors.Muted,
+                                    )
+                                }
+                                Icon(Icons.Rounded.ChevronRight, null, tint = JaauKyaColors.Muted)
+                            }
+                        }
+                    }
+                }
+
+                if (res.communityMentions.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Community mentions", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    Spacer(Modifier.height(6.dp))
+                    res.communityMentions.take(3).forEach { thread ->
+                        val reg = regions.firstOrNull { it.code == thread.regionCode }
+                        Surface(
+                            onClick = { if (reg != null) onOpenRegion(reg) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = JaauKyaColors.SurfaceWhite,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(thread.title, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal, fontSize = 13.sp)
+                                Text(
+                                    "${reg?.name ?: thread.regionCode} · ${if (thread.isCuratedStarter) "Curated Starter" else thread.authorType.replaceFirstChar { it.uppercase() }}",
+                                    fontSize = 11.sp,
+                                    color = JaauKyaColors.Muted,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (res.externalResults.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Web highlights", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    res.externalResults.take(3).forEach { item ->
+                        Text("• ${item.title}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Charcoal, modifier = Modifier.padding(top = 4.dp))
+                        if (item.snippet.isNotBlank()) {
+                            Text(item.snippet, fontSize = 11.sp, color = JaauKyaColors.Muted, maxLines = 2)
+                        }
+                    }
+                }
+            }
+        }
+
+        // States / Union Territories filter pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DarkFilterPill("All (${regions.size})", typeFilter == "all", { typeFilter = "all" })
+            DarkFilterPill("States ($statesCount)", typeFilter == "state", { typeFilter = "state" })
+            DarkFilterPill("Union Territories ($utCount)", typeFilter == "ut", { typeFilter = "ut" })
+        }
+
+        // Macro zone pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            macroZones.forEach { zone ->
+                DarkFilterPill(zone, zoneFilter == zone, { zoneFilter = zone })
+            }
+        }
+
+        if (filteredRegions.isEmpty()) {
+            Panel(containerColor = JaauKyaColors.PastelCream) {
+                Text("No matching states or territories", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                Spacer(Modifier.height(6.dp))
+                CoralPillButton(
+                    text = "Show all 36 regions",
+                    soft = true,
+                    onClick = {
+                        query = ""
+                        typeFilter = "all"
+                        zoneFilter = "All zones"
+                        searchResult = null
+                    },
+                )
+            }
+        } else {
+            val pastels = listOf(
+                JaauKyaColors.PastelSky,
+                JaauKyaColors.PastelMint,
+                JaauKyaColors.PastelCream,
+            )
+            filteredRegions.chunked(2).forEachIndexed { rowIdx, pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    pair.forEachIndexed { colIdx, region ->
+                        RegionGridCard(
+                            region = region,
+                            background = pastels[(rowIdx * 2 + colIdx) % pastels.size],
+                            onOpen = { onOpenRegion(region) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun RegionGridCard(
+    region: IndiaRegion,
+    background: Color,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(background)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        RegionVectorArt(
+            region = region,
+            modifier = Modifier.size(100.dp),
+            borderWidth = 3.dp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = region.name,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = JaauKyaColors.Charcoal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "${region.capital} · ${if (region.type == "ut") "UT" else region.macroZone}",
+            fontSize = 11.sp,
+            color = JaauKyaColors.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "Best: ${region.bestMonths}",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = JaauKyaColors.Charcoal,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        CoralPillButton(
+            text = "Explore",
+            onClick = onOpen,
+            soft = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
