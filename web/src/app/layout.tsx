@@ -13,14 +13,20 @@ const jakarta = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Jaau Kya? · Family Proposal",
-  description: "Review your family member's trip plan, ask questions in your language, and share feedback.",
+  title: "Jaau Kya? · Plan Together, Explore India",
+  description:
+    "Explore all 28 Indian states and 8 union territories, compare trip plans, share local spots, and keep family in the loop.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={`${jakarta.className} min-h-screen`}>{children}</body>
+      <body className={`${jakarta.className} min-h-dvh`}>
+        <a href="#main-content" className="visually-hidden skip-link">
+          Skip to main content
+        </a>
+        {children}
+      </body>
     </html>
   );
 }

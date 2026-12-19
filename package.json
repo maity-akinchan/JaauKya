@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspace=shared && npm run build --workspace=backend && npm run build --workspace=infra && npm run build --workspace=web",
-    "test": "npm test --workspace=shared && npm test --workspace=backend && npm test --workspace=infra",
+    "test": "npm test --workspace=shared && npm test --workspace=backend && npm test --workspace=infra && npm test --workspace=web",
     "synth": "npm run synth --workspace=infra",
     "dev:web": "npm run dev --workspace=web"
   },

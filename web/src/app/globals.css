@@ -1,15 +1,20 @@
 @import "tailwindcss";
 
 :root {
-  --canvas: #f7f8fa;
+  --canvas: #faf8f5;
   --surface: #ffffff;
+  --surface-subtle: #f1f3f5;
   --coral: #ee7a44;
-  --coral-soft: #fce2d2;
+  --coral-warm: #e87a3d;
+  --coral-soft: #fce0ce;
   --charcoal: #141923;
+  --charcoal-soft: #1c2120;
   --muted: #6b7280;
-  --pastel-sky: #e6f3f6;
+  --pastel-sky: #eaf4f4;
+  --pastel-sky-alt: #e6f3f6;
   --pastel-mint: #eaf6f0;
   --pastel-cream: #fff4ea;
+  --sun-gold: #f6c84c;
 }
 
 body {
@@ -17,4 +22,51 @@ body {
   color: var(--charcoal);
   font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Native modal dialog scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(20, 25, 35, 0.45);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Accessible focus rings */
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2.5px solid var(--coral);
+  outline-offset: 2px;
+}
+
+/* Screen-reader only utility */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 60;
+  clip-path: none;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0.65rem 1.1rem;
+  border-radius: 9999px;
+  background: var(--charcoal);
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 700;
 }

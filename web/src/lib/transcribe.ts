@@ -1,8 +1,9 @@
 import { EventStreamCodec } from "@smithy/eventstream-codec";
 import { fromUtf8, toUtf8 } from "@smithy/util-utf8";
 import type { VoiceLanguageCode } from "@jaaukya/shared";
-import { requestTranscribePresignedUrl } from "./api";
-import type { CognitoSession } from "./auth";
+import { requestVoicePresignedUrl } from "./api";
+import { isGuestSession, type AuthSession } from "./auth";
+import { CONSUMER_MESSAGES } from "./errors";
 
 const codec = new EventStreamCodec(toUtf8, fromUtf8);
 
@@ -36,19 +37,18 @@ export interface LiveVoiceController {
 }
 
 /**
- * Starts real-time streaming transcription:
- * - In AWS mode: obtains a short-lived SigV4 presigned WebSocket URL from Lambda and streams
- *   16 kHz PCM AWS EventStream frames directly to Amazon Transcribe Streaming (ap-south-1).
- * - In Demo mode (no AWS endpoint configured): uses the browser Web Speech API fallback.
+ * Starts real-time voice capture:
+ * - Signed-in mode with API configured: streams 16 kHz PCM frames to the signed voice endpoint.
+ * - Guest preview mode: uses the browser Web Speech API when available.
  */
 export async function startLiveVoiceCapture(opts: {
-  session: CognitoSession;
+  session: AuthSession;
   languageCode: VoiceLanguageCode;
   onTranscript: (text: string, isFinal: boolean) => void;
   onError: (message: string) => void;
 }): Promise<LiveVoiceController> {
-  if (opts.session.mode === "aws" && process.env.NEXT_PUBLIC_API_BASE_URL) {
-    const { url, sampleRate } = await requestTranscribePresignedUrl(
+  if (!isGuestSession(opts.session) && process.env.NEXT_PUBLIC_API_BASE_URL) {
+    const { url, sampleRate } = await requestVoicePresignedUrl(
       opts.session,
       opts.languageCode
     );
@@ -82,7 +82,7 @@ export async function startLiveVoiceCapture(opts: {
       }
     };
 
-    ws.onerror = () => opts.onError("Transcribe WebSocket connection error.");
+    ws.onerror = () => opts.onError(CONSUMER_MESSAGES.voiceInterrupted);
 
     processor.onaudioprocess = (event) => {
       if (ws.readyState !== WebSocket.OPEN) return;
@@ -108,7 +108,6 @@ export async function startLiveVoiceCapture(opts: {
     };
   }
 
-  // Demo mode browser Web Speech API fallback
   type SpeechRecognitionCtor = new () => {
     lang: string;
     interimResults: boolean;
@@ -124,7 +123,7 @@ export async function startLiveVoiceCapture(opts: {
   };
   const Recognition = win.SpeechRecognition ?? win.webkitSpeechRecognition;
   if (!Recognition) {
-    throw new Error("Live mic requires AWS Transcribe or a browser with Web Speech support. Type your question below.");
+    throw new Error(CONSUMER_MESSAGES.voiceUnsupported);
   }
 
   const rec = new Recognition();
@@ -141,7 +140,7 @@ export async function startLiveVoiceCapture(opts: {
     }
     opts.onTranscript(parts.join(" ").trim(), isFinal);
   };
-  rec.onerror = (e) => opts.onError(`Mic error: ${e.error}`);
+  rec.onerror = () => opts.onError(CONSUMER_MESSAGES.voiceUnavailable);
   rec.start();
   return { stop: () => rec.stop() };
 }
