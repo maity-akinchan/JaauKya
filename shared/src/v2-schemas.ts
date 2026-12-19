@@ -1,0 +1,367 @@
+import { z } from "zod";
+import { TripSchema } from "./schemas.js";
+
+export const USER_ROLES = ["traveler", "parent"] as const;
+export const UserRoleSchema = z.enum(USER_ROLES);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const PREFERRED_LANGUAGES = ["hi-IN", "en-IN", "bn-IN", "hinglish"] as const;
+export const PreferredLanguageSchema = z.enum(PREFERRED_LANGUAGES);
+export type PreferredLanguage = z.infer<typeof PreferredLanguageSchema>;
+
+export const UserProfileSchema = z.object({
+  userSub: z.string().min(1),
+  displayName: z.string().trim().min(1).max(80),
+  email: z.string().trim().max(160).default(""),
+  role: UserRoleSchema.default("traveler"),
+  homeCity: z.string().trim().max(80).default(""),
+  homeRegionCode: z.string().trim().min(4).max(10).optional(),
+  preferredLanguage: PreferredLanguageSchema.default("en-IN"),
+  onboardingCompleted: z.boolean().default(false),
+  avatarUrl: z.string().optional(),
+  updatedAt: z.string(),
+});
+export type UserProfile = z.infer<typeof UserProfileSchema>;
+
+export const UpdateProfileRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(80),
+  email: z.string().trim().max(160).optional(),
+  role: UserRoleSchema.default("traveler"),
+  homeCity: z.string().trim().max(80).default(""),
+  homeRegionCode: z.string().trim().min(4).max(10).optional(),
+  preferredLanguage: PreferredLanguageSchema.default("en-IN"),
+  onboardingCompleted: z.boolean().default(true),
+  avatarUrl: z.string().optional(),
+});
+export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
+
+export const CIRCLE_RELATIONS = ["friend", "parent", "sibling", "guardian", "other"] as const;
+export const CircleRelationSchema = z.enum(CIRCLE_RELATIONS);
+export type CircleRelation = z.infer<typeof CircleRelationSchema>;
+
+export const CircleConnectionSchema = z.object({
+  connectionId: z.string().min(1),
+  ownerSub: z.string().min(1),
+  displayName: z.string().trim().min(1).max(80),
+  email: z.string().email().optional(),
+  contactSub: z.string().optional(),
+  relation: CircleRelationSchema.default("friend"),
+  role: UserRoleSchema.default("traveler"),
+  status: z.enum(["active", "invited"]).default("active"),
+  createdAt: z.string(),
+});
+export type CircleConnection = z.infer<typeof CircleConnectionSchema>;
+
+export const CreateCircleConnectionRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(80),
+  email: z.string().trim().email().optional(),
+  relation: CircleRelationSchema.default("friend"),
+  role: UserRoleSchema.default("traveler"),
+});
+export type CreateCircleConnectionRequest = z.infer<typeof CreateCircleConnectionRequestSchema>;
+
+export const REGION_TYPES = ["state", "ut"] as const;
+export const RegionTypeSchema = z.enum(REGION_TYPES);
+export type RegionType = z.infer<typeof RegionTypeSchema>;
+
+export const REGION_MACRO_ZONES = [
+  "North",
+  "South",
+  "East",
+  "West",
+  "Northeast",
+  "Central",
+  "Islands",
+] as const;
+export const RegionMacroZoneSchema = z.enum(REGION_MACRO_ZONES);
+export type RegionMacroZone = z.infer<typeof RegionMacroZoneSchema>;
+
+export const REGION_MOTIFS = [
+  "himalayan_peaks",
+  "coastal_palms",
+  "royal_fort",
+  "tea_hills",
+  "backwaters",
+  "river_ghat",
+  "island_lagoon",
+  "plateau_falls",
+  "heritage_arch",
+  "meadow_valley",
+] as const;
+export const RegionMotifSchema = z.enum(REGION_MOTIFS);
+export type RegionMotif = z.infer<typeof RegionMotifSchema>;
+
+export const RegionVisualThemeSchema = z.object({
+  skyHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  hillBackHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  hillFrontHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  accentHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  sunHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  motif: RegionMotifSchema,
+});
+export type RegionVisualTheme = z.infer<typeof RegionVisualThemeSchema>;
+
+export const IndiaRegionSchema = z.object({
+  code: z.string().regex(/^IN-[A-Z]{2}$/),
+  slug: z.string().regex(/^[a-z0-9-]+$/),
+  name: z.string().min(1).max(80),
+  type: RegionTypeSchema,
+  capital: z.string().min(1).max(80),
+  macroZone: RegionMacroZoneSchema,
+  tagline: z.string().min(1).max(160),
+  bestMonths: z.string().min(1).max(60),
+  centroid: z.object({
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+  }),
+  highlights: z.array(z.string().min(1).max(80)).min(2).max(6),
+  artIndex: z.number().int().min(0),
+  visualTheme: RegionVisualThemeSchema,
+});
+export type IndiaRegion = z.infer<typeof IndiaRegionSchema>;
+
+export const SPOT_CATEGORIES = [
+  "hotel",
+  "monument",
+  "restaurant",
+  "cafe",
+  "nature",
+  "spiritual",
+  "market",
+  "other",
+] as const;
+export const SpotCategorySchema = z.enum(SPOT_CATEGORIES);
+export type SpotCategory = z.infer<typeof SpotCategorySchema>;
+
+export const SPOT_SOURCES = ["curated", "community", "amazon-location"] as const;
+export const SpotSourceSchema = z.enum(SPOT_SOURCES);
+export type SpotSource = z.infer<typeof SpotSourceSchema>;
+
+export const SpotSchema = z.object({
+  id: z.string().min(1),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  name: z.string().trim().min(1).max(120),
+  category: SpotCategorySchema,
+  city: z.string().trim().max(80),
+  address: z.string().trim().max(240).default(""),
+  summary: z.string().trim().max(600),
+  source: SpotSourceSchema,
+  externalPlaceId: z.string().optional(),
+  coordinates: z
+    .object({
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+    })
+    .optional(),
+  averageRating: z.number().min(0).max(5).default(0),
+  ratingCount: z.number().int().nonnegative().default(0),
+  ratingSum: z.number().int().nonnegative().default(0),
+  highlightCount: z.number().int().nonnegative().default(0),
+  highlightedByUser: z.boolean().optional(),
+  tags: z.array(z.string()).default([]),
+  mediaIds: z.array(z.string()).default([]),
+  photoUrls: z.array(z.string()).default([]),
+  authorSub: z.string().optional(),
+  authorName: z.string().optional(),
+  isCuratedStarter: z.boolean().default(false),
+  createdAt: z.string(),
+});
+export type Spot = z.infer<typeof SpotSchema>;
+
+export const CreateSpotRequestSchema = z.object({
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  name: z.string().trim().min(1).max(120),
+  category: SpotCategorySchema,
+  city: z.string().trim().min(1).max(80),
+  address: z.string().trim().max(240).default(""),
+  summary: z.string().trim().min(3).max(600),
+  tags: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
+  mediaIds: z.array(z.string().min(1)).max(8).default([]),
+});
+export type CreateSpotRequest = z.infer<typeof CreateSpotRequestSchema>;
+
+export const RateSpotRequestSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  note: z.string().trim().max(240).optional(),
+});
+export type RateSpotRequest = z.infer<typeof RateSpotRequestSchema>;
+
+export const MEDIA_SCOPES = ["spot", "trip", "thread", "profile"] as const;
+export const MediaScopeSchema = z.enum(MEDIA_SCOPES);
+export type MediaScope = z.infer<typeof MediaScopeSchema>;
+
+export const ALLOWED_IMAGE_MIMES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const AllowedImageMimeSchema = z.enum(ALLOWED_IMAGE_MIMES);
+export type AllowedImageMime = z.infer<typeof AllowedImageMimeSchema>;
+
+export const MAX_IMAGE_UPLOAD_BYTES = 5_242_880; // 5 MiB
+
+export const PresignMediaRequestSchema = z.object({
+  scope: MediaScopeSchema,
+  targetId: z.string().trim().min(1).max(120),
+  contentType: AllowedImageMimeSchema,
+  fileSizeBytes: z.number().int().positive().max(MAX_IMAGE_UPLOAD_BYTES),
+  fileName: z.string().trim().max(160).optional(),
+});
+export type PresignMediaRequest = z.infer<typeof PresignMediaRequestSchema>;
+
+export const PresignMediaResponseSchema = z.object({
+  mediaId: z.string().min(1),
+  objectKey: z.string().min(1),
+  uploadUrl: z.string().url(),
+  previewUrl: z.string().url(),
+  expiresAt: z.string(),
+});
+export type PresignMediaResponse = z.infer<typeof PresignMediaResponseSchema>;
+
+export const COMMUNITY_POST_TYPES = ["discussion", "tip", "spot_highlight"] as const;
+export const CommunityPostTypeSchema = z.enum(COMMUNITY_POST_TYPES);
+export type CommunityPostType = z.infer<typeof CommunityPostTypeSchema>;
+
+export const AUTHOR_TYPES = ["curated_starter", "traveler", "parent"] as const;
+export const AuthorTypeSchema = z.enum(AUTHOR_TYPES);
+export type AuthorType = z.infer<typeof AuthorTypeSchema>;
+
+export const CommunityThreadSchema = z.object({
+  id: z.string().min(1),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  title: z.string().trim().min(3).max(140),
+  body: z.string().trim().min(3).max(1500),
+  postType: CommunityPostTypeSchema,
+  authorSub: z.string().min(1),
+  authorName: z.string().trim().min(1).max(80),
+  authorRole: UserRoleSchema,
+  authorType: AuthorTypeSchema,
+  isCuratedStarter: z.boolean().default(false),
+  spotId: z.string().optional(),
+  spotName: z.string().optional(),
+  mediaIds: z.array(z.string()).default([]),
+  photoUrls: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  likeCount: z.number().int().nonnegative().default(0),
+  commentCount: z.number().int().nonnegative().default(0),
+  createdAt: z.string(),
+});
+export type CommunityThread = z.infer<typeof CommunityThreadSchema>;
+
+export const CreateThreadRequestSchema = z.object({
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  title: z.string().trim().min(3).max(140),
+  body: z.string().trim().min(3).max(1500),
+  postType: CommunityPostTypeSchema.default("discussion"),
+  spotId: z.string().trim().min(1).optional(),
+  spotName: z.string().trim().min(1).max(120).optional(),
+  mediaIds: z.array(z.string().min(1)).max(8).default([]),
+  tags: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
+});
+export type CreateThreadRequest = z.infer<typeof CreateThreadRequestSchema>;
+
+export const CommunityCommentSchema = z.object({
+  id: z.string().min(1),
+  threadId: z.string().min(1),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  body: z.string().trim().min(1).max(600),
+  authorSub: z.string().min(1),
+  authorName: z.string().trim().min(1).max(80),
+  authorRole: UserRoleSchema,
+  authorType: AuthorTypeSchema,
+  isCuratedStarter: z.boolean().default(false),
+  createdAt: z.string(),
+});
+export type CommunityComment = z.infer<typeof CommunityCommentSchema>;
+
+export const CreateCommentRequestSchema = z.object({
+  body: z.string().trim().min(1).max(600),
+});
+export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>;
+
+export const ModerationDecisionSchema = z.object({
+  status: z.enum(["APPROVED", "REJECTED"]),
+  reasonCode: z.string().optional(),
+  consumerMessage: z.string().optional(),
+  provider: z.enum(["bedrock", "comprehend", "deterministic-guard"]),
+});
+export type ModerationDecision = z.infer<typeof ModerationDecisionSchema>;
+
+export const PlaceSearchRequestSchema = z.object({
+  query: z.string().trim().min(1).max(200),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/).optional(),
+  category: SpotCategorySchema.optional(),
+});
+export type PlaceSearchRequest = z.infer<typeof PlaceSearchRequestSchema>;
+
+export const ExternalSearchResultSchema = z.object({
+  title: z.string().min(1),
+  snippet: z.string(),
+  url: z.string(),
+});
+export type ExternalSearchResult = z.infer<typeof ExternalSearchResultSchema>;
+
+export const PlaceSearchResponseSchema = z.object({
+  query: z.string(),
+  regionCode: z.string().optional(),
+  aiOverview: z.string(),
+  spots: z.array(SpotSchema),
+  communityMentions: z.array(CommunityThreadSchema),
+  externalResults: z.array(ExternalSearchResultSchema),
+  sourcesUsed: z.object({
+    community: z.boolean(),
+    locationPlaces: z.boolean(),
+    webSearch: z.boolean(),
+    aiSynthesis: z.boolean(),
+  }),
+  searchNotice: z.string().optional(),
+});
+export type PlaceSearchResponse = z.infer<typeof PlaceSearchResponseSchema>;
+
+export const EVENT_CATEGORIES = [
+  "festival",
+  "cultural",
+  "fair",
+  "music",
+  "food",
+  "exhibition",
+] as const;
+export const EventCategorySchema = z.enum(EVENT_CATEGORIES);
+export type EventCategory = z.infer<typeof EventCategorySchema>;
+
+export const UpcomingEventSchema = z.object({
+  id: z.string().min(1),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  title: z.string().min(1).max(140),
+  dateLabel: z.string().min(1).max(80),
+  venue: z.string().min(1).max(140),
+  category: EventCategorySchema,
+  summary: z.string().min(1).max(400),
+  sourceType: z.enum(["web_search", "curated_calendar", "community"]),
+  sourceUrl: z.string().optional(),
+});
+export type UpcomingEvent = z.infer<typeof UpcomingEventSchema>;
+
+export const UpcomingEventsResponseSchema = z.object({
+  regionCode: z.string(),
+  regionName: z.string(),
+  aiOverview: z.string(),
+  events: z.array(UpcomingEventSchema),
+  externalSearchConfigured: z.boolean(),
+  notice: z.string().optional(),
+});
+export type UpcomingEventsResponse = z.infer<typeof UpcomingEventsResponseSchema>;
+
+export const PredefinedTripPlanSchema = z.object({
+  templateId: z.string().min(1),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  tagline: z.string().min(1).max(160),
+  trip: TripSchema,
+});
+export type PredefinedTripPlan = z.infer<typeof PredefinedTripPlanSchema>;
+
+export const ApiErrorEnvelopeSchema = z.object({
+  error: z.object({
+    code: z.string().min(1),
+    message: z.string().min(1),
+    consumerMessage: z.string().min(1),
+    details: z.unknown().optional(),
+  }),
+});
+export type ApiErrorEnvelope = z.infer<typeof ApiErrorEnvelopeSchema>;

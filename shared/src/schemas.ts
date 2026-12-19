@@ -139,6 +139,10 @@ export interface Trip {
   reason: string;
   art: number;
   category?: string;
+  regionCode?: string;
+  isPredefined?: boolean;
+  templateId?: string;
+  heroPhotoUrl?: string;
   members: Member[];
   options: Plan[];
   selected: number;
@@ -175,6 +179,10 @@ export const TripSchema: z.ZodType<Trip, z.ZodTypeDef, unknown> = z.lazy(() =>
     reason: z.string().default(""),
     art: z.number().int().min(0).max(10).default(0),
     category: z.string().optional(),
+    regionCode: z.string().optional(),
+    isPredefined: z.boolean().default(false),
+    templateId: z.string().optional(),
+    heroPhotoUrl: z.string().optional(),
     members: z.array(MemberSchema).default([{ name: "You", going: true, consent: true }]),
     options: z.array(PlanSchema).min(1),
     selected: z.number().int().nonnegative().default(0),
