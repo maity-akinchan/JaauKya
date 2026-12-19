@@ -37,44 +37,59 @@ export interface AiSynthesisPort {
 
 const DEFAULT_TIMEOUT_MS = 4500;
 
+function isSafeText(text: string): boolean {
+  return moderateTextLocally(text).status === "APPROVED";
+}
+
 export function buildDeterministicOverview(input: SynthesisInput): string {
+  const safeQuery =
+    input.query && isSafeText(input.query) ? input.query.trim() : "";
+
   if (input.mode === "places") {
     const scopeLabel = input.region ? `${input.region.name} (${input.region.bestMonths})` : "India";
-    if (input.spots.length === 0 && input.communityMentions.length === 0 && input.externalResults.length === 0) {
-      return `No saved places matched "${input.query}" in ${scopeLabel} yet. Try searching with a city name or add a community spot to help fellow travelers.`;
+    const safeSpots = input.spots.filter((s) => isSafeText(`${s.name} ${s.city}`));
+    const safeExternal = input.externalResults.filter((r) => isSafeText(`${r.title} ${r.snippet}`));
+
+    if (safeSpots.length === 0 && input.communityMentions.length === 0 && safeExternal.length === 0) {
+      const queryFrag = safeQuery ? ` matched "${safeQuery}"` : " matched your search";
+      return `No saved places${queryFrag} in ${scopeLabel} yet. Try searching with a city name or add a community spot to help fellow travelers.`;
     }
-    const topSpots = input.spots
+    const topSpots = safeSpots
       .slice(0, 3)
       .map((s) => `${s.name} (${s.category} · ${s.city})`)
       .join(", ");
     const parts: string[] = [];
     if (topSpots) {
-      parts.push(`Top matches in ${scopeLabel} for "${input.query}": ${topSpots}.`);
+      const forQuery = safeQuery ? ` for "${safeQuery}"` : "";
+      parts.push(`Top matches in ${scopeLabel}${forQuery}: ${topSpots}.`);
     }
     if (input.communityMentions.length > 0) {
       parts.push(
         `${input.communityMentions.length} community ${input.communityMentions.length === 1 ? "discussion" : "discussions"} mention related local tips.`
       );
     }
-    if (input.externalResults.length > 0) {
-      parts.push(`Includes ${input.externalResults.length} web search highlights for fresh context.`);
+    if (safeExternal.length > 0) {
+      parts.push(`Includes ${safeExternal.length} web search highlights for fresh context.`);
     }
     return parts.join(" ");
   }
 
-  const queryNote = input.query ? ` matching "${input.query}"` : "";
-  if (input.events.length === 0 && input.externalResults.length === 0) {
+  const queryNote = safeQuery ? ` matching "${safeQuery}"` : "";
+  const safeEvents = input.events.filter((e) => isSafeText(`${e.title} ${e.dateLabel}`));
+  const safeExternal = input.externalResults.filter((r) => isSafeText(`${r.title} ${r.snippet}`));
+
+  if (safeEvents.length === 0 && safeExternal.length === 0) {
     return `No seasonal events${queryNote} are listed for ${input.region.name} right now. Typical seasonal window: ${input.region.bestMonths}.`;
   }
-  const topEvents = input.events
+  const topEvents = safeEvents
     .slice(0, 3)
     .map((e) => `${e.title} (${e.dateLabel})`)
     .join(", ");
   const externalNote =
-    input.externalResults.length > 0
-      ? ` Plus ${input.externalResults.length} live web results.`
+    safeExternal.length > 0
+      ? ` Plus ${safeExternal.length} live web results.`
       : "";
-  return `Cultural & seasonal highlights for ${input.region.name}${queryNote}: ${topEvents || "see live web highlights"}. Typical travel window: ${input.region.bestMonths}.${externalNote}`;
+  return `Cultural & seasonal highlights for ${input.region.name}${queryNote}: ${topEvents || "see regional highlights"}. Typical travel window: ${input.region.bestMonths}.${externalNote}`;
 }
 
 export class AwsAiSynthesisService implements AiSynthesisPort {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ApiErrorEnvelopeSchema,
   createSampleManaliTrip,
+  getRegionByCode,
   MAX_IMAGE_UPLOAD_BYTES,
   PlaceSearchResponseSchema,
   PresignMediaResponseSchema,
@@ -15,10 +16,15 @@ import { createProfileHandler, type CognitoGroupSyncPort } from "../handlers/pro
 import { createSearchHandler } from "../handlers/search.js";
 import { createSpotsHandler } from "../handlers/spots.js";
 import { createTripsHandler } from "../handlers/trips.js";
+import { createUpdatesHandler } from "../handlers/updates.js";
 import { DynamoTripRepository } from "../lib/dynamo.js";
-import { AwsAiSynthesisService } from "../services/ai-synthesis.js";
+import { AwsAiSynthesisService, buildDeterministicOverview } from "../services/ai-synthesis.js";
 import { AwsLocationPlacesService } from "../services/location.js";
-import type { MediaStoragePort } from "../services/media.js";
+import {
+  AwsMediaStorageService,
+  createPresignedUpload,
+  type MediaStoragePort,
+} from "../services/media.js";
 import { AwsModerationService } from "../services/moderation.js";
 import { ConfigurableWebSearchService } from "../services/web-search.js";
 import { InMemoryJaauKyaRepository } from "./in-memory-repo.js";
@@ -972,5 +978,376 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(rated.ratingCount).toBe(11);
     const txCmd = sentCommands.find((c) => c.name === "TransactWriteCommand");
     expect(txCmd).toBeDefined();
+  });
+
+  it("supports DynamoDB profile role fallback on /v1/trips/{tripId}/updates", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const profileHandler = createProfileHandler(repo, { syncUserRoleGroup: async () => {} });
+    const updatesHandler = createUpdatesHandler(
+      repo,
+      { scheduleCheckInReminder: async () => {} },
+      { publishUpdate: async () => {} }
+    );
+
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "self-traveler-1", role: "OWNER" });
+
+    // Without profile or JWT groups, posting fails with 403
+    const beforeOnboard = (await updatesHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/trips/${trip.id}/updates`,
+        pathParameters: { tripId: trip.id },
+        sub: "self-traveler-1",
+        groups: [],
+        body: { kind: "hotel_checkin", message: "Reached hotel safely." },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(beforeOnboard.statusCode).toBe(403);
+
+    // Save traveler profile -> updates handler honors PROFILE.role with empty cognito:groups
+    await profileHandler(
+      mockEvent({
+        method: "PUT",
+        path: "/v1/profile",
+        sub: "self-traveler-1",
+        groups: [],
+        body: {
+          displayName: "Aanya",
+          role: "traveler",
+          homeCity: "Delhi",
+          preferredLanguage: "en-IN",
+          onboardingCompleted: true,
+        },
+      })
+    );
+
+    const afterOnboard = (await updatesHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/trips/${trip.id}/updates`,
+        pathParameters: { tripId: trip.id },
+        sub: "self-traveler-1",
+        groups: [],
+        body: { kind: "hotel_checkin", message: "Reached hotel!" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(afterOnboard.statusCode).toBe(201);
+
+    // Switching role to parent blocks traveler updates even with stale traveler JWT group
+    await profileHandler(
+      mockEvent({
+        method: "PUT",
+        path: "/v1/profile",
+        sub: "self-traveler-1",
+        groups: ["traveler"],
+        body: {
+          displayName: "Aanya",
+          role: "parent",
+          homeCity: "Delhi",
+          preferredLanguage: "en-IN",
+          onboardingCompleted: true,
+        },
+      })
+    );
+    const afterParentSwitch = (await updatesHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/trips/${trip.id}/updates`,
+        pathParameters: { tripId: trip.id },
+        sub: "self-traveler-1",
+        groups: ["traveler"],
+        body: { kind: "hotel_checkin", message: "Should be blocked." },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(afterParentSwitch.statusCode).toBe(403);
+  });
+
+  it("rejects mismatched fallback spot IDs and zeroes spoofed counters on materialization", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const spotsHandler = createSpotsHandler(
+      repo,
+      new AwsModerationService("amazon.nova-lite-v1:0", { send: vi.fn().mockRejectedValue(new Error("offline")) }, null),
+      new AwsLocationPlacesService(null, false),
+      new MockMediaStorage()
+    );
+
+    const spoofedSpot = {
+      id: "loc-spoofed-1",
+      regionCode: "IN-HP",
+      name: "Hadimba Chai Point",
+      category: "cafe" as const,
+      city: "Manali",
+      address: "Old Manali Rd",
+      summary: "Small chai stall near cedar woods.",
+      source: "amazon-location" as const,
+      averageRating: 5,
+      ratingCount: 99,
+      ratingSum: 495,
+      highlightCount: 250,
+      tags: ["chai"],
+      mediaIds: [],
+      photoUrls: ["https://attacker.example/fake.jpg"],
+      isCuratedStarter: false,
+      createdAt: "2026-12-19T12:00:00.000Z",
+    };
+
+    // ID mismatch on rate & highlight returns 400 ID_MISMATCH
+    const mismatchRate = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/loc-other-id/rate",
+        pathParameters: { spotId: "loc-other-id" },
+        body: { rating: 4, spot: spoofedSpot },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(mismatchRate.statusCode).toBe(400);
+    expect(JSON.parse(mismatchRate.body!).error.code).toBe("ID_MISMATCH");
+
+    const mismatchHighlight = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/loc-other-id/highlight",
+        pathParameters: { spotId: "loc-other-id" },
+        body: { spot: spoofedSpot },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(mismatchHighlight.statusCode).toBe(400);
+    expect(JSON.parse(mismatchHighlight.body!).error.code).toBe("ID_MISMATCH");
+
+    // Invalid regionCode in fallback spot rejects with 400 INVALID_REGION
+    const badRegionFallback = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/loc-spoofed-1/rate",
+        pathParameters: { spotId: "loc-spoofed-1" },
+        body: { rating: 4, spot: { ...spoofedSpot, regionCode: "IN-XX" } },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(badRegionFallback.statusCode).toBe(400);
+    expect(JSON.parse(badRegionFallback.body!).error.code).toBe("INVALID_REGION");
+
+    // Valid spot ID zeroes client-spoofed ratingSum/ratingCount/highlightCount/photoUrls before applying rating
+    const rateRes = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/loc-spoofed-1/rate",
+        pathParameters: { spotId: "loc-spoofed-1" },
+        sub: "user-clean-1",
+        body: { rating: 4, spot: spoofedSpot },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(rateRes.statusCode).toBe(200);
+    const materialized = JSON.parse(rateRes.body!).spot;
+    expect(materialized.ratingSum).toBe(4);
+    expect(materialized.ratingCount).toBe(1);
+    expect(materialized.averageRating).toBe(4);
+    expect(materialized.highlightCount).toBe(0);
+    expect(materialized.photoUrls).toEqual([]);
+
+    // Same zeroing guarantee in DynamoTripRepository
+    const putItems: Array<Record<string, unknown>> = [];
+    const ddb = new DynamoTripRepository("JaauKyaTable", undefined, {
+      send: vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        if (cmd.constructor.name === "PutCommand") {
+          putItems.push(cmd.input.Item as Record<string, unknown>);
+        }
+        return {};
+      }),
+    } as never);
+    const ddbRated = await ddb.rateSpot({
+      spotId: "loc-spoofed-2",
+      userSub: "user-clean-1",
+      rating: 3,
+      fallbackSpot: { ...spoofedSpot, id: "loc-spoofed-2" },
+    });
+    expect(ddbRated.ratingSum).toBe(3);
+    expect(ddbRated.ratingCount).toBe(1);
+    expect(ddbRated.highlightCount).toBe(0);
+    expect(ddbRated.photoUrls).toEqual([]);
+    expect((putItems[0].spot as { ratingSum: number; highlightCount: number }).ratingSum).toBe(0);
+    expect((putItems[0].spot as { ratingSum: number; highlightCount: number }).highlightCount).toBe(0);
+  });
+
+  it("sanitizes unsafe external event/place titles in deterministic offline fallback overview", () => {
+    const nagaland = getRegionByCode("IN-NL")!;
+    const eventsOverview = buildDeterministicOverview({
+      mode: "events",
+      region: nagaland,
+      events: [
+        {
+          id: "ext-unsafe",
+          regionCode: "IN-NL",
+          title: "32°C rainy forecast at Hornbill Festival",
+          dateLabel: "Dec",
+          venue: "Kisama",
+          category: "festival",
+          summary: "External listing",
+          sourceType: "web_search",
+        },
+        {
+          id: "curated-safe",
+          regionCode: "IN-NL",
+          title: "Hornbill Festival Heritage Village",
+          dateLabel: "Dec 1–10",
+          venue: "Kisama",
+          category: "festival",
+          summary: "Cultural showcase of Naga heritage.",
+          sourceType: "curated_calendar",
+        },
+      ],
+      externalResults: [
+        {
+          title: "32°C rainy forecast at Hornbill Festival",
+          snippet: "Guaranteed no rain",
+          url: "https://example.org/bad",
+        },
+      ],
+    });
+    expect(eventsOverview).not.toContain("32°C");
+    expect(eventsOverview).not.toContain("rainy forecast");
+    expect(eventsOverview).toContain("Hornbill Festival Heritage Village");
+
+    const placesOverview = buildDeterministicOverview({
+      mode: "places",
+      query: "festival",
+      region: nagaland,
+      spots: [
+        {
+          id: "loc-unsafe",
+          regionCode: "IN-NL",
+          name: "100% safe road guaranteed cafe",
+          category: "cafe",
+          city: "Kohima",
+          address: "",
+          summary: "Cafe",
+          source: "amazon-location",
+          averageRating: 0,
+          ratingCount: 0,
+          ratingSum: 0,
+          highlightCount: 0,
+          tags: [],
+          mediaIds: [],
+          photoUrls: [],
+          isCuratedStarter: false,
+          createdAt: "2026-12-19T12:00:00.000Z",
+        },
+      ],
+      communityMentions: [],
+      externalResults: [],
+    });
+    expect(placesOverview).not.toContain("100% safe road guaranteed");
+  });
+
+  it("tests AwsMediaStorageService directly for unconfigured 503, PutObject ContentType, size limits, and GetObject re-signing", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+
+    // 1. Empty MEDIA_BUCKET throws 503 MEDIA_UNAVAILABLE on presignPut & presignGet and via handler
+    const unconfigured = new AwsMediaStorageService("");
+    expect(unconfigured.isConfigured()).toBe(false);
+    await expect(
+      unconfigured.presignPut({ objectKey: "a/b.jpg", contentType: "image/jpeg" })
+    ).rejects.toMatchObject({ statusCode: 503, code: "MEDIA_UNAVAILABLE" });
+    await expect(unconfigured.presignGet({ objectKey: "a/b.jpg" })).rejects.toMatchObject({
+      statusCode: 503,
+      code: "MEDIA_UNAVAILABLE",
+    });
+
+    const unconfiguredHandler = createMediaHandler(repo, unconfigured);
+    const res503 = (await unconfiguredHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/media/presign",
+        body: {
+          scope: "spot",
+          targetId: "IN-HP",
+          contentType: "image/jpeg",
+          fileSizeBytes: 1024,
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(res503.statusCode).toBe(503);
+    expect(ApiErrorEnvelopeSchema.parse(JSON.parse(res503.body!)).error.code).toBe(
+      "MEDIA_UNAVAILABLE"
+    );
+
+    // 2. Configured AwsMediaStorageService invokes signFn with PutObjectCommand (ContentType) & GetObjectCommand
+    const signedCommands: Array<{ cmdName: string; input: Record<string, unknown>; expiresIn: number }> = [];
+    const fakeSignFn = vi.fn(
+      async (
+        _client: unknown,
+        cmd: { constructor: { name: string }; input: Record<string, unknown> },
+        opts?: { expiresIn?: number }
+      ) => {
+        signedCommands.push({
+          cmdName: cmd.constructor.name,
+          input: cmd.input,
+          expiresIn: opts?.expiresIn ?? 0,
+        });
+        return `https://bucket.s3.ap-south-1.amazonaws.com/${String(cmd.input.Key)}?cmd=${cmd.constructor.name}`;
+      }
+    );
+
+    const configured = new AwsMediaStorageService(
+      "jaaukya-media-bucket",
+      {} as never,
+      fakeSignFn as never
+    );
+    expect(configured.isConfigured()).toBe(true);
+
+    const presigned = await createPresignedUpload({
+      ownerSub: "user-media-1",
+      scope: "spot",
+      targetId: "IN-HP",
+      contentType: "image/png",
+      fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES,
+      repo,
+      storage: configured,
+    });
+    expect(presigned.uploadUrl).toContain("cmd=PutObjectCommand");
+    expect(presigned.previewUrl).toContain("cmd=GetObjectCommand");
+    expect(signedCommands[0]).toMatchObject({
+      cmdName: "PutObjectCommand",
+      input: {
+        Bucket: "jaaukya-media-bucket",
+        Key: presigned.objectKey,
+        ContentType: "image/png",
+      },
+      expiresIn: 900,
+    });
+    expect(signedCommands[1]).toMatchObject({
+      cmdName: "GetObjectCommand",
+      input: {
+        Bucket: "jaaukya-media-bucket",
+        Key: presigned.objectKey,
+      },
+      expiresIn: 900,
+    });
+
+    // 3. Size & MIME enforcement
+    await expect(
+      createPresignedUpload({
+        ownerSub: "user-media-1",
+        scope: "spot",
+        targetId: "IN-HP",
+        contentType: "image/png",
+        fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES + 1,
+        repo,
+        storage: configured,
+      })
+    ).rejects.toMatchObject({ statusCode: 400, code: "FILE_TOO_LARGE" });
+
+    // 4. Re-signing via GET /v1/media/{mediaId}
+    const configuredHandler = createMediaHandler(repo, configured);
+    const resigned = (await configuredHandler(
+      mockEvent({
+        method: "GET",
+        path: `/v1/media/${presigned.mediaId}`,
+        pathParameters: { mediaId: presigned.mediaId },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(resigned.statusCode).toBe(200);
+    expect(JSON.parse(resigned.body!).url).toContain("cmd=GetObjectCommand");
+    expect(signedCommands).toHaveLength(3);
   });
 });

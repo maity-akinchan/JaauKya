@@ -220,6 +220,13 @@ export function createSpotsHandler(
       // POST /v1/spots/{spotId}/rate
       if (method === "POST" && spotIdParam && path.endsWith("/rate")) {
         const body = parseJsonBody(event, RateSpotWithFallbackSchema);
+        if (body.spot && body.spot.id !== spotIdParam) {
+          throw new HttpError(
+            400,
+            "ID_MISMATCH",
+            `Spot ID in body (${body.spot.id}) does not match path (${spotIdParam}).`
+          );
+        }
         if (body.note) {
           const decision = await moderation.moderateContent({
             text: body.note,
@@ -247,6 +254,13 @@ export function createSpotsHandler(
       // POST /v1/spots/{spotId}/highlight
       if (method === "POST" && spotIdParam && path.endsWith("/highlight")) {
         const body = parseOptionalJson(event, HighlightSpotBodySchema);
+        if (body?.spot && body.spot.id !== spotIdParam) {
+          throw new HttpError(
+            400,
+            "ID_MISMATCH",
+            `Spot ID in body (${body.spot.id}) does not match path (${spotIdParam}).`
+          );
+        }
         const result = await repo.toggleSpotHighlight({
           spotId: spotIdParam,
           userSub: auth.sub,

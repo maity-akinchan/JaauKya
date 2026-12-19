@@ -19,7 +19,7 @@ import {
   type StoredQuickUpdate,
   type StoredReminder,
 } from "../lib/dynamo.js";
-import { HttpError } from "../lib/http.js";
+import { assertValidRegionCode, HttpError } from "../lib/http.js";
 
 export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   trips = new Map<string, Trip>();
@@ -197,20 +197,46 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return this.putSpot(spot);
   }
 
+  private async ensureMaterializedSpot(spotId: string, fallbackSpot?: Spot): Promise<Spot> {
+    const existing = this.spots.get(spotId);
+    if (existing) return existing;
+
+    const seeded = findSeededSpot(spotId);
+    if (seeded) {
+      return this.materializeSpot(seeded);
+    }
+
+    if (!fallbackSpot) {
+      throw new HttpError(404, "SPOT_NOT_FOUND", `Spot not found: ${spotId}`);
+    }
+    if (fallbackSpot.id !== spotId) {
+      throw new HttpError(
+        400,
+        "ID_MISMATCH",
+        `Spot ID in fallback metadata (${fallbackSpot.id}) does not match ${spotId}.`
+      );
+    }
+    const region = assertValidRegionCode(fallbackSpot.regionCode);
+    const sanitized: Spot = {
+      ...fallbackSpot,
+      regionCode: region.code,
+      ratingSum: 0,
+      ratingCount: 0,
+      averageRating: 0,
+      highlightCount: 0,
+      highlightedByUser: undefined,
+      photoUrls: [],
+    };
+    return this.materializeSpot(sanitized);
+  }
+
   async rateSpot(input: {
     spotId: string;
     userSub: string;
     rating: number;
     fallbackSpot?: Spot;
   }): Promise<Spot> {
-    let spot = this.spots.get(input.spotId);
-    if (!spot) {
-      const candidate = findSeededSpot(input.spotId) ?? input.fallbackSpot;
-      if (!candidate) {
-        throw new HttpError(404, "SPOT_NOT_FOUND", `Spot not found: ${input.spotId}`);
-      }
-      spot = await this.materializeSpot(candidate);
-    }
+    const spot = await this.ensureMaterializedSpot(input.spotId, input.fallbackSpot);
 
     const key = `${spot.id}#${input.userSub}`;
     const prevRating = this.spotRatings.get(key);
@@ -237,14 +263,7 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     userSub: string;
     fallbackSpot?: Spot;
   }): Promise<{ spot: Spot; highlighted: boolean }> {
-    let spot = this.spots.get(input.spotId);
-    if (!spot) {
-      const candidate = findSeededSpot(input.spotId) ?? input.fallbackSpot;
-      if (!candidate) {
-        throw new HttpError(404, "SPOT_NOT_FOUND", `Spot not found: ${input.spotId}`);
-      }
-      spot = await this.materializeSpot(candidate);
-    }
+    const spot = await this.ensureMaterializedSpot(input.spotId, input.fallbackSpot);
 
     const key = `${spot.id}#${input.userSub}`;
     const already = this.spotHighlights.has(key);

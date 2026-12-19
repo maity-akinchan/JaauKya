@@ -24,7 +24,7 @@ import {
   type UserProfile,
   type Version,
 } from "@jaaukya/shared";
-import { HttpError } from "./http.js";
+import { assertValidRegionCode, HttpError } from "./http.js";
 
 export interface MemberGrant {
   tripId: string;
@@ -695,11 +695,34 @@ export class DynamoTripRepository implements FullRepositoryPort {
   private async ensureMaterializedSpot(spotId: string, fallbackSpot?: Spot): Promise<Spot> {
     const existing = await this.getSpot(spotId);
     if (existing) return existing;
-    const candidate = findSeededSpot(spotId) ?? fallbackSpot;
-    if (!candidate) {
+
+    const seeded = findSeededSpot(spotId);
+    if (seeded) {
+      return this.materializeSpot(seeded);
+    }
+
+    if (!fallbackSpot) {
       throw new HttpError(404, "SPOT_NOT_FOUND", `Spot not found: ${spotId}`);
     }
-    return this.materializeSpot(candidate);
+    if (fallbackSpot.id !== spotId) {
+      throw new HttpError(
+        400,
+        "ID_MISMATCH",
+        `Spot ID in fallback metadata (${fallbackSpot.id}) does not match ${spotId}.`
+      );
+    }
+    const region = assertValidRegionCode(fallbackSpot.regionCode);
+    const sanitized: Spot = {
+      ...fallbackSpot,
+      regionCode: region.code,
+      ratingSum: 0,
+      ratingCount: 0,
+      averageRating: 0,
+      highlightCount: 0,
+      highlightedByUser: undefined,
+      photoUrls: [],
+    };
+    return this.materializeSpot(sanitized);
   }
 
   async rateSpot(input: {

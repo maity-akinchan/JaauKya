@@ -3,8 +3,12 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda
 import { CreateScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
 import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import { QuickUpdateRequestSchema } from "@jaaukya/shared";
-import { extractAuth } from "../lib/auth.js";
-import { defaultRepo, type TripRepositoryPort } from "../lib/dynamo.js";
+import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import {
+  defaultRepo,
+  type ProfileRepositoryPort,
+  type TripRepositoryPort,
+} from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
 
 export interface SchedulerPort {
@@ -72,13 +76,13 @@ class AwsSnsNotifier implements UpdatesNotifierPort {
 }
 
 export function createUpdatesHandler(
-  repo: TripRepositoryPort = defaultRepo(),
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile">> = defaultRepo(),
   scheduler: SchedulerPort = new AwsSchedulerPort(),
   notifier: UpdatesNotifierPort = new AwsSnsNotifier()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = extractAuth(event);
+      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
       const method = event.requestContext.http.method.toUpperCase();
       const tripId = event.pathParameters?.tripId;
       if (!tripId) throw new HttpError(404, "NOT_FOUND", "Missing tripId.");
