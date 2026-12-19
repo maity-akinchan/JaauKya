@@ -1,46 +1,69 @@
-# Jaau Kya? — AWS Deployment Guide (`ap-south-1`)
+# Jaau Kya? — AWS Deployment Guide (`ap-south-1` Mumbai)
 
-This guide walks through deploying the entire **Jaau Kya?** backend (CDK), connecting the Android app, and hosting the Next.js Parent Web App on AWS Amplify.
+This guide covers deploying **Jaau Kya? v2** (`JaauKyaStack`) to `ap-south-1`, configuring optional external web search, setting up Cognito users, wiring Android (`app/`) and Web (`web/`), and running live smoke tests.
 
 ---
 
 ## Prerequisites
-- Node.js `>= 20` and npm `>= 10`
-- AWS CLI v2 configured (`aws configure`) with permissions for CDK, Cognito, DynamoDB, Lambda, API Gateway, Bedrock, Transcribe, EventBridge Scheduler, SNS, and CloudWatch
-- Amazon Bedrock model access enabled in `ap-south-1` (Mumbai) for `amazon.nova-lite-v1:0` (or override via `BEDROCK_MODEL_ID`)
+
+- **Node.js `>= 20`** (Node 22 recommended) and **npm `>= 10`**
+- **JDK 21** (required for Android Gradle / Robolectric builds)
+- **AWS CLI v2** configured (`aws configure` or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION=ap-south-1`) with permissions for CDK, Cognito, DynamoDB, S3, Lambda, API Gateway v2, Bedrock, Comprehend, Amazon Location Places v2 (`geo-places`), Transcribe, EventBridge Scheduler, SNS, and CloudWatch
+- **Amazon Bedrock** model access enabled in `ap-south-1` for `amazon.nova-lite-v1:0` (or override via `BEDROCK_MODEL_ID`)
+- *(Optional)* External web-search API key (`SEARCH_API_KEY`) for **Tavily**, **Serper**, or **Brave Search** (`SEARCH_API_PROVIDER=tavily|serper|brave`). If omitted, `/v1/search/places` and `/v1/events` degrade gracefully using curated seeds, DynamoDB community data, Amazon Location Places v2, and Bedrock synthesis.
 
 ---
 
-## Step 1: Install Dependencies & Verify Locally
+## Step 1: Install Dependencies, Export Seeds & Verify Locally
 
 ```bash
 npm install
-npm run build --workspace=shared
-npm test
+npm run build --workspace=shared   # Compiles @jaaukya/shared & exports jaaukya_seeds.json
+npm test                           # Runs shared, backend, infra (CDK), and web tests
+npm run synth --workspace=infra    # Verifies CloudFormation synthesis
 ```
 
-## Step 2: Bootstrap & Deploy AWS Infrastructure (CDK v2)
+To sync the Android raw seed bundle (`app/src/main/res/raw/jaaukya_seeds.json`) from `shared/` after editing seeds:
+```bash
+node shared/scripts/export-seeds.mjs app/src/main/res/raw/jaaukya_seeds.json
+```
+
+---
+
+## Step 2: Bootstrap & Deploy `JaauKyaStack` (`ap-south-1`)
 
 ```bash
 cd infra
 npx cdk bootstrap aws://<ACCOUNT_ID>/ap-south-1
-ALLOWED_ORIGINS="http://localhost:3000,https://<your-amplify-domain>" npx cdk deploy
+
+ALLOWED_ORIGINS="http://localhost:3000,https://<your-amplify-domain>" \
+BEDROCK_MODEL_ID="amazon.nova-lite-v1:0" \
+SEARCH_API_PROVIDER="tavily" \
+SEARCH_API_KEY="<optional-search-api-key>" \
+npx cdk deploy --require-approval never
 ```
 
-Note the stack outputs printed after `cdk deploy`:
-- `ApiBaseUrl`
-- `UserPoolId`
+Record all 8 stack outputs printed by `cdk deploy`:
+- `ApiBaseUrl` (`https://<api-id>.execute-api.ap-south-1.amazonaws.com`)
+- `MediaBucketName` (private S3 bucket for spot/thread/trip/profile photos)
+- `UserPoolId` (`ap-south-1_xxxxxxxxx`)
 - `AndroidClientId`
 - `WebClientId`
+- `TableName` (`JaauKyaTable`)
 - `SnsTopicArn`
 - `Region` (`ap-south-1`)
 
+> **Note on Amazon Location Places v2**: `SpotsFn` and `SearchEventsFn` use `@aws-sdk/client-geo-places` (`geo-places:SearchText`) natively in `ap-south-1` — no legacy `AWS::Location::PlaceIndex` resource is needed.
+
 ---
 
-## Step 3: Create Demo `traveler` and `parent` Cognito Users
+## Step 3: Cognito Sign-Up & Optional Demo Accounts
 
+Self-registered users can sign up directly inside the Android and Web onboarding flows (`SignUp` → `ConfirmSignUp`). On first `PUT /v1/profile`, `ProfileFn` automatically syncs the user's Cognito group (`traveler` or `parent`).
+
+To also pre-provision demo accounts via CLI:
 ```bash
-# 1. Create traveler user (Aanya)
+# Traveler user (Aanya)
 aws cognito-idp admin-create-user \
   --user-pool-id <UserPoolId> \
   --username aanya@example.com \
@@ -58,7 +81,7 @@ aws cognito-idp admin-add-user-to-group \
   --username aanya@example.com \
   --group-name traveler --region ap-south-1
 
-# 2. Create parent user (Mum)
+# Parent user (Mum)
 aws cognito-idp admin-create-user \
   --user-pool-id <UserPoolId> \
   --username mum@example.com \
@@ -77,49 +100,87 @@ aws cognito-idp admin-add-user-to-group \
   --group-name parent --region ap-south-1
 ```
 
-Optional: Subscribe Mum's email to SNS updates:
-```bash
-aws sns subscribe \
-  --topic-arn <SnsTopicArn> \
-  --protocol email \
-  --notification-endpoint mum@example.com \
-  --region ap-south-1
-```
-
 ---
 
-## Step 4: Connect the Android App (`app/`)
+## Step 4: Wire Android (`app/`) & Web (`web/`)
 
-Add the CDK outputs to your gitignored `local.properties` (never commit secrets or account-specific config):
-
+### Android (`local.properties`, gitignored)
 ```properties
 JAAUKYA_API_BASE_URL=https://<api-id>.execute-api.ap-south-1.amazonaws.com
 JAAUKYA_AWS_REGION=ap-south-1
 JAAUKYA_COGNITO_CLIENT_ID=<AndroidClientId>
 ```
-
-Build and install the APK:
+Build & run Android verification:
 ```bash
-./gradlew assembleDebug
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew testDebugUnitTest assembleDebug
 ```
-Open the app, tap the top-right account/sync icon, and sign in with `aanya@example.com`.
+
+### Web (`web/.env.local` or AWS Amplify Console)
+```bash
+NEXT_PUBLIC_API_BASE_URL=https://<api-id>.execute-api.ap-south-1.amazonaws.com
+NEXT_PUBLIC_AWS_REGION=ap-south-1
+NEXT_PUBLIC_COGNITO_CLIENT_ID=<WebClientId>
+```
+After connecting your repository in AWS Amplify Hosting (`web/amplify.yml`), re-run `cdk deploy` with your live Amplify domain included in `ALLOWED_ORIGINS`.
 
 ---
 
-## Step 5: Deploy the Parent Web App (`web/`) to AWS Amplify
+## Step 5: Live `ap-south-1` Smoke Test (`curl`)
 
-1. In **AWS Amplify Hosting**, connect your GitHub repository (`maity-akinchan/JaauKya`).
-2. Amplify automatically detects [web/amplify.yml](../web/amplify.yml) (`appRoot: web`).
-3. Configure these environment variables in Amplify Console:
-   - `NEXT_PUBLIC_API_BASE_URL=<ApiBaseUrl>`
-   - `NEXT_PUBLIC_AWS_REGION=ap-south-1`
-   - `NEXT_PUBLIC_COGNITO_CLIENT_ID=<WebClientId>`
-4. Re-deploy `JaauKyaStack` with `ALLOWED_ORIGINS="https://<your-amplify-url>"` so CORS allows your live Amplify domain.
+```bash
+# 1. Obtain Cognito IdToken
+ID_TOKEN=$(aws cognito-idp initiate-auth \
+  --auth-flow USER_PASSWORD_AUTH \
+  --client-id <WebClientId> \
+  --auth-parameters USERNAME=aanya@example.com,PASSWORD="ChangeMe123" \
+  --region ap-south-1 \
+  --query 'AuthenticationResult.IdToken' --output text)
+
+API="<ApiBaseUrl>"
+
+# 2. Save profile & verify Cognito group sync
+curl -sS -X PUT "$API/v1/profile" \
+  -H "Authorization: Bearer $ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"displayName":"Aanya","role":"traveler","homeCity":"Bengaluru","homeRegionCode":"IN-KA","preferredLanguage":"en-IN","onboardingCompleted":true}'
+
+# 3. Fetch all 36 regions & discover Himachal Pradesh spots via Amazon Location Places v2
+curl -sS "$API/v1/regions" -H "Authorization: Bearer $ID_TOKEN" | jq '.totalRegions'
+curl -sS "$API/v1/regions/IN-HP/spots?discover=true&q=Manali%20cafe" -H "Authorization: Bearer $ID_TOKEN" | jq '.spots | length'
+
+# 4. Verify AI moderation blocks PII/toxic input (422) and accepts clean thread (201)
+curl -i -sS -X POST "$API/v1/regions/IN-HP/threads" \
+  -H "Authorization: Bearer $ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Call me","body":"Call me at +91 9876543210 for tickets","postType":"tip"}'
+
+curl -sS -X POST "$API/v1/regions/IN-HP/threads" \
+  -H "Authorization: Bearer $ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Old Manali morning walks","body":"Early walks along Manu Temple road are peaceful before shops open.","postType":"tip"}'
+
+# 5. Verify S3 presigned media upload & re-sign endpoint
+PRESIGN=$(curl -sS -X POST "$API/v1/media/presign" \
+  -H "Authorization: Bearer $ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"scope":"spot","targetId":"IN-HP","contentType":"image/jpeg","fileSizeBytes":1024}')
+MEDIA_ID=$(echo "$PRESIGN" | jq -r '.mediaId')
+curl -sS "$API/v1/media/$MEDIA_ID" -H "Authorization: Bearer $ID_TOKEN" | jq '.url'
+
+# 6. Verify AI Place Search & Upcoming Events
+curl -sS -X POST "$API/v1/search/places" \
+  -H "Authorization: Bearer $ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"quiet cafe","regionCode":"IN-HP"}' | jq '{aiOverview, sourcesUsed}'
+
+curl -sS "$API/v1/events?regionCode=IN-RJ" -H "Authorization: Bearer $ID_TOKEN" | jq '{regionName, externalSearchConfigured, count: (.events | length)}'
+```
 
 ---
 
-## Tear Down (Avoid Ongoing Costs)
+## Tear Down
+
 ```bash
 cd infra && npx cdk destroy
 ```
-*(Note: DynamoDB table and Cognito User Pool default to `RemovalPolicy.RETAIN` for safety — delete them manually in the AWS Console when finished testing.)*
+*(Note: `UserPool`, `JaauKyaTable`, and `JaauKyaMediaBucket` use `RemovalPolicy.RETAIN` to protect user data — empty and remove them manually in the AWS Console when retiring an environment.)*

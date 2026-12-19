@@ -10,6 +10,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as logs from "aws-cdk-lib/aws-logs";
+import * as s3 from "aws-cdk-lib/aws-s3";
 import * as scheduler from "aws-cdk-lib/aws-scheduler";
 import * as sns from "aws-cdk-lib/aws-sns";
 import { Construct } from "constructs";
@@ -17,18 +18,25 @@ import { Construct } from "constructs";
 export interface JaauKyaStackProps extends cdk.StackProps {
   /** Allowed web origins for CORS (e.g., Amplify app URL + local dev). */
   allowedOrigins?: string[];
-  /** Amazon Bedrock model ID for grounded parent Q&A. */
+  /** Amazon Bedrock model ID for grounded Q&A, AI moderation, and discovery synthesis. */
   bedrockModelId?: string;
+  /** Optional external web-search API key for place search and upcoming events. */
+  searchApiKey?: string;
+  /** External web-search provider ("tavily" | "serper" | "brave"). */
+  searchApiProvider?: string;
 }
 
 export class JaauKyaStack extends cdk.Stack {
   public readonly apiUrlOutput: cdk.CfnOutput;
+  public readonly mediaBucketOutput: cdk.CfnOutput;
 
   constructor(scope: Construct, id: string, props: JaauKyaStackProps = {}) {
     super(scope, id, props);
 
     const bedrockModelId = props.bedrockModelId ?? "amazon.nova-lite-v1:0";
     const allowedOrigins = props.allowedOrigins ?? ["http://localhost:3000"];
+    const searchApiKey = props.searchApiKey ?? process.env.SEARCH_API_KEY ?? "";
+    const searchApiProvider = props.searchApiProvider ?? process.env.SEARCH_API_PROVIDER ?? "tavily";
     const backendDir = path.resolve(__dirname, "../../backend/src/handlers");
 
     // 1. Amazon Cognito User Pool with explicit traveler & parent RBAC groups
@@ -55,14 +63,14 @@ export class JaauKyaStack extends cdk.Stack {
     new cognito.CfnUserPoolGroup(this, "TravelerGroup", {
       userPoolId: userPool.userPoolId,
       groupName: "traveler",
-      description: "Young adults creating and collaborating on trip plans",
+      description: "Travelers creating plans, discovering regions, and sharing spots",
       precedence: 1,
     });
 
     new cognito.CfnUserPoolGroup(this, "ParentGroup", {
       userPoolId: userPool.userPoolId,
       groupName: "parent",
-      description: "Parents reviewing shared family proposals and asking questions",
+      description: "Parents reviewing shared family proposals and participating in community",
       precedence: 2,
     });
 
@@ -92,7 +100,7 @@ export class JaauKyaStack extends cdk.Stack {
       refreshTokenValidity: cdk.Duration.days(7),
     });
 
-    // 2. Single-Table DynamoDB with PITR and GSI1 for user/parent inbox queries
+    // 2. Single-Table DynamoDB with PITR and GSI1 for user/parent inbox, email & item lookups
     const table = new dynamodb.Table(this, "JaauKyaTable", {
       tableName: "JaauKyaTable",
       partitionKey: { name: "PK", type: dynamodb.AttributeType.STRING },
@@ -112,13 +120,42 @@ export class JaauKyaStack extends cdk.Stack {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // 3. Amazon SNS Topic for family notifications
+    // 3. Private S3 Media Bucket for user-uploaded spot/thread/trip/profile photos
+    const corsOrigins = [...new Set([...allowedOrigins, "*"])];
+    const mediaBucket = new s3.Bucket(this, "JaauKyaMediaBucket", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      cors: [
+        {
+          allowedMethods: [
+            s3.HttpMethods.PUT,
+            s3.HttpMethods.GET,
+            s3.HttpMethods.HEAD,
+          ],
+          allowedOrigins: corsOrigins,
+          allowedHeaders: ["*"],
+          maxAge: 3600,
+        },
+      ],
+      lifecycleRules: [
+        {
+          id: "ExpireTmpUploads",
+          prefix: "tmp/",
+          expiration: cdk.Duration.days(7),
+          enabled: true,
+        },
+      ],
+    });
+
+    // 4. Amazon SNS Topic for family notifications
     const familyUpdatesTopic = new sns.Topic(this, "FamilyUpdatesTopic", {
       topicName: "JaauKyaFamilyUpdates",
       displayName: "Jaau Kya? Family Updates",
     });
 
-    // 4. EventBridge Scheduler Group for optional check-in reminders
+    // 5. EventBridge Scheduler Group for optional check-in reminders
     const schedulerGroup = new scheduler.CfnScheduleGroup(this, "RemindersScheduleGroup", {
       name: "jaaukya-reminders",
     });
@@ -142,7 +179,9 @@ export class JaauKyaStack extends cdk.Stack {
       },
     });
 
-    // 5. Lambda Functions with Least-Privilege IAM
+    const bedrockFoundationModelArn = `arn:${this.partition}:bedrock:${this.region}::foundation-model/${bedrockModelId}`;
+
+    // 6. v1 Lambda Functions with Least-Privilege IAM
     const tripsFn = new nodejs.NodejsFunction(this, "TripsFn", {
       ...commonLambdaProps("TripsFn", "trips.ts"),
       environment: { TABLE_NAME: table.tableName },
@@ -172,9 +211,7 @@ export class JaauKyaStack extends cdk.Stack {
       new iam.PolicyStatement({
         sid: "BedrockConverseGroundedQA",
         actions: ["bedrock:InvokeModel"],
-        resources: [
-          `arn:${this.partition}:bedrock:${this.region}::foundation-model/${bedrockModelId}`,
-        ],
+        resources: [bedrockFoundationModelArn],
       })
     );
     assistantFn.addToRolePolicy(
@@ -229,7 +266,129 @@ export class JaauKyaStack extends cdk.Stack {
       })
     );
 
-    // 6. API Gateway HTTP API with Cognito JWT Authorizer on every route
+    // 7. v2 Lambda Functions (Profile/Circle, Regions/Spots, Community, Media, Search/Events)
+    const profileFn = new nodejs.NodejsFunction(this, "ProfileFn", {
+      ...commonLambdaProps("ProfileFn", "profile.ts"),
+      environment: {
+        TABLE_NAME: table.tableName,
+        USER_POOL_ID: userPool.userPoolId,
+      },
+    });
+    table.grantReadWriteData(profileFn);
+    profileFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "SyncUserProfileRoleGroup",
+        actions: [
+          "cognito-idp:AdminAddUserToGroup",
+          "cognito-idp:AdminRemoveUserFromGroup",
+        ],
+        resources: [userPool.userPoolArn],
+      })
+    );
+
+    const spotsFn = new nodejs.NodejsFunction(this, "SpotsFn", {
+      ...commonLambdaProps("SpotsFn", "spots.ts"),
+      timeout: cdk.Duration.seconds(25),
+      environment: {
+        TABLE_NAME: table.tableName,
+        MEDIA_BUCKET: mediaBucket.bucketName,
+        MEDIA_BUCKET_NAME: mediaBucket.bucketName,
+        BEDROCK_MODEL_ID: bedrockModelId,
+      },
+    });
+    table.grantReadWriteData(spotsFn);
+    mediaBucket.grantRead(spotsFn);
+    spotsFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "BedrockSpotModeration",
+        actions: ["bedrock:InvokeModel"],
+        resources: [bedrockFoundationModelArn],
+      })
+    );
+    spotsFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "ComprehendPiiModeration",
+        actions: ["comprehend:DetectPiiEntities"],
+        resources: ["*"],
+      })
+    );
+    spotsFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "AmazonLocationPlacesV2Search",
+        actions: ["geo-places:SearchText"],
+        resources: ["*"],
+      })
+    );
+
+    const communityFn = new nodejs.NodejsFunction(this, "CommunityFn", {
+      ...commonLambdaProps("CommunityFn", "community.ts"),
+      timeout: cdk.Duration.seconds(25),
+      environment: {
+        TABLE_NAME: table.tableName,
+        MEDIA_BUCKET: mediaBucket.bucketName,
+        MEDIA_BUCKET_NAME: mediaBucket.bucketName,
+        BEDROCK_MODEL_ID: bedrockModelId,
+      },
+    });
+    table.grantReadWriteData(communityFn);
+    mediaBucket.grantRead(communityFn);
+    communityFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "BedrockCommunityModeration",
+        actions: ["bedrock:InvokeModel"],
+        resources: [bedrockFoundationModelArn],
+      })
+    );
+    communityFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "ComprehendCommunityPiiModeration",
+        actions: ["comprehend:DetectPiiEntities"],
+        resources: ["*"],
+      })
+    );
+
+    const mediaFn = new nodejs.NodejsFunction(this, "MediaFn", {
+      ...commonLambdaProps("MediaFn", "media.ts"),
+      environment: {
+        TABLE_NAME: table.tableName,
+        MEDIA_BUCKET: mediaBucket.bucketName,
+        MEDIA_BUCKET_NAME: mediaBucket.bucketName,
+      },
+    });
+    table.grantReadWriteData(mediaFn);
+    mediaBucket.grantPut(mediaFn);
+    mediaBucket.grantRead(mediaFn);
+
+    const searchEventsFn = new nodejs.NodejsFunction(this, "SearchEventsFn", {
+      ...commonLambdaProps("SearchEventsFn", "search.ts"),
+      timeout: cdk.Duration.seconds(25),
+      environment: {
+        TABLE_NAME: table.tableName,
+        MEDIA_BUCKET: mediaBucket.bucketName,
+        MEDIA_BUCKET_NAME: mediaBucket.bucketName,
+        BEDROCK_MODEL_ID: bedrockModelId,
+        SEARCH_API_KEY: searchApiKey,
+        SEARCH_API_PROVIDER: searchApiProvider,
+      },
+    });
+    table.grantReadData(searchEventsFn);
+    mediaBucket.grantRead(searchEventsFn);
+    searchEventsFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "BedrockPlacesEventsSynthesis",
+        actions: ["bedrock:InvokeModel"],
+        resources: [bedrockFoundationModelArn],
+      })
+    );
+    searchEventsFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "SearchEventsGeoPlacesV2",
+        actions: ["geo-places:SearchText"],
+        resources: ["*"],
+      })
+    );
+
+    // 8. API Gateway HTTP API with Cognito JWT Authorizer on every route
     const jwtAuthorizer = new authorizers.HttpUserPoolAuthorizer("CognitoJwtAuth", userPool, {
       userPoolClients: [androidClient, webClient],
     });
@@ -255,8 +414,16 @@ export class JaauKyaStack extends cdk.Stack {
     const familyIntegration = new integrations.HttpLambdaIntegration("FamilyInt", familyFn);
     const assistantIntegration = new integrations.HttpLambdaIntegration("AssistantInt", assistantFn);
     const updatesIntegration = new integrations.HttpLambdaIntegration("UpdatesInt", updatesFn);
+    const profileIntegration = new integrations.HttpLambdaIntegration("ProfileInt", profileFn);
+    const spotsIntegration = new integrations.HttpLambdaIntegration("SpotsInt", spotsFn);
+    const communityIntegration = new integrations.HttpLambdaIntegration("CommunityInt", communityFn);
+    const mediaIntegration = new integrations.HttpLambdaIntegration("MediaInt", mediaFn);
+    const searchEventsIntegration = new integrations.HttpLambdaIntegration(
+      "SearchEventsInt",
+      searchEventsFn
+    );
 
-    // Trip & Dependency Engine routes
+    // Trip & Dependency Engine routes (v1)
     httpApi.addRoutes({
       path: "/v1/trips",
       methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
@@ -283,7 +450,7 @@ export class JaauKyaStack extends cdk.Stack {
       integration: tripsIntegration,
     });
 
-    // Family Proposal & Parent Feedback routes
+    // Family Proposal & Parent Feedback routes (v1)
     httpApi.addRoutes({
       path: "/v1/family/trips",
       methods: [apigwv2.HttpMethod.GET],
@@ -305,7 +472,7 @@ export class JaauKyaStack extends cdk.Stack {
       integration: familyIntegration,
     });
 
-    // Multilingual Voice (Transcribe Streaming) & Bedrock Q&A routes
+    // Multilingual Voice (Transcribe Streaming) & Bedrock Q&A routes (v1)
     httpApi.addRoutes({
       path: "/v1/voice/presign",
       methods: [apigwv2.HttpMethod.POST],
@@ -317,14 +484,89 @@ export class JaauKyaStack extends cdk.Stack {
       integration: assistantIntegration,
     });
 
-    // Manual Quick Updates & EventBridge Reminders
+    // Manual Quick Updates & EventBridge Reminders (v1)
     httpApi.addRoutes({
       path: "/v1/trips/{tripId}/updates",
       methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
       integration: updatesIntegration,
     });
 
-    // 7. CloudWatch Observability Alarms
+    // Profile & Family/Friends Circle routes (v2)
+    httpApi.addRoutes({
+      path: "/v1/profile",
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.PUT],
+      integration: profileIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/circle",
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      integration: profileIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/circle/{connectionId}",
+      methods: [apigwv2.HttpMethod.DELETE],
+      integration: profileIntegration,
+    });
+
+    // Regions, Categorized Spots, Ratings & Highlights routes (v2)
+    httpApi.addRoutes({
+      path: "/v1/regions",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: spotsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/regions/{regionCode}/spots",
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      integration: spotsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/spots/{spotId}/rate",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: spotsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/spots/{spotId}/highlight",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: spotsIntegration,
+    });
+
+    // Regional Community Threads & Comments routes (v2)
+    httpApi.addRoutes({
+      path: "/v1/regions/{regionCode}/threads",
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      integration: communityIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/threads/{threadId}/comments",
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      integration: communityIntegration,
+    });
+
+    // Cloud Photo Upload & Re-sign Media routes (v2)
+    httpApi.addRoutes({
+      path: "/v1/media/presign",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: mediaIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/media/{mediaId}",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: mediaIntegration,
+    });
+
+    // AI Place Search & Upcoming Events routes (v2)
+    httpApi.addRoutes({
+      path: "/v1/search/places",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: searchEventsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/events",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: searchEventsIntegration,
+    });
+
+    // 9. CloudWatch Observability Alarms
     new cloudwatch.Alarm(this, "TripsLambdaErrorAlarm", {
       metric: tripsFn.metricErrors({ period: cdk.Duration.minutes(5) }),
       threshold: 3,
@@ -339,10 +581,35 @@ export class JaauKyaStack extends cdk.Stack {
       alarmDescription: "Alerts when Assistant (Bedrock/Transcribe) Lambda fails repeatedly.",
     });
 
-    // 8. Stack Outputs
+    new cloudwatch.Alarm(this, "SpotsLambdaErrorAlarm", {
+      metric: spotsFn.metricErrors({ period: cdk.Duration.minutes(5) }),
+      threshold: 3,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts when Spots (GeoPlaces/Bedrock/DynamoDB) Lambda fails repeatedly.",
+    });
+
+    new cloudwatch.Alarm(this, "CommunityLambdaErrorAlarm", {
+      metric: communityFn.metricErrors({ period: cdk.Duration.minutes(5) }),
+      threshold: 3,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts when Community (Moderation/DynamoDB) Lambda fails repeatedly.",
+    });
+
+    new cloudwatch.Alarm(this, "SearchEventsLambdaErrorAlarm", {
+      metric: searchEventsFn.metricErrors({ period: cdk.Duration.minutes(5) }),
+      threshold: 3,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts when SearchEvents (GeoPlaces/WebSearch/Bedrock) Lambda fails repeatedly.",
+    });
+
+    // 10. Stack Outputs
     this.apiUrlOutput = new cdk.CfnOutput(this, "ApiBaseUrl", {
       value: httpApi.apiEndpoint,
       description: "HTTPS endpoint for Android BuildConfig and Next.js Amplify env",
+    });
+    this.mediaBucketOutput = new cdk.CfnOutput(this, "MediaBucketName", {
+      value: mediaBucket.bucketName,
+      description: "Private S3 bucket for user-uploaded spot, thread, trip, and profile photos",
     });
     new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new cdk.CfnOutput(this, "AndroidClientId", { value: androidClient.userPoolClientId });
