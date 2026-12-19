@@ -293,7 +293,7 @@ fun RegionDetailScreen(
                                     onLocalDataChanged()
                                     if (isSignedIn && aws.isConfigured) {
                                         scope.launch {
-                                            aws.rateSpot(spot.id, stars)
+                                            aws.rateSpot(spot.id, stars, spot = spot)
                                                 .onSuccess { updated ->
                                                     remoteSpots = (listOf(updated) + remoteSpots).distinctBy { it.id }
                                                 }
@@ -306,7 +306,7 @@ fun RegionDetailScreen(
                                     onLocalDataChanged()
                                     if (isSignedIn && aws.isConfigured) {
                                         scope.launch {
-                                            aws.toggleSpotHighlight(spot.id)
+                                            aws.toggleSpotHighlight(spot.id, spot = spot)
                                                 .onSuccess { updated ->
                                                     remoteSpots = (listOf(updated) + remoteSpots).distinctBy { it.id }
                                                 }
@@ -384,6 +384,9 @@ fun RegionDetailScreen(
                 val updated = listOf(created) + localSpots
                 localSpots = updated
                 profileStore.saveLocalSpots(updated)
+                if (!isSignedIn || !aws.isConfigured) {
+                    userHighlights = profileStore.toggleUserHighlight(created.id)
+                }
                 onLocalDataChanged()
                 showAddSpot = false
             },
@@ -626,17 +629,28 @@ private fun AddSpotDialog(
 
                 val bytes = photoBytes
                 if (isSignedIn && aws.isConfigured && bytes != null) {
-                    val presign = aws.presignMedia(
+                    val presignRes = aws.presignMedia(
                         scope = "spot",
                         targetId = region.code,
                         contentType = "image/jpeg",
                         fileSizeBytes = bytes.size,
                         fileName = "spot.jpg",
                     )
-                    presign.onSuccess { p ->
-                        aws.uploadPhotoBytes(p.uploadUrl, "image/jpeg", bytes)
-                            .onSuccess { mediaIds += p.mediaId }
+                    val presigned = presignRes.getOrNull()
+                    if (presigned == null) {
+                        error = presignRes.exceptionOrNull()?.message
+                            ?: "Unable to upload photo right now, try again later"
+                        busy = false
+                        return@launch
                     }
+                    val uploadRes = aws.uploadPhotoBytes(presigned.uploadUrl, "image/jpeg", bytes)
+                    if (uploadRes.isFailure) {
+                        error = uploadRes.exceptionOrNull()?.message
+                            ?: "Unable to upload photo right now, try again later"
+                        busy = false
+                        return@launch
+                    }
+                    mediaIds += presigned.mediaId
                 }
 
                 if (isSignedIn && aws.isConfigured) {
@@ -670,8 +684,8 @@ private fun AddSpotDialog(
                             averageRating = 5.0,
                             ratingCount = 1,
                             ratingSum = 5,
-                            highlightCount = 1,
-                            highlightedByUser = true,
+                            highlightCount = 0,
+                            highlightedByUser = false,
                             photoUrls = photoUrls,
                             authorSub = profile.userSub,
                             authorName = profile.displayName.ifBlank { "Traveler" },
@@ -801,11 +815,28 @@ fun AddThreadDialog(
 
                 val bytes = photoBytes
                 if (isSignedIn && aws.isConfigured && bytes != null) {
-                    aws.presignMedia("thread", region.code, "image/jpeg", bytes.size, "thread.jpg")
-                        .onSuccess { p ->
-                            aws.uploadPhotoBytes(p.uploadUrl, "image/jpeg", bytes)
-                                .onSuccess { mediaIds += p.mediaId }
-                        }
+                    val presignRes = aws.presignMedia(
+                        scope = "thread",
+                        targetId = region.code,
+                        contentType = "image/jpeg",
+                        fileSizeBytes = bytes.size,
+                        fileName = "thread.jpg",
+                    )
+                    val presigned = presignRes.getOrNull()
+                    if (presigned == null) {
+                        error = presignRes.exceptionOrNull()?.message
+                            ?: "Unable to upload photo right now, try again later"
+                        busy = false
+                        return@launch
+                    }
+                    val uploadRes = aws.uploadPhotoBytes(presigned.uploadUrl, "image/jpeg", bytes)
+                    if (uploadRes.isFailure) {
+                        error = uploadRes.exceptionOrNull()?.message
+                            ?: "Unable to upload photo right now, try again later"
+                        busy = false
+                        return@launch
+                    }
+                    mediaIds += presigned.mediaId
                 }
 
                 if (isSignedIn && aws.isConfigured) {

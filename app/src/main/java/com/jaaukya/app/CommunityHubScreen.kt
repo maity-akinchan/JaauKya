@@ -37,10 +37,27 @@ fun CommunityHubScreen(
     var activeThread by remember { mutableStateOf<CommunityThread?>(null) }
 
     var localThreads by remember { mutableStateOf(profileStore.loadLocalThreads()) }
+    var remoteThreads by remember { mutableStateOf<List<CommunityThread>>(emptyList()) }
     var localComments by remember { mutableStateOf(profileStore.loadLocalComments()) }
 
-    val allThreads = remember(localThreads, localComments) {
-        SeedRepository.allThreads(context, localThreads, localComments)
+    val targetRegion = remember(selectedRegionCode, regions, profile) {
+        regions.firstOrNull { it.code == selectedRegionCode }
+            ?: regions.firstOrNull { it.code == profile.homeRegionCode }
+            ?: regions.first()
+    }
+
+    LaunchedEffect(selectedRegionCode, isSignedIn, targetRegion.code) {
+        if (isSignedIn && aws.isConfigured) {
+            val codeToFetch = if (selectedRegionCode == "ALL") targetRegion.code else selectedRegionCode
+            aws.fetchRegionThreads(codeToFetch).onSuccess { fetched ->
+                remoteThreads = (fetched + remoteThreads).distinctBy { it.id }
+            }
+        }
+    }
+
+    val allThreads = remember(localThreads, remoteThreads, localComments) {
+        val base = SeedRepository.allThreads(context, localThreads, localComments)
+        (remoteThreads + base).distinctBy { it.id }
     }
 
     val filtered = remember(allThreads, filterType, selectedRegionCode) {
@@ -49,12 +66,6 @@ fun CommunityHubScreen(
             val matchesRegion = selectedRegionCode == "ALL" || thread.regionCode.equals(selectedRegionCode, ignoreCase = true)
             matchesType && matchesRegion
         }
-    }
-
-    val targetRegion = remember(selectedRegionCode, regions, profile) {
-        regions.firstOrNull { it.code == selectedRegionCode }
-            ?: regions.firstOrNull { it.code == profile.homeRegionCode }
-            ?: regions.first()
     }
 
     Column(

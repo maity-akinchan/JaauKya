@@ -150,7 +150,7 @@ object SeedRepository {
                 ratingCount = adjustedCount,
                 ratingSum = adjustedSum,
                 highlightCount = spot.highlightCount + if (userHighlight) 1 else 0,
-                highlightedByUser = userHighlight,
+                highlightedByUser = (spot.highlightedByUser == true) || userHighlight,
             )
         }
     }
@@ -260,14 +260,16 @@ object SeedRepository {
     private val piiRegexes = listOf(
         Regex("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", RegexOption.IGNORE_CASE),
         Regex("(?:\\+91[\\s-]?)?[6-9]\\d{9}\\b"),
+        Regex("(?:\\+91[\\s-]?)?[6-9]\\d{4}[\\s-]?\\d{5}\\b"),
         Regex("\\b\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{4}\\b"),
         Regex("\\b[A-Z]{5}\\d{4}[A-Z]\\b"),
         Regex("\\b(home address is|phone number is|whatsapp me at|call me at)\\b", RegexOption.IGNORE_CASE),
     )
 
     private val toxicRegexes = listOf(
-        Regex("\\b(kill yourself|kys|terrorist|rape|molest|porn|xxx|escort|fuck|bitch|bastard|asshole|cunt|stalker)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(kill yourself|kys|terrorist|rape|molest|porn|xxx|escort|fuck(?:ing|er|ed|s)?|bitch|bastard|asshole|cunt|stalker)\\b", RegexOption.IGNORE_CASE),
         Regex("\\b(madarchod|behenchod|bhosdike|chutiya|harami|randi)\\b", RegexOption.IGNORE_CASE),
+        Regex("(मादरचोद|बहनचोद|चूतिया|हरामी|भोसड़ीके|रंडी)"),
         Regex("\\b(hate all|attack them|beat them up)\\b", RegexOption.IGNORE_CASE),
     )
 
@@ -276,9 +278,9 @@ object SeedRepository {
     )
 
     private val unreliableCommitmentRegexes = listOf(
-        Regex("\\b(weather forecast|rain forecast|snow forecast|will definitely rain|won't rain|no rain guaranteed|zero chance of rain|guaranteed sunshine|temperature will be)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(weather forecast|rain forecast|rainy forecast|sunny forecast|snow forecast|will definitely rain|won't rain|no rain guaranteed|zero chance of rain|guaranteed sunshine|temperature will be)\\b", RegexOption.IGNORE_CASE),
         Regex("\\d+\\s?°\\s?[cf]\\b", RegexOption.IGNORE_CASE),
-        Regex("\\b(100%\\s*safe|guaranteed safe|completely safe road|zero accident|safety score\\s*:?\\s*\\d+|officially certified safe)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(100%\\s*safe|guaranteed safe|safe road guaranteed|completely safe road|zero accident|safety score\\s*:?\\s*\\d+|officially certified safe)\\b", RegexOption.IGNORE_CASE),
     )
 
     fun moderateTextLocally(text: String): ModerationResult {

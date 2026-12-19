@@ -3,11 +3,16 @@ package com.jaaukya.app
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.jaaukya.app.network.AwsGatewayClient
+import com.jaaukya.app.network.ConsumerApiException
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -81,6 +86,56 @@ class V2FeaturesTest {
         val existsMsg = AwsGatewayClient.mapAuthError("""{"__type":"UsernameExistsException"}""", authFallback)
         assertFalse(existsMsg.contains("Cognito", ignoreCase = true))
         assertFalse(existsMsg.contains("AWS", ignoreCase = true))
+
+        // mapNetworkError sanitizes IOException, hostnames, AWS terms, and SerializationException
+        assertEquals(
+            fallback,
+            AwsGatewayClient.mapNetworkError(UnknownHostException("cognito-idp.ap-south-1.amazonaws.com"), fallback),
+        )
+        assertEquals(
+            fallback,
+            AwsGatewayClient.mapNetworkError(SocketTimeoutException("timeout connecting to https://api.example.com"), fallback),
+        )
+        assertEquals(
+            fallback,
+            AwsGatewayClient.mapNetworkError(SerializationException("Unexpected JSON token"), fallback),
+        )
+        assertEquals(
+            fallback,
+            AwsGatewayClient.mapNetworkError(ConsumerApiException("AWS Bedrock unavailable"), fallback),
+        )
+        assertEquals(
+            "Please keep discussions respectful.",
+            AwsGatewayClient.mapNetworkError(ConsumerApiException("Please keep discussions respectful."), fallback),
+        )
+    }
+
+    @Test
+    fun apiJsonOmitsNullOptionalFieldsAndRateSpotIncludesSpotPayload() {
+        val apiJson = AwsGatewayClient.createApiJson()
+        val tripJson = apiJson.encodeToString(Trip(title = "Weekend", destination = "Pune"))
+        assertFalse(tripJson.contains("\"regionCode\":null"))
+        assertFalse(tripJson.contains("\"templateId\":null"))
+        assertFalse(tripJson.contains("\"heroPhotoUrl\":null"))
+
+        val client = AwsGatewayClient(context)
+        val withoutSpot = client.encodeRateSpotPayload(rating = 5, note = null, spot = null)
+        assertFalse(withoutSpot.contains("\"note\":null"))
+        assertFalse(withoutSpot.contains("\"spot\":null"))
+
+        val discoveredSpot = Spot(
+            id = "loc-123",
+            regionCode = "IN-HP",
+            name = "Mall Road Cafe",
+            category = "cafe",
+            city = "Shimla",
+            summary = "Warm coffee near the ridge.",
+            source = "amazon-location",
+        )
+        val withSpot = client.encodeRateSpotPayload(rating = 4, note = "Great view", spot = discoveredSpot)
+        assertTrue(withSpot.contains("\"spot\""))
+        assertTrue(withSpot.contains("\"loc-123\""))
+        assertFalse(withSpot.contains("\"externalPlaceId\":null"))
     }
 
     @Test
@@ -161,7 +216,59 @@ class V2FeaturesTest {
         assertTrue(search.communityMentions.isNotEmpty())
 
         assertFalse(SeedRepository.moderateTextLocally("Call me at +91 9876543210").approved)
+        assertFalse(SeedRepository.moderateTextLocally("WhatsApp +91 98765 43210").approved)
         assertFalse(SeedRepository.moderateTextLocally("100% safe road and weather forecast says 22°C").approved)
+        assertFalse(SeedRepository.moderateTextLocally("Rainy forecast for Sunday, safe road guaranteed").approved)
+        assertFalse(SeedRepository.moderateTextLocally("Sunny forecast all week").approved)
+        assertFalse(SeedRepository.moderateTextLocally("This fucking service is terrible").approved)
+        assertFalse(SeedRepository.moderateTextLocally("चूतिया मत बनाओ").approved)
         assertTrue(SeedRepository.moderateTextLocally("Visit the morning market near Mall Road before noon.").approved)
+    }
+
+    @Test
+    fun localSpotHighlightStatePreservesSingleSourceOfTruth() {
+        val store = LocalProfileStore(context)
+        val customSpot = Spot(
+            id = "spot-local-highlight-check",
+            regionCode = "IN-GA",
+            name = "Fontainhas Bakery",
+            category = "cafe",
+            city = "Panaji",
+            summary = "Quiet heritage bakery lane.",
+            highlightCount = 0,
+            highlightedByUser = false,
+        )
+        store.saveLocalSpots(listOf(customSpot))
+        val initial = SeedRepository.spotsForRegion(
+            context,
+            "IN-GA",
+            store.loadLocalSpots(),
+            emptyMap(),
+            store.loadUserHighlights(),
+        ).first { it.id == customSpot.id }
+        assertFalse(initial.highlightedByUser == true)
+        assertEquals(0, initial.highlightCount)
+
+        val toggledOn = store.toggleUserHighlight(customSpot.id)
+        val afterOn = SeedRepository.spotsForRegion(
+            context,
+            "IN-GA",
+            store.loadLocalSpots(),
+            emptyMap(),
+            toggledOn,
+        ).first { it.id == customSpot.id }
+        assertTrue(afterOn.highlightedByUser == true)
+        assertEquals(1, afterOn.highlightCount)
+
+        val toggledOff = store.toggleUserHighlight(customSpot.id)
+        val afterOff = SeedRepository.spotsForRegion(
+            context,
+            "IN-GA",
+            store.loadLocalSpots(),
+            emptyMap(),
+            toggledOff,
+        ).first { it.id == customSpot.id }
+        assertFalse(afterOff.highlightedByUser == true)
+        assertEquals(0, afterOff.highlightCount)
     }
 }

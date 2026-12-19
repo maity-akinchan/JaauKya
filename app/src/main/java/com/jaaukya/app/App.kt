@@ -369,6 +369,9 @@ fun JaauKya(
                                                         circle = synced
                                                         profileStore.saveCircle(synced)
                                                     }
+                                                    .onFailure { err ->
+                                                        syncNotice = err.message ?: "Couldn't save your changes, try again later"
+                                                    }
                                             }
                                         }
                                     },
@@ -377,7 +380,11 @@ fun JaauKya(
                                         circle = updated
                                         profileStore.saveCircle(updated)
                                         if (isSignedIn) {
-                                            scope.launch { aws.removeCircleContact(id) }
+                                            scope.launch {
+                                                aws.removeCircleContact(id).onFailure { err ->
+                                                    syncNotice = err.message ?: "Couldn't save your changes, try again later"
+                                                }
+                                            }
                                         }
                                     },
                                     onOpenAccountDialog = { showAccountSheet = true },
@@ -399,7 +406,22 @@ fun JaauKya(
                 t = currentTrip,
                 dismiss = { editingTrip = false },
                 save = { next ->
-                    if (currentTrip == null) saveAll(listOf(next) + trips) else updateTrip(next)
+                    if (currentTrip == null) {
+                        saveAll(listOf(next) + trips)
+                        if (isSignedIn) {
+                            scope.launch {
+                                aws.saveTripOptimistic(next)
+                                    .onSuccess { synced ->
+                                        saveAll(trips.map { if (it.id == synced.id) synced else it })
+                                    }
+                                    .onFailure { err ->
+                                        syncNotice = err.message ?: "Saved on this device"
+                                    }
+                            }
+                        }
+                    } else {
+                        updateTrip(next)
+                    }
                     editingTrip = false
                     selectedTripId = next.id
                 },
@@ -419,24 +441,55 @@ fun JaauKya(
                 onDismiss = { showAccountSheet = false },
                 onSignedIn = { nextSession ->
                     awsSession = nextSession
-                    val updatedProfile = profile.copy(
+                    val localDraft = profile.copy(
                         email = nextSession.email,
                         displayName = profile.displayName.ifBlank { nextSession.name },
                         onboardingCompleted = true,
                     )
-                    profile = updatedProfile
-                    profileStore.saveProfile(updatedProfile)
+                    val localContacts = circle
+                    profile = localDraft
+                    profileStore.saveProfile(localDraft)
                     scope.launch {
-                        aws.saveProfile(updatedProfile).onSuccess { remoteProf ->
-                            profile = remoteProf
-                            profileStore.saveProfile(remoteProf)
-                        }
+                        aws.fetchProfile()
+                            .onSuccess { remoteProf ->
+                                if (remoteProf.onboardingCompleted && remoteProf.displayName.isNotBlank()) {
+                                    profile = remoteProf
+                                    profileStore.saveProfile(remoteProf)
+                                } else {
+                                    aws.saveProfile(localDraft).onSuccess { savedProf ->
+                                        profile = savedProf
+                                        profileStore.saveProfile(savedProf)
+                                    }
+                                }
+                            }
+                            .onFailure {
+                                aws.saveProfile(localDraft).onSuccess { savedProf ->
+                                    profile = savedProf
+                                    profileStore.saveProfile(savedProf)
+                                }
+                            }
+
                         aws.fetchCircle().onSuccess { remoteCircle ->
                             if (remoteCircle.isNotEmpty()) {
                                 circle = remoteCircle
                                 profileStore.saveCircle(remoteCircle)
+                            } else if (localContacts.isNotEmpty()) {
+                                val syncedContacts = mutableListOf<CircleContact>()
+                                localContacts.forEach { contact ->
+                                    aws.addCircleContact(
+                                        displayName = contact.displayName,
+                                        email = contact.email,
+                                        relation = contact.relation,
+                                        role = contact.role,
+                                    ).onSuccess { syncedContacts += it }
+                                }
+                                if (syncedContacts.isNotEmpty()) {
+                                    circle = syncedContacts
+                                    profileStore.saveCircle(syncedContacts)
+                                }
                             }
                         }
+
                         aws.fetchTrips().onSuccess { remoteTrips ->
                             if (remoteTrips.isNotEmpty()) saveAll(remoteTrips)
                         }

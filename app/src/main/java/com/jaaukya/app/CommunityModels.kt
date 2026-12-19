@@ -162,6 +162,12 @@ data class CreateSpotRequest(
 data class RateSpotRequest(
     val rating: Int,
     val note: String? = null,
+    val spot: Spot? = null,
+)
+
+@Serializable
+data class HighlightSpotRequest(
+    val spot: Spot? = null,
 )
 
 @Serializable
