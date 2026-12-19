@@ -23,6 +23,42 @@ fun money(paise: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "
 
 val priceUnits = listOf("Per person", "Per room/night", "Per room", "Per night", "Group")
 val items = listOf("Stay", "Return", "Outing", "Group", "Budget", "Plan", "Pickup", "Occupancy", "Personal")
+val tripCategories = listOf("All", "Winter", "Beach", "Heritage", "Hills")
+
+@Serializable
+data class ConcernCitation(
+    val taskId: String,
+    val question: String,
+    val answerText: String,
+    val owner: String,
+    val source: String,
+    val date: String,
+)
+
+@Serializable
+data class SuggestedChecklistTask(
+    val question: String,
+    val item: String,
+)
+
+@Serializable
+data class SuggestedChangePreview(
+    val field: String,
+    val currentValue: String,
+    val requestedValue: String,
+    val impactNote: String,
+)
+
+@Serializable
+data class ConcernAnalysis(
+    val language: String = "en-IN",
+    val groundingStatus: String = "UNCONFIRMED",
+    val answerSummary: String = "",
+    val citations: List<ConcernCitation> = emptyList(),
+    val suggestedChecklistTask: SuggestedChecklistTask? = null,
+    val suggestedChangePreview: SuggestedChangePreview? = null,
+    val modelSource: String = "deterministic-fallback",
+)
 
 @Serializable
 data class Member(val name: String, val going: Boolean = true, val consent: Boolean = false)
@@ -130,6 +166,7 @@ data class Trip(
     val budget: Long = 0,
     val reason: String = "",
     val art: Int = 0,
+    val category: String = "Winter",
     val members: List<Member> = listOf(Member("You", consent = true)),
     val options: List<Plan> = listOf(Plan()),
     val selected: Int = 0,
@@ -403,15 +440,128 @@ private fun manali(): Trip {
 
 fun sampleTrips(): List<Trip> = listOf(
     manali(),
-    Trip("Goa", "Pune", "Goa", "12–15 Jan", 1200000L, "A long weekend by the sea.", 1,
+    Trip("Goa", "Pune", "Goa", "12–15 Jan", 1200000L, "A long weekend by the sea.", 1, category = "Beach",
         members = listOf(Member("Aanya", consent = true), Member("Riya"), Member("Dev")),
         options = listOf(Plan(nights = 3, outing = "Beach walk", backup = "Museum visit")),
         tasks = listOf(Task("Which train works for everyone?", "Return", "Dev"))),
-    Trip("Jaipur", "Delhi", "Jaipur", "8–9 Feb", 550000L, "Explore the old city.", 2,
+    Trip("Jaipur", "Delhi", "Jaipur", "8–9 Feb", 550000L, "Explore the old city.", 2, category = "Heritage",
         options = listOf(Plan(outing = "Amer Fort"))),
-    Trip("Darjeeling", "Kolkata", "Darjeeling", "5–8 Mar", 900000L, "Tea gardens and mountain views.", 3,
+    Trip("Darjeeling", "Kolkata", "Darjeeling", "5–8 Mar", 900000L, "Tea gardens and mountain views.", 3, category = "Hills",
         options = listOf(Plan(nights = 3, outing = "Tea garden walk")))
 )
+
+/** Deterministic multilingual fallback matching shared/src/engine.ts; never invents facts. */
+fun matchConcernLocally(trip: Trip, question: String, language: String = "en-IN"): ConcernAnalysis {
+    val q = question.lowercase(Locale.ROOT)
+    val plan = trip.plan
+    val mentionsEarlierTime = Regex("(5\\s*pm|17:00|4:30|saade\\s*chaar|paanch|পাঁচ|পাচ|पाँच|पांच|before dark|andhera|shaam|সন্ধ্যা)")
+        .containsMatchIn(q)
+
+    if (mentionsEarlierTime && plan.departure.isNotBlank()) {
+        val shortBy = plan.shortBy ?: 0
+        val impact = if (shortBy > 0) {
+            "Current plan is short by $shortBy min (finish by ${plan.latestEnd}). Return fare quote must be rechecked."
+        } else {
+            "Changing the return timing reopens the return fare quote and pickup timing check."
+        }
+        val summary = when (language) {
+            "bn-IN" -> "বর্তমান রিটার্ন বাস ${plan.departure}-এ। সময় বদলালে ভাড়ার কোটেশন আবার যাচাই করতে হবে।"
+            "hi-IN", "hinglish" -> "Abhi return bus ${plan.departure} ki hai. Time badalne par naya bus quote aur finish time recheck hoga."
+            else -> "Planned return leaves at ${plan.departure}. Moving it earlier requires a fresh bus quote and adjusting the last outing."
+        }
+        return ConcernAnalysis(
+            language = language,
+            groundingStatus = "TIMING_CONFLICT",
+            answerSummary = summary,
+            suggestedChecklistTask = SuggestedChecklistTask("Recheck return bus quote for earlier arrival", "Return"),
+            suggestedChangePreview = SuggestedChangePreview(
+                field = "Return / Finish",
+                currentValue = if (plan.end.isNotBlank()) "Finish ${plan.end} · Bus ${plan.departure}" else "Bus ${plan.departure}",
+                requestedValue = "Return by 17:00",
+                impactNote = impact,
+            ),
+            modelSource = "deterministic-fallback",
+        )
+    }
+
+    data class TopicRule(val item: String, val queryTerms: List<String>, val taskTerms: List<String>, val fallback: String)
+    val groups = listOf(
+        TopicRule("Stay", listOf("heater", "heating", "thand", "ठंड", "ঠান্ডা", "হিটার"), listOf("heat", "heater"), "Does the stay include room heating?"),
+        TopicRule("Stay", listOf("cancel", "cancellation", "refund"), listOf("cancel"), "What are the cancellation terms?"),
+        TopicRule("Return", listOf("fare", "ticket", "kiraya", "ভাড়া", "bus"), listOf("fare", "return", "bus"), "What is the confirmed return bus fare?"),
+        TopicRule("Pickup", listOf("pickup", "stop", "distance", "door", "दूर", "কত দূর"), listOf("pickup", "stop", "far"), "How far is the stay from the pickup point?"),
+        TopicRule("Occupancy", listOf("fit", "occupancy", "share", "কজন"), listOf("fit", "rooms", "quoted"), "Will the quoted rooms fit everyone?"),
+        TopicRule("Outing", listOf("solang", "snow", "barf", "बर्फ", "backup", "indoor"), listOf("outing", "backup", "indoor", "warm"), "What is the indoor backup activity?"),
+    )
+    val matched = groups.firstOrNull { g -> g.queryTerms.any { q.contains(it) } }
+    val stopWords = setOf("there", "about", "where", "which", "their", "would", "could", "should", "hotel", "rooms")
+    val candidates = if (matched != null) {
+        trip.tasks.filter { t ->
+            t.item == matched.item && matched.taskTerms.any { t.question.lowercase(Locale.ROOT).contains(it) }
+        }
+    } else {
+        trip.tasks.filter { t ->
+            t.question.lowercase(Locale.ROOT)
+                .replace(Regex("[^a-z0-9\\s]"), "")
+                .split(" ")
+                .filter { it.length > 4 && it !in stopWords }
+                .any { w -> q.contains(w) }
+        }
+    }
+
+    val answered = candidates.filter { trip.status(it) == "Answered" }
+    if (answered.isNotEmpty()) {
+        val citations = answered.mapNotNull { t ->
+            val a = t.answer ?: return@mapNotNull null
+            ConcernCitation(t.id, t.question, a.text, a.owner.ifBlank { t.owner.ifBlank { "Group" } }, a.source.ifBlank { "Check" }, a.date)
+        }
+        val first = citations.first()
+        val summary = when (language) {
+            "bn-IN" -> "${first.owner} (${first.date}) জানিয়েছেন: ${first.answerText}"
+            "hi-IN", "hinglish" -> "${first.owner} ne ${first.date} ko check kiya: ${first.answerText}"
+            else -> "${first.owner} checked on ${first.date}: ${first.answerText}"
+        }
+        return ConcernAnalysis(
+            language = language,
+            groundingStatus = "RECORDED",
+            answerSummary = summary,
+            citations = citations,
+            modelSource = "deterministic-fallback",
+        )
+    }
+
+    val recheck = candidates.firstOrNull { trip.status(it) == "Check again" }
+    if (recheck != null) {
+        val summary = when (language) {
+            "bn-IN" -> "প্ল্যান বদলে যাওয়ায় \"${recheck.question}\" আবার যাচাই করতে হবে।"
+            "hi-IN", "hinglish" -> "Plan badalne ke baad \"${recheck.question}\" dobara confirm karna baaki hai."
+            else -> "Plan details changed, so \"${recheck.question}\" needs to be checked again."
+        }
+        return ConcernAnalysis(
+            language = language,
+            groundingStatus = "NEEDS_RECHECK",
+            answerSummary = summary,
+            suggestedChecklistTask = SuggestedChecklistTask(recheck.question, recheck.item),
+            modelSource = "deterministic-fallback",
+        )
+    }
+
+    val summary = when (language) {
+        "bn-IN" -> "দল এখনো এটি নিশ্চিত করেনি। চেকলিস্টে যোগ করে জিজ্ঞেস করুন।"
+        "hi-IN", "hinglish" -> "Group ne abhi yeh confirm nahi kiya hai. Checklist mein add karein?"
+        else -> "The group hasn’t confirmed this yet. Add it as a checklist question?"
+    }
+    return ConcernAnalysis(
+        language = language,
+        groundingStatus = "UNCONFIRMED",
+        answerSummary = summary,
+        suggestedChecklistTask = SuggestedChecklistTask(
+            question = if (question.trim().length >= 8) question.trim() else matched?.fallback ?: question.trim(),
+            item = matched?.item ?: "Plan",
+        ),
+        modelSource = "deterministic-fallback",
+    )
+}
 
 class TripStore(context: Context) {
     private val prefs = context.getSharedPreferences("local_boards", Context.MODE_PRIVATE)

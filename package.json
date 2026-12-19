@@ -1,0 +1,19 @@
+{
+  "name": "jaaukya-monorepo",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "backend",
+    "infra",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=shared && npm run build --workspace=backend && npm run build --workspace=infra && npm run build --workspace=web",
+    "test": "npm test --workspace=shared && npm test --workspace=backend && npm test --workspace=infra",
+    "synth": "npm run synth --workspace=infra",
+    "dev:web": "npm run dev --workspace=web"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

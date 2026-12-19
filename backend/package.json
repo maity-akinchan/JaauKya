@@ -1,0 +1,28 @@
+{
+  "name": "@jaaukya/backend",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.777.0",
+    "@aws-sdk/client-dynamodb": "^3.777.0",
+    "@aws-sdk/client-scheduler": "^3.777.0",
+    "@aws-sdk/client-sns": "^3.777.0",
+    "@aws-sdk/credential-providers": "^3.777.0",
+    "@aws-sdk/lib-dynamodb": "^3.777.0",
+    "@jaaukya/shared": "*",
+    "@smithy/protocol-http": "^5.1.0",
+    "@smithy/signature-v4": "^5.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.148",
+    "@types/node": "^22.13.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

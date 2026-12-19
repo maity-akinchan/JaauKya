@@ -1,0 +1,413 @@
+import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { describe, expect, it } from "vitest";
+import { createSampleManaliTrip, type Feedback, type Trip, type Version } from "@jaaukya/shared";
+import {
+  createAssistantHandler,
+  presignTranscribeWebSocketUrl,
+  verifyGroundedAnalysis,
+  type BedrockClientPort,
+} from "../handlers/assistant.js";
+import { createFamilyHandler } from "../handlers/family.js";
+import { createTripsHandler } from "../handlers/trips.js";
+import { createReminderDispatcher, createUpdatesHandler } from "../handlers/updates.js";
+import type {
+  MemberGrant,
+  ParentGrant,
+  StoredQuickUpdate,
+  StoredReminder,
+  TripRepositoryPort,
+} from "../lib/dynamo.js";
+import { HttpError } from "../lib/http.js";
+
+class InMemoryTripRepo implements TripRepositoryPort {
+  trips = new Map<string, Trip>();
+  members = new Map<string, MemberGrant>();
+  parents = new Map<string, ParentGrant>();
+  versions = new Map<string, Version[]>();
+  updates = new Map<string, StoredQuickUpdate[]>();
+  reminders = new Map<string, StoredReminder>();
+
+  async getTrip(tripId: string) {
+    return this.trips.get(tripId) ?? null;
+  }
+  async listTravelerTripIds(userSub: string) {
+    return [...this.members.values()].filter((m) => m.userSub === userSub).map((m) => m.tripId);
+  }
+  async listParentGrants(parentSub: string) {
+    return [...this.parents.values()].filter((p) => p.parentSub === parentSub && !p.revoked);
+  }
+  async getMemberGrant(tripId: string, userSub: string) {
+    return this.members.get(`${tripId}#${userSub}`) ?? null;
+  }
+  async getParentGrant(tripId: string, parentSub: string) {
+    return this.parents.get(`${tripId}#${parentSub}`) ?? null;
+  }
+  async createTrip(trip: Trip, owner: MemberGrant) {
+    const initial = { ...trip, revision: 1 };
+    this.trips.set(initial.id, initial);
+    this.members.set(`${initial.id}#${owner.userSub}`, owner);
+    return initial;
+  }
+  async saveTripOptimistic(trip: Trip, expectedRevision: number) {
+    const existing = this.trips.get(trip.id);
+    if (!existing || existing.revision !== expectedRevision) {
+      throw new HttpError(409, "REVISION_CONFLICT", "Stale revision");
+    }
+    const next = { ...trip, revision: expectedRevision + 1 };
+    this.trips.set(trip.id, next);
+    return next;
+  }
+  async deleteTrip(tripId: string) {
+    this.trips.delete(tripId);
+  }
+  async putMemberGrant(grant: MemberGrant) {
+    this.members.set(`${grant.tripId}#${grant.userSub}`, grant);
+  }
+  async putFamilyVersion(tripId: string, version: Version, parentGrant?: ParentGrant) {
+    const list = this.versions.get(tripId) ?? [];
+    this.versions.set(tripId, [...list, version]);
+    if (parentGrant) {
+      this.parents.set(`${tripId}#${parentGrant.parentSub}`, parentGrant);
+    }
+  }
+  async getFamilyVersion(tripId: string, versionNumber: number) {
+    return (this.versions.get(tripId) ?? []).find((v) => v.number === versionNumber) ?? null;
+  }
+  async listFamilyVersions(tripId: string) {
+    return this.versions.get(tripId) ?? [];
+  }
+  async appendFeedback(tripId: string, versionNumber: number, feedback: Feedback) {
+    const list = this.versions.get(tripId) ?? [];
+    const target = list.find((v) => v.number === versionNumber);
+    if (!target || target.revoked) throw new HttpError(403, "VERSION_REVOKED", "Revoked");
+    target.feedback = [...target.feedback, feedback];
+  }
+  async revokeFamilyVersion(tripId: string, versionNumber: number, parentSub?: string) {
+    const list = this.versions.get(tripId) ?? [];
+    const target = list.find((v) => v.number === versionNumber);
+    if (target) target.revoked = true;
+    if (parentSub) {
+      const grant = this.parents.get(`${tripId}#${parentSub}`);
+      if (grant) grant.revoked = true;
+    }
+  }
+  async putQuickUpdate(update: StoredQuickUpdate) {
+    const list = this.updates.get(update.tripId) ?? [];
+    this.updates.set(update.tripId, [update, ...list]);
+  }
+  async listQuickUpdates(tripId: string) {
+    return this.updates.get(tripId) ?? [];
+  }
+  async putReminder(reminder: StoredReminder) {
+    this.reminders.set(`${reminder.tripId}#${reminder.id}`, reminder);
+  }
+  async getReminder(tripId: string, reminderId: string) {
+    return this.reminders.get(`${tripId}#${reminderId}`) ?? null;
+  }
+}
+
+function mockEvent(opts: {
+  method: string;
+  path: string;
+  sub: string;
+  groups: string[];
+  name?: string;
+  pathParameters?: Record<string, string>;
+  body?: unknown;
+}): APIGatewayProxyEventV2 {
+  return {
+    version: "2.0",
+    routeKey: `${opts.method} ${opts.path}`,
+    rawPath: opts.path,
+    rawQueryString: "",
+    headers: {},
+    pathParameters: opts.pathParameters,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    isBase64Encoded: false,
+    requestContext: {
+      accountId: "123456789012",
+      apiId: "test",
+      domainName: "api.example.com",
+      domainPrefix: "api",
+      http: {
+        method: opts.method,
+        path: opts.path,
+        protocol: "HTTP/1.1",
+        sourceIp: "127.0.0.1",
+        userAgent: "vitest",
+      },
+      requestId: "req-1",
+      routeKey: `${opts.method} ${opts.path}`,
+      stage: "$default",
+      time: "19/Dec/2026:12:00:00 +0000",
+      timeEpoch: Date.now(),
+      authorizer: {
+        jwt: {
+          claims: {
+            sub: opts.sub,
+            email: `${opts.sub}@example.com`,
+            name: opts.name ?? opts.sub,
+            "cognito:groups": opts.groups,
+          },
+          scopes: [],
+        },
+      },
+    } as unknown as APIGatewayProxyEventV2["requestContext"],
+  };
+}
+
+describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
+  it("enforces optimistic concurrency control (409 Conflict) and traveler RBAC", async () => {
+    const repo = new InMemoryTripRepo();
+    const tripsHandler = createTripsHandler(repo);
+    const manali = createSampleManaliTrip();
+
+    // Parent cannot create or read raw collaborative trips
+    const forbiddenRes = (await tripsHandler(
+      mockEvent({ method: "POST", path: "/v1/trips", sub: "mum-1", groups: ["parent"], body: manali })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(forbiddenRes.statusCode).toBe(403);
+
+    // Traveler creates trip (revision 1)
+    const createRes = (await tripsHandler(
+      mockEvent({ method: "POST", path: "/v1/trips", sub: "aanya-1", groups: ["traveler"], name: "Aanya", body: manali })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(createRes.statusCode).toBe(201);
+
+    // Valid optimistic update (revision 1 -> 2)
+    const updateOk = (await tripsHandler(
+      mockEvent({
+        method: "PUT",
+        path: `/v1/trips/${manali.id}`,
+        pathParameters: { tripId: manali.id },
+        sub: "aanya-1",
+        groups: ["traveler"],
+        body: { expectedRevision: 1, trip: { ...manali, title: "Manali Winter" } },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(updateOk.statusCode).toBe(200);
+
+    // Stale revision update fails with 409 Conflict
+    const staleRes = (await tripsHandler(
+      mockEvent({
+        method: "PUT",
+        path: `/v1/trips/${manali.id}`,
+        pathParameters: { tripId: manali.id },
+        sub: "aanya-1",
+        groups: ["traveler"],
+        body: { expectedRevision: 1, trip: { ...manali, title: "Stale write" } },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(staleRes.statusCode).toBe(409);
+  });
+
+  it("enforces privacy boundary and immediate revocation for parent versions", async () => {
+    const repo = new InMemoryTripRepo();
+    const events: string[] = [];
+    const familyHandler = createFamilyHandler(repo, {
+      publishFamilyEvent: async (subject) => {
+        events.push(subject);
+      },
+    });
+    const manali = createSampleManaliTrip();
+    await repo.createTrip(manali, { tripId: manali.id, userSub: "aanya-1", role: "OWNER" });
+
+    // Publish version 1 to parent mum-1
+    const pubRes = (await familyHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/trips/${manali.id}/versions`,
+        pathParameters: { tripId: manali.id },
+        sub: "aanya-1",
+        groups: ["traveler"],
+        name: "Aanya",
+        body: { recipient: "Mum", recipientSub: "mum-1", names: false, costs: true },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(pubRes.statusCode).toBe(201);
+    expect(events).toHaveLength(1);
+
+    // Parent reads v1 — receives anonymized Traveler names and only 1 selected option
+    const readRes = (await familyHandler(
+      mockEvent({
+        method: "GET",
+        path: `/v1/trips/${manali.id}/versions/1`,
+        pathParameters: { tripId: manali.id, versionNumber: "1" },
+        sub: "mum-1",
+        groups: ["parent"],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(readRes.statusCode).toBe(200);
+    expect(readRes.body).not.toContain("Riya");
+    expect(JSON.parse(readRes.body!).version.trip.options).toHaveLength(1);
+
+    // Unrelated parent is denied
+    const intruderRes = (await familyHandler(
+      mockEvent({
+        method: "GET",
+        path: `/v1/trips/${manali.id}/versions/1`,
+        pathParameters: { tripId: manali.id, versionNumber: "1" },
+        sub: "stranger-9",
+        groups: ["parent"],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(intruderRes.statusCode).toBe(403);
+
+    // Traveler revokes v1 -> Parent immediately loses access
+    const revokeRes = (await familyHandler(
+      mockEvent({
+        method: "DELETE",
+        path: `/v1/trips/${manali.id}/versions/1`,
+        pathParameters: { tripId: manali.id, versionNumber: "1" },
+        sub: "aanya-1",
+        groups: ["traveler"],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(revokeRes.statusCode).toBe(200);
+
+    const afterRevoke = (await familyHandler(
+      mockEvent({
+        method: "GET",
+        path: `/v1/trips/${manali.id}/versions/1`,
+        pathParameters: { tripId: manali.id, versionNumber: "1" },
+        sub: "mum-1",
+        groups: ["parent"],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(afterRevoke.statusCode).toBe(403);
+  });
+
+  it("strips hallucinated Bedrock citations and generates valid Transcribe SigV4 WebSocket URLs", async () => {
+    const manali = createSampleManaliTrip();
+    const hallucinated = verifyGroundedAnalysis(manali, {
+      language: "en-IN",
+      groundingStatus: "RECORDED",
+      answerSummary: "Hotel has a swimming pool and verified road clearance.",
+      citations: [
+        {
+          taskId: "non-existent-id",
+          question: "Made up",
+          answerText: "Yes",
+          owner: "Fake",
+          source: "Invented",
+          date: "19 Dec",
+        },
+      ],
+      suggestedChecklistTask: null,
+      suggestedChangePreview: null,
+      modelSource: "bedrock",
+    });
+    expect(hallucinated.groundingStatus).toBe("UNCONFIRMED");
+    expect(hallucinated.citations).toHaveLength(0);
+    expect(hallucinated.suggestedChecklistTask).not.toBeNull();
+
+    // Presigned Transcribe Streaming WebSocket URL test (with mock STS creds)
+    const signed = await presignTranscribeWebSocketUrl({
+      region: "ap-south-1",
+      languageCode: "bn-IN",
+      sampleRate: 16000,
+      expiresInSeconds: 120,
+      credentialsProvider: async () => ({
+        accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+        secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        sessionToken: "IQoJb3JpZ2luX2VjEEXAMPLETOKEN",
+      }),
+    });
+    const parsedUrl = new URL(signed.url);
+    expect(parsedUrl.protocol).toBe("wss:");
+    expect(parsedUrl.host).toBe("transcribestreaming.ap-south-1.amazonaws.com:8443");
+    expect(parsedUrl.pathname).toBe("/stream-transcription-websocket");
+    expect(parsedUrl.searchParams.get("language-code")).toBe("bn-IN");
+    expect(parsedUrl.searchParams.get("X-Amz-Expires")).toBe("120");
+    expect(parsedUrl.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
+    expect(parsedUrl.searchParams.get("X-Amz-Security-Token")).toBe("IQoJb3JpZ2luX2VjEEXAMPLETOKEN");
+
+    // Assistant handler falls back deterministically if Bedrock throws
+    const repo = new InMemoryTripRepo();
+    await repo.createTrip(manali, { tripId: manali.id, userSub: "aanya-1", role: "OWNER" });
+    const failingBedrock: BedrockClientPort = {
+      askGrounded: async () => {
+        throw new Error("ThrottlingException");
+      },
+    };
+    const askHandler = createAssistantHandler(repo, failingBedrock);
+    const res = (await askHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/trips/${manali.id}/ask`,
+        pathParameters: { tripId: manali.id },
+        sub: "aanya-1",
+        groups: ["traveler"],
+        body: { question: "Hotel mein heater hai?", language: "hinglish" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body!);
+    expect(body.analysis.groundingStatus).toBe("RECORDED");
+    expect(body.analysis.modelSource).toBe("deterministic-fallback");
+  });
+
+  it("handles EventBridge Scheduler check-in reminders idempotently", async () => {
+    const repo = new InMemoryTripRepo();
+    const manali = createSampleManaliTrip();
+    await repo.createTrip(manali, { tripId: manali.id, userSub: "aanya-1", role: "OWNER" });
+
+    const scheduled: string[] = [];
+    const notifications: string[] = [];
+    const updatesHandler = createUpdatesHandler(
+      repo,
+      { scheduleCheckInReminder: async ({ scheduleName }) => { scheduled.push(scheduleName); } },
+      { publishUpdate: async (subject) => { notifications.push(subject); } }
+    );
+    const dispatcher = createReminderDispatcher(repo, {
+      publishUpdate: async (subject) => { notifications.push(subject); },
+    });
+
+    const postRes = (await updatesHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/trips/${manali.id}/updates`,
+        pathParameters: { tripId: manali.id },
+        sub: "aanya-1",
+        groups: ["traveler"],
+        name: "Aanya",
+        body: {
+          kind: "away",
+          message: "Going for snow activities, will check in around 4 PM.",
+          nextUpdateAtIso: "2026-12-27T10:30:00Z",
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(postRes.statusCode).toBe(201);
+    const { update, reminderId } = JSON.parse(postRes.body!);
+    expect(scheduled).toHaveLength(1);
+
+    // If no newer check-in arrived, reminder dispatches calmly
+    const dispatched = await dispatcher({
+      tripId: manali.id,
+      reminderId,
+      authorName: "Aanya",
+      createdAt: update.createdAt,
+    });
+    expect(dispatched.dispatched).toBe(true);
+
+    // If traveler sends a newer update, reminder is an idempotent no-op
+    await repo.putQuickUpdate({
+      id: "upd-newer",
+      tripId: manali.id,
+      authorSub: "aanya-1",
+      authorName: "Aanya",
+      kind: "hotel_checkin",
+      message: "Back at hotel!",
+      createdAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const skipped = await dispatcher({
+      tripId: manali.id,
+      reminderId,
+      authorName: "Aanya",
+      createdAt: update.createdAt,
+    });
+    expect(skipped.dispatched).toBe(false);
+    expect(skipped.reason).toBe("already_updated");
+  });
+});

@@ -5,6 +5,15 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.serialization'
 }
 
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def awsProp = { String key, String fallback = '' ->
+    (localProps.getProperty(key) ?: System.getenv(key) ?: fallback).replace('"', '\\"')
+}
+
 android {
     namespace 'com.jaaukya.app'
     compileSdk 35
@@ -13,12 +22,16 @@ android {
         applicationId 'com.jaaukya.app'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
+        buildConfigField 'String', 'API_BASE_URL', "\"${awsProp('JAAUKYA_API_BASE_URL')}\""
+        buildConfigField 'String', 'AWS_REGION', "\"${awsProp('JAAUKYA_AWS_REGION', 'ap-south-1')}\""
+        buildConfigField 'String', 'COGNITO_CLIENT_ID', "\"${awsProp('JAAUKYA_COGNITO_CLIENT_ID')}\""
     }
 
     buildFeatures {
         compose true
+        buildConfig true
     }
     testOptions {
         unitTests.includeAndroidResources = true
@@ -44,6 +57,7 @@ dependencies {
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.ui:ui'
     implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
     testImplementation 'androidx.compose.ui:ui-test-junit4'

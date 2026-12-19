@@ -1,106 +1,155 @@
 package com.jaaukya.app
 
-import java.time.LocalDate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jaaukya.app.ui.*
+import java.time.LocalDate
 
 @Composable
 fun Checks(t: Trip, update: (Trip) -> Unit) {
-    var showOpen by rememberSaveable(t.id) { mutableStateOf(false) }
+    var filter by rememberSaveable(t.id) { mutableStateOf("All") }
     var adding by rememberSaveable(t.id) { mutableStateOf(false) }
     var activeId by rememberSaveable(t.id) { mutableStateOf<String?>(null) }
     val answered = t.tasks.size - t.open.size
+    val recheckCount = t.tasks.count { t.status(it) == "Check again" }
 
-    Panel {
+    Panel(containerColor = JaauKyaColors.PastelCream) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Trip checklist", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
-                Text("$answered of ${t.tasks.size} answered", style = MaterialTheme.typography.bodyMedium, color = Muted)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Trip checks",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                )
+                Text(
+                    text = "$answered of ${t.tasks.size} answered",
+                    fontSize = 13.sp,
+                    color = JaauKyaColors.Muted,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
-            FilledTonalIconButton(onClick = { adding = true }) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add a question")
-            }
+            CircleIconButton(
+                icon = Icons.Rounded.Add,
+                contentDescription = "Add a question",
+                onClick = { adding = true },
+                containerColor = JaauKyaColors.Coral,
+                iconTint = JaauKyaColors.SurfaceWhite,
+            )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         LinearProgressIndicator(
             progress = { if (t.tasks.isEmpty()) 0f else answered.toFloat() / t.tasks.size },
-            modifier = Modifier.fillMaxWidth().height(6.dp),
-            color = Blue,
-            trackColor = Blue.copy(alpha = .12f)
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape),
+            color = JaauKyaColors.Coral,
+            trackColor = JaauKyaColors.SurfaceWhite,
         )
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = !showOpen, onClick = { showOpen = false }, label = { Text("All ${t.tasks.size}") })
-        FilterChip(selected = showOpen, onClick = { showOpen = true }, label = { Text("Needs attention ${t.open.size}") })
+        DarkFilterPill("All (${t.tasks.size})", filter == "All", { filter = "All" })
+        DarkFilterPill("Open (${t.open.size})", filter == "Open", { filter = "Open" })
+        if (recheckCount > 0) {
+            DarkFilterPill("Recheck ($recheckCount)", filter == "Recheck", { filter = "Recheck" })
+        }
     }
 
-    val displayed = if (showOpen) t.open else t.tasks
+    val displayed = when (filter) {
+        "Open" -> t.open
+        "Recheck" -> t.tasks.filter { t.status(it) == "Check again" }
+        else -> t.tasks
+    }
+
     if (displayed.isEmpty()) {
         Panel {
-            Text(if (t.tasks.isEmpty()) "No questions yet" else "No open questions", color = Ink)
+            Text(
+                text = if (t.tasks.isEmpty()) "No questions yet" else "All caught up here",
+                color = JaauKyaColors.Charcoal,
+                fontWeight = FontWeight.Bold,
+            )
             if (t.tasks.isEmpty()) {
-                TextButton(onClick = { adding = true }) { Text("Add a question") }
-                TextButton(onClick = { update(t.copy(tasks = winterTasks())) }) {
-                    Text("Use winter checklist")
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CoralPillButton("Winter template", { update(t.copy(tasks = winterTasks())) })
+                    CoralPillButton("Add custom", { adding = true }, soft = true)
                 }
             }
         }
     }
+
     displayed.forEach { task ->
         val status = t.status(task)
-        val accent = when (status) {
-            "Answered" -> Color(0xFF146D5D)
-            "Open" -> Blue
-            else -> Color(0xFF934B17)
+        val (badgeBg, badgeFg) = when (status) {
+            "Answered" -> JaauKyaColors.PastelMint to JaauKyaColors.StatusGreen
+            "Check again" -> JaauKyaColors.PastelCream to JaauKyaColors.StatusAmber
+            "Open" -> JaauKyaColors.PastelSky to JaauKyaColors.Charcoal
+            else -> JaauKyaColors.PastelBlush to JaauKyaColors.StatusAmber
         }
         Panel(onClick = { activeId = task.id }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Box(
-                    Modifier.size(38.dp).background(accent.copy(alpha = .09f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(badgeBg),
+                    contentAlignment = Alignment.Center,
                 ) {
                     when (status) {
-                        "Answered" -> Icon(Icons.Rounded.Check, null, Modifier.size(19.dp), tint = accent)
-                        "Check again" -> Icon(Icons.Rounded.Refresh, null, Modifier.size(19.dp), tint = accent)
-                        else -> Text("?", color = accent, fontWeight = FontWeight.Bold)
+                        "Answered" -> Icon(Icons.Rounded.Check, null, Modifier.size(19.dp), tint = badgeFg)
+                        "Check again" -> Icon(Icons.Rounded.Refresh, null, Modifier.size(19.dp), tint = badgeFg)
+                        else -> Text("?", color = badgeFg, fontWeight = FontWeight.ExtraBold)
                     }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(task.question, color = Ink, fontWeight = FontWeight.SemiBold)
+                    Text(task.question, color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Text(
-                        listOf(task.item, task.owner.ifBlank { "Unassigned" }, task.due).filter { it.isNotBlank() }.joinToString("  ·  "),
-                        style = MaterialTheme.typography.bodySmall, color = Muted
+                        listOf(task.item, task.owner.ifBlank { "Unassigned" }, task.due)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · "),
+                        fontSize = 12.sp,
+                        color = JaauKyaColors.Muted,
                     )
-                    Text(
-                        if (status == "Open" && task.owner.isNotBlank()) "Assigned" else status,
-                        style = MaterialTheme.typography.labelMedium, color = accent
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusPill(
+                            text = if (status == "Open" && task.owner.isNotBlank()) "Assigned" else status,
+                            backgroundColor = badgeBg,
+                            contentColor = badgeFg,
+                        )
+                    }
                     task.answer?.takeIf { status == "Answered" && it.text.isNotBlank() }?.let { answer ->
                         Text(
-                            answer.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Muted,
+                            text = answer.text,
+                            fontSize = 12.sp,
+                            color = JaauKyaColors.Muted,
                             maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Icon(Icons.Rounded.ChevronRight, null, tint = Muted, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.ChevronRight, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -123,38 +172,46 @@ private fun CheckQuestionEditor(task: Task?, close: () -> Unit, save: (Task) -> 
     var owner by rememberSaveable(task?.id) { mutableStateOf(task?.owner.orEmpty()) }
     var due by rememberSaveable(task?.id) { mutableStateOf(task?.due.orEmpty()) }
     var required by rememberSaveable(task?.id) { mutableStateOf(task?.required ?: true) }
-    var visible by rememberSaveable(task?.id) { mutableStateOf(task?.visible ?: false) }
+    var visible by rememberSaveable(task?.id) { mutableStateOf(task?.visible ?: true) }
     var error by rememberSaveable { mutableStateOf(false) }
 
     Editor(
-        title = if (task == null) "New question" else "Edit question",
+        title = if (task == null) "New check" else "Edit check",
         onDismiss = close,
         onSave = {
             error = question.isBlank()
             if (!error) {
-                save((task ?: Task(question.trim())).copy(
-                    question = question.trim(),
-                    item = item,
-                    owner = owner.trim(),
-                    due = due.trim(),
-                    required = required,
-                    visible = visible
-                ))
+                save(
+                    (task ?: Task(question.trim())).copy(
+                        question = question.trim(),
+                        item = item,
+                        owner = owner.trim(),
+                        due = due.trim(),
+                        required = required,
+                        visible = visible,
+                    )
+                )
             }
-        }
+        },
     ) {
-        OutlinedTextField(question, { question = it; error = false }, Modifier.fillMaxWidth(),
-            label = { Text("Question") }, isError = error,
-            supportingText = if (error) ({ Text("Enter a question") }) else null)
+        OutlinedTextField(
+            value = question,
+            onValueChange = { question = it; error = false },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Question") },
+            shape = RoundedCornerShape(16.dp),
+            isError = error,
+            supportingText = if (error) ({ Text("Enter a question") }) else null,
+        )
         CheckDropdown("Linked to", item, items) { item = it }
-        CheckField("Owner", owner) { owner = it }
+        CheckField("Assigned friend", owner) { owner = it }
         CheckField("Due date", due) { due = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Required for group review", Modifier.weight(1f))
+            Text("Required for review", Modifier.weight(1f), fontSize = 13.sp)
             Switch(required, { required = it })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Show in family proposal", Modifier.weight(1f))
+            Text("Show to family", Modifier.weight(1f), fontSize = 13.sp)
             Switch(visible, { visible = it })
         }
     }
@@ -187,49 +244,68 @@ private fun CheckDetails(t: Trip, task: Task, update: (Trip) -> Unit, close: () 
         }
     }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(t.status(task), Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = { editing = true }) { Text("Edit question") }
+            StatusPill(
+                text = t.status(task),
+                backgroundColor = JaauKyaColors.PastelSky,
+                contentColor = JaauKyaColors.Charcoal,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { editing = true }) { Text("Edit", color = JaauKyaColors.Coral) }
         }
 
         task.answers.asReversed().forEach { answer ->
-            Surface(color = Blue.copy(alpha = .07f), shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(answer.text.ifBlank { answer.result }, color = Ink)
+            Surface(color = JaauKyaColors.Canvas, shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(answer.text.ifBlank { answer.result }, color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Medium)
                     val details = listOf(answer.owner, answer.source, answer.date).filter { it.isNotBlank() }
-                    Text(details.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(details.joinToString(" · "), color = JaauKyaColors.Muted, fontSize = 12.sp)
                 }
             }
         }
 
         CheckDropdown("Outcome", result, listOf("Answered", "Couldn't confirm", "Doesn't fit")) { result = it }
-        OutlinedTextField(response, { response = it; error = false }, Modifier.fillMaxWidth(),
-            label = { Text("Answer") }, isError = error,
-            supportingText = if (error) ({ Text("Enter the answer") }) else null)
-        CheckField("Source or method", source) { source = it }
         OutlinedTextField(
-            expiry,
-            { expiry = it; badDate = false },
-            Modifier.fillMaxWidth(),
+            value = response,
+            onValueChange = { response = it; error = false },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("What did you learn?") },
+            shape = RoundedCornerShape(16.dp),
+            isError = error,
+            supportingText = if (error) ({ Text("Enter the answer") }) else null,
+        )
+        CheckField("Source (e.g. Phone call, Website)", source) { source = it }
+        OutlinedTextField(
+            value = expiry,
+            onValueChange = { expiry = it; badDate = false },
+            modifier = Modifier.fillMaxWidth(),
             label = { Text("Recheck date (YYYY-MM-DD)") },
+            shape = RoundedCornerShape(16.dp),
             isError = badDate,
-            supportingText = if (badDate) ({ Text("Enter a valid date") }) else null,
-            singleLine = true
+            supportingText = if (badDate) ({ Text("Use YYYY-MM-DD") }) else null,
+            singleLine = true,
         )
     }
 }
 
 @Composable
 private fun CheckField(label: String, value: String, change: (String) -> Unit) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
+    OutlinedTextField(
+        value = value,
+        onValueChange = change,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        shape = RoundedCornerShape(16.dp),
+        singleLine = true,
+    )
 }
 
 @Composable
 private fun CheckDropdown(label: String, current: String, options: List<String>, choose: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(label, Modifier.weight(1f))
-            Text(current)
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
+            Text(label, Modifier.weight(1f), color = JaauKyaColors.Muted)
+            Text(current, color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->

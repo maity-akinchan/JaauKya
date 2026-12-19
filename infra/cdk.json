@@ -1,0 +1,12 @@
+{
+  "app": "npx tsx bin/jaaukya.ts",
+  "watch": {
+    "include": ["**"],
+    "exclude": ["README.md", "cdk*.json", "dist", "node_modules", "test"]
+  },
+  "context": {
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-apigateway:disableCloudWatchRole": false
+  }
+}

@@ -1,16 +1,17 @@
 package com.jaaukya.app
 
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -19,12 +20,55 @@ import java.io.File
 class ScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test
-    fun launchesHome() {
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        val directory = File(System.getProperty("screenshots.dir")).apply { mkdirs() }
-        File(directory, "home.png").outputStream().use {
+    private fun snap(name: String) {
+        compose.waitForIdle()
+        ShadowLooper.idleMainLooper()
+        val view = WindowInspector.getGlobalWindowViews()
+            .lastOrNull { it.width > 0 && it.height > 0 }
+            ?: compose.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        val directory = File(requireNotNull(System.getProperty("screenshots.dir"))).apply { mkdirs() }
+        File(directory, name).outputStream().use {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
+    }
+
+    @Test
+    fun capturesFullUserJourney() {
+        // 1. Home Shelf (Featured trip + My Trips grid + search + dark filter pills)
+        compose.onNodeWithText("Manali").assertIsDisplayed()
+        snap("home.png")
+
+        // 2. Trip Detail (Hero art, overlapping sheet, Route Sketch + Trip Snapshot)
+        compose.onAllNodesWithText("Show details").onFirst().performClick()
+        compose.onNodeWithText("Planned route").assertIsDisplayed()
+        compose.onNodeWithText("Trip snapshot").assertIsDisplayed()
+        snap("detail.png")
+
+        // 3. Plan & What Changed? tab
+        compose.onNodeWithText("Plan").performClick()
+        compose.onAllNodesWithText("Stay A").onFirst().assertIsDisplayed()
+        snap("plan.png")
+
+        // 3b. Open "What changes?" diff dialog comparing Stay A -> Stay B
+        compose.onAllNodesWithText("Stay B").onFirst().performClick()
+        compose.onNodeWithText("What changes?").assertIsDisplayed()
+        snap("plan_diff.png")
+        compose.onNodeWithText("Keep current").performClick()
+
+        // 4. Smart Checklist tab
+        compose.onAllNodesWithText("Checks").onLast().performClick()
+        compose.onNodeWithText("Trip checks").assertIsDisplayed()
+        snap("checks.png")
+
+        // 5. Family tab & Swipeable Family Deck
+        compose.onNodeWithText("Family").performClick()
+        compose.onNodeWithText("Show my family").assertIsDisplayed()
+        snap("family.png")
+
+        compose.onNodeWithText("Preview deck").performClick()
+        compose.onNodeWithText("Why we want to go").assertIsDisplayed()
+        snap("family_deck.png")
     }
 }

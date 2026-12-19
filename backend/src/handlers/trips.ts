@@ -1,0 +1,184 @@
+import crypto from "node:crypto";
+import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
+import {
+  answerTask,
+  calculateCost,
+  chooseOption,
+  computeDiff,
+  evaluateTimingShortfall,
+  formatNow,
+  TripSchema,
+  withPlan,
+  activePlan,
+} from "@jaaukya/shared";
+import { z } from "zod";
+import { extractAuth } from "../lib/auth.js";
+import { defaultRepo, type TripRepositoryPort } from "../lib/dynamo.js";
+import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+
+const UpdateTripBodySchema = z.object({
+  expectedRevision: z.number().int().positive(),
+  trip: TripSchema,
+});
+
+const CompareOptionBodySchema = z.object({
+  optionIndex: z.number().int().nonnegative(),
+});
+
+const RecordAnswerBodySchema = z.object({
+  expectedRevision: z.number().int().positive(),
+  text: z.string().max(600).default(""),
+  source: z.string().max(160).default(""),
+  result: z.enum(["Answered", "Couldn't confirm", "Doesn't fit"]).default("Answered"),
+  expiry: z.string().max(20).default(""),
+});
+
+const AddMemberBodySchema = z.object({
+  userSub: z.string().min(1),
+  name: z.string().min(1).max(80),
+  email: z.string().email().optional(),
+  consent: z.boolean().default(false),
+});
+
+export function createTripsHandler(repo: TripRepositoryPort = defaultRepo()) {
+  return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
+    handleHttp(event, async () => {
+      const auth = extractAuth(event);
+      const method = event.requestContext.http.method.toUpperCase();
+      const path = event.rawPath;
+      const tripId = event.pathParameters?.tripId;
+      const taskId = event.pathParameters?.taskId;
+
+      if (!auth.isTraveler) {
+        throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can manage collaborative trips.");
+      }
+
+      // GET /v1/trips
+      if (method === "GET" && !tripId) {
+        const ids = await repo.listTravelerTripIds(auth.sub);
+        const trips = (await Promise.all(ids.map((id) => repo.getTrip(id)))).filter(
+          (t): t is NonNullable<typeof t> => t !== null
+        );
+        return jsonResponse(200, { trips });
+      }
+
+      // POST /v1/trips
+      if (method === "POST" && !tripId) {
+        const input = parseJsonBody(event, TripSchema);
+        const id = input.id || `trip-${crypto.randomUUID()}`;
+        const normalized = withPlan({ ...input, id }, activePlan(input));
+        const created = await repo.createTrip(normalized, {
+          tripId: id,
+          userSub: auth.sub,
+          role: "OWNER",
+          email: auth.email,
+          name: auth.name,
+        });
+        logStructured("INFO", "trip_created", { tripId: id, userSub: auth.sub });
+        return jsonResponse(201, {
+          trip: created,
+          cost: calculateCost(created),
+          timing: evaluateTimingShortfall(activePlan(created)),
+        });
+      }
+
+      if (!tripId) {
+        throw new HttpError(404, "NOT_FOUND", "Unknown trip route.");
+      }
+
+      const member = await repo.getMemberGrant(tripId, auth.sub);
+      if (!member) {
+        throw new HttpError(403, "NOT_A_MEMBER", "You do not have traveler access to this trip.");
+      }
+
+      // GET /v1/trips/{tripId}
+      if (method === "GET" && !path.endsWith("/compare")) {
+        const trip = await repo.getTrip(tripId);
+        if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+        return jsonResponse(200, {
+          trip,
+          cost: calculateCost(trip),
+          timing: evaluateTimingShortfall(activePlan(trip)),
+        });
+      }
+
+      // PUT /v1/trips/{tripId}
+      if (method === "PUT" && !taskId) {
+        const { expectedRevision, trip } = parseJsonBody(event, UpdateTripBodySchema);
+        if (trip.id !== tripId) {
+          throw new HttpError(400, "ID_MISMATCH", "Trip ID in body does not match path.");
+        }
+        const normalized = withPlan(trip, activePlan(trip));
+        const saved = await repo.saveTripOptimistic(normalized, expectedRevision);
+        logStructured("INFO", "trip_updated", { tripId, revision: saved.revision, userSub: auth.sub });
+        return jsonResponse(200, {
+          trip: saved,
+          cost: calculateCost(saved),
+          timing: evaluateTimingShortfall(activePlan(saved)),
+        });
+      }
+
+      // DELETE /v1/trips/{tripId}
+      if (method === "DELETE") {
+        if (member.role !== "OWNER") {
+          throw new HttpError(403, "OWNER_ONLY", "Only the trip creator can delete this trip.");
+        }
+        await repo.deleteTrip(tripId);
+        return jsonResponse(204, {});
+      }
+
+      // POST /v1/trips/{tripId}/options/compare
+      if (method === "POST" && path.endsWith("/options/compare")) {
+        const { optionIndex } = parseJsonBody(event, CompareOptionBodySchema);
+        const current = await repo.getTrip(tripId);
+        if (!current) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+        if (optionIndex >= current.options.length) {
+          throw new HttpError(400, "INVALID_OPTION", "Option index out of bounds.");
+        }
+        const candidate = chooseOption(current, optionIndex);
+        return jsonResponse(200, {
+          currentCost: calculateCost(current),
+          candidateCost: calculateCost(candidate),
+          diff: computeDiff(current, candidate),
+          timing: evaluateTimingShortfall(activePlan(candidate)),
+        });
+      }
+
+      // POST /v1/trips/{tripId}/tasks/{taskId}/answers
+      if (method === "POST" && taskId && path.endsWith("/answers")) {
+        const body = parseJsonBody(event, RecordAnswerBodySchema);
+        const current = await repo.getTrip(tripId);
+        if (!current) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+        if (!current.tasks.some((t) => t.id === taskId)) {
+          throw new HttpError(404, "TASK_NOT_FOUND", "Checklist question not found.");
+        }
+        const updated = answerTask(current, taskId, {
+          text: body.text,
+          source: body.source,
+          result: body.result,
+          expiry: body.expiry,
+          owner: auth.name,
+          date: formatNow(),
+        });
+        const saved = await repo.saveTripOptimistic(updated, body.expectedRevision);
+        return jsonResponse(200, { trip: saved });
+      }
+
+      // POST /v1/trips/{tripId}/members
+      if (method === "POST" && path.endsWith("/members")) {
+        const body = parseJsonBody(event, AddMemberBodySchema);
+        await repo.putMemberGrant({
+          tripId,
+          userSub: body.userSub,
+          role: "MEMBER",
+          email: body.email,
+          name: body.name,
+        });
+        return jsonResponse(201, { added: true, userSub: body.userSub });
+      }
+
+      throw new HttpError(404, "NOT_FOUND", `Route not handled: ${method} ${path}`);
+    });
+}
+
+export const handler = createTripsHandler();

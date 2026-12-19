@@ -7,3 +7,18 @@ local.properties
 *.jks
 *.keystore
 .DS_Store
+
+# Local AI reference materials & raw source assets
+.ai-ref/
+assets/
+
+# TypeScript / Node / CDK / Next.js artifacts
+node_modules/
+cdk.out/
+.next/
+dist/
+coverage/
+.env
+.env.local
+.env.*.local
+*.tsbuildinfo

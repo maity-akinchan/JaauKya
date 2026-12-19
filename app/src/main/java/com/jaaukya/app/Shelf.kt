@@ -1,168 +1,797 @@
 package com.jaaukya.app
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jaaukya.app.ui.*
 
 @Composable
-fun TripShelf(trips:List<Trip>,open:(Trip)->Unit,create:()->Unit){
-    var query by rememberSaveable{mutableStateOf("")}
-    var searching by rememberSaveable{mutableStateOf(false)}
-    val shown=trips.filter{listOf(it.title,it.origin,it.destination,it.dates).any{v->v.contains(query,true)}}
-    Column(Modifier.widthIn(max=640.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement=Arrangement.spacedBy(16.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Icon(Icons.Rounded.Backpack,null,Modifier.size(27.dp),tint=Blue)
-            Text(" Jaau Kya?",Modifier.weight(1f),fontWeight=FontWeight.Bold,color=Blue,fontSize=20.sp)
-            IconButton(onClick={searching=!searching;query=""},Modifier.background(Color.White,CircleShape)){
-                Icon(if(searching)Icons.Rounded.Close else Icons.Rounded.Search,"Search trips")}
+fun TripShelf(
+    trips: List<Trip>,
+    awsConnected: Boolean,
+    userName: String,
+    onOpenTrip: (Trip) -> Unit,
+    onCreateTrip: () -> Unit,
+    onOpenAccount: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf("All") }
+
+    val filtered = remember(trips, query, selectedCategory) {
+        trips.filter { trip ->
+            val matchesCategory = selectedCategory == "All" ||
+                trip.category.equals(selectedCategory, ignoreCase = true)
+            val matchesQuery = query.isBlank() || listOf(
+                trip.title,
+                trip.origin,
+                trip.destination,
+                trip.dates,
+            ).any { it.contains(query.trim(), ignoreCase = true) }
+            matchesCategory && matchesQuery
         }
-        if(searching) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
-            label={Text("Find a trip")},shape=RoundedCornerShape(18.dp))
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Text("My trips",Modifier.weight(1f),fontSize=32.sp,lineHeight=39.sp,fontWeight=FontWeight.Bold, letterSpacing=(-1).sp)
-            Button(onClick=create,contentPadding=PaddingValues(horizontal=15.dp),modifier=Modifier.heightIn(min=46.dp)){
-                Icon(Icons.Rounded.Add,null,Modifier.size(20.dp));Text(" New trip",fontWeight=FontWeight.Bold)}
-        }
-        if(shown.isEmpty()) Panel{Text(if(trips.isEmpty())"Where to first?" else "No matching trips",fontWeight=FontWeight.Bold)}
-        shown.firstOrNull()?.let{t->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color.White).clickable{open(t)}){
-                Box{
-                    Image(painterResource(art(t.art)),null,Modifier.fillMaxWidth().aspectRatio(1.85f),contentScale=ContentScale.Crop)
-                    Row(Modifier.padding(14.dp).background(Color.White.copy(alpha=.96f),CircleShape).padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
-                        Icon(Icons.Rounded.CalendarToday,null,Modifier.size(14.dp),tint=Blue)
-                        Text("  "+t.dates.ifBlank{"Dates open"},fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    }
+    }
+
+    Column(
+        modifier = modifier
+            .widthIn(max = 640.dp)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        // Header row matching left/right reference mockup
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_jaaukya_logo),
+                contentDescription = "Jaau Kya? logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (awsConnected) "AWS Synced" else "Jaau Kya?",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = JaauKyaColors.Muted,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = filtered.firstOrNull()?.origin?.ifBlank { "India" } ?: "India",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = JaauKyaColors.Charcoal,
+                    )
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = JaauKyaColors.Charcoal,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
-                Row(Modifier.padding(19.dp),verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){
-                        Text(t.title,fontSize=26.sp,lineHeight=32.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(7.dp))
-                        Faces(t)
-                    }
-                    Box(Modifier.size(48.dp).background(Color(0xffffdfc5),CircleShape),contentAlignment=Alignment.Center){
-                        Icon(Icons.Rounded.ArrowOutward,null,tint=Orange)
-                    }
+            }
+            CircleIconButton(
+                icon = Icons.Rounded.NotificationsNone,
+                contentDescription = "Updates & AWS sync",
+                onClick = onOpenAccount,
+            )
+            Surface(
+                onClick = onOpenAccount,
+                modifier = Modifier.size(42.dp),
+                shape = CircleShape,
+                color = JaauKyaColors.CoralSoft,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = userName.take(1).uppercase(),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        color = JaauKyaColors.Charcoal,
+                    )
                 }
             }
         }
-        if(shown.size>1)Text("More getaways",fontSize=20.sp,fontWeight=FontWeight.Bold)
-        shown.drop(1).chunked(2).forEach{pair->
-            Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){
-                pair.forEach{t->
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Color.White).clickable{open(t)}){
-                        Image(painterResource(art(t.art)),null,Modifier.fillMaxWidth().aspectRatio(1.2f),contentScale=ContentScale.Crop)
-                        Column(Modifier.padding(14.dp)){
-                            Text(t.title,fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(t.dates.ifBlank{"Dates open"},color=Muted,style=MaterialTheme.typography.bodySmall)
+
+        // Always-visible pill search bar + circular "+" quick add button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .background(JaauKyaColors.SearchFill)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = JaauKyaColors.Muted,
+                    modifier = Modifier.size(20.dp),
+                )
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Search trips", color = JaauKyaColors.Muted, fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = JaauKyaColors.Charcoal,
+                            fontSize = 14.sp,
+                            fontFamily = JakartaFont,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = JaauKyaColors.Muted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable { query = "" },
+                    )
+                }
+            }
+            CircleIconButton(
+                icon = Icons.Rounded.Add,
+                contentDescription = "New trip",
+                onClick = onCreateTrip,
+                containerColor = JaauKyaColors.SurfaceWhite,
+                iconTint = JaauKyaColors.Charcoal,
+            )
+        }
+
+        // Horizontal category pills with solid dark charcoal selected pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            tripCategories.forEach { category ->
+                DarkFilterPill(
+                    label = category,
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Panel(containerColor = JaauKyaColors.PastelCream) {
+                Text(
+                    text = if (trips.isEmpty()) "Start your first trip plan" else "No matching trips",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = JaauKyaColors.Charcoal,
+                )
+                Spacer(Modifier.height(10.dp))
+                CoralPillButton(text = "Create trip", onClick = onCreateTrip)
+            }
+        } else {
+            // Featured trip section (Mockup Left)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Next Trip",
+                    modifier = Modifier.weight(1f),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                )
+                Text(
+                    text = "${filtered.size} planned ›",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = JaauKyaColors.Coral,
+                )
+            }
+
+            FeaturedTripCard(trip = filtered.first(), onOpen = { onOpenTrip(filtered.first()) })
+
+            // 2-column "My Trips" grid (Mockup Right)
+            if (filtered.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "My Trips",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = JaauKyaColors.Charcoal,
+                    )
+                    Text(
+                        text = "+ New ›",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = JaauKyaColors.Coral,
+                        modifier = Modifier.clickable(onClick = onCreateTrip),
+                    )
+                }
+
+                val pastels = listOf(
+                    JaauKyaColors.PastelSky,
+                    JaauKyaColors.PastelMint,
+                    JaauKyaColors.PastelCream,
+                )
+                filtered.drop(1).chunked(2).forEachIndexed { rowIdx, pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        pair.forEachIndexed { colIdx, trip ->
+                            CompactTripGridCard(
+                                trip = trip,
+                                background = pastels[(rowIdx * 2 + colIdx) % pastels.size],
+                                onOpen = { onOpenTrip(trip) },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-                if(pair.size==1) Spacer(Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun FeaturedTripCard(
+    trip: Trip,
+    onOpen: () -> Unit,
+) {
+    val answered = trip.tasks.size - trip.open.size
+    val perPerson = trip.cost.shares.firstOrNull()?.let { money(it) } ?: "Add quotes"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(30.dp))
+            .background(JaauKyaColors.PastelSky)
+            .clickable(onClick = onOpen)
+            .padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            StatusPill(
+                text = "$answered/${trip.tasks.size} checks",
+                backgroundColor = JaauKyaColors.SurfaceWhite,
+                contentColor = JaauKyaColors.Charcoal,
+                icon = Icons.Rounded.CheckCircle,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            ArchedArt(
+                artRes = art(trip.art),
+                contentDescription = trip.destination,
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .size(162.dp)
+                    .align(Alignment.TopCenter),
+                borderWidth = 4.dp,
+            )
+            CircleIconButton(
+                icon = Icons.Rounded.Favorite,
+                contentDescription = "Family card ready",
+                onClick = onOpen,
+                iconTint = JaauKyaColors.Coral,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = trip.title,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = JaauKyaColors.Charcoal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = listOf(trip.origin, trip.destination).filter(String::isNotBlank).joinToString(" → "),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = JaauKyaColors.Muted,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "${trip.dates.ifBlank { "Dates open" }}  ·  $perPerson each",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = JaauKyaColors.Charcoal,
+        )
+        Spacer(Modifier.height(14.dp))
+        CoralPillButton(
+            text = "Show details",
+            onClick = onOpen,
+            modifier = Modifier.widthIn(min = 160.dp),
+        )
+    }
+}
+
+@Composable
+private fun CompactTripGridCard(
+    trip: Trip,
+    background: Color,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(background)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ArchedArt(
+            artRes = art(trip.art),
+            contentDescription = trip.destination,
+            modifier = Modifier.size(104.dp),
+            borderWidth = 3.dp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = trip.title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = JaauKyaColors.Charcoal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = trip.origin.ifBlank { trip.destination },
+            fontSize = 12.sp,
+            color = JaauKyaColors.Muted,
+            maxLines = 1,
+        )
+        Text(
+            text = trip.dates.ifBlank { "Dates open" },
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = JaauKyaColors.Charcoal,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        CoralPillButton(
+            text = "Show details",
+            onClick = onOpen,
+            soft = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * Trip Detail Screen matching the middle mockup:
+ * Full-bleed illustrated header -> overlapping rounded white sheet ->
+ * Route Sketch + Trip Snapshot side-by-side cards (ZERO external weather APIs) ->
+ * Travel / Stay / Checks icon pills -> presenter avatar row + Show my family CTA.
+ */
+@Composable
+fun TripDetailScreen(
+    trip: Trip,
+    onBack: () -> Unit,
+    onEditTrip: () -> Unit,
+    onUpdate: (Trip) -> Unit,
+    onNavigateTab: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showGroupEditor by rememberSaveable(trip.id) { mutableStateOf(false) }
+    val answered = trip.tasks.size - trip.open.size
+    val perPerson = trip.cost.shares.firstOrNull()?.let { money(it) } ?: "Add quotes"
+    val coordinator = trip.people.firstOrNull()?.name ?: "You"
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        // Hero illustration + floating circular top controls
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(250.dp),
+        ) {
+            Image(
+                painter = painterResource(art(trip.art)),
+                contentDescription = trip.destination,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircleIconButton(
+                    icon = Icons.Rounded.ArrowBackIosNew,
+                    contentDescription = "All trips",
+                    onClick = onBack,
+                )
+                CircleIconButton(
+                    icon = Icons.Rounded.Edit,
+                    contentDescription = "Edit trip",
+                    onClick = onEditTrip,
+                )
+            }
+        }
+
+        // Overlapping white rounded sheet
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset(y = (-24).dp)
+                .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                .background(JaauKyaColors.SurfaceWhite)
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = trip.title,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = listOf(
+                        listOf(trip.origin, trip.destination).filter(String::isNotBlank).joinToString(" → "),
+                        trip.dates.ifBlank { "Dates open" },
+                    ).filter(String::isNotBlank).joinToString("  ·  "),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = JaauKyaColors.Muted,
+                    textAlign = TextAlign.Center,
+                )
+                if (trip.reason.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = trip.reason,
+                        fontSize = 13.sp,
+                        color = JaauKyaColors.Muted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Two side-by-side compact info cards (Route Sketch + Trip Snapshot — zero weather APIs)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RouteSketchCard(
+                    origin = trip.origin.ifBlank { "Origin" },
+                    destination = trip.destination.ifBlank { trip.title },
+                    subtitle = "${trip.plan.nights}N · ${trip.plan.itinerary.size} stops",
+                    onClick = { onNavigateTab(1) },
+                    modifier = Modifier.weight(1f),
+                )
+                TripSnapshotCard(
+                    amountLabel = perPerson,
+                    subline = "$answered/${trip.tasks.size} checks",
+                    extraLabel = "${trip.people.size} going · ${trip.plan.name}",
+                    onClick = { onNavigateTab(2) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Quick-jump icon pill row (matching mockup Ticket / Hotel / Meal)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconTagPill(
+                    icon = Icons.Rounded.DirectionsBus,
+                    label = "Travel",
+                    onClick = { onNavigateTab(1) },
+                    modifier = Modifier.weight(1f),
+                )
+                IconTagPill(
+                    icon = Icons.Rounded.Hotel,
+                    label = "Stay",
+                    onClick = { onNavigateTab(1) },
+                    modifier = Modifier.weight(1f),
+                )
+                IconTagPill(
+                    icon = Icons.AutoMirrored.Rounded.FactCheck,
+                    label = "Checks",
+                    onClick = { onNavigateTab(2) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Presenter / Friends strip (matching mockup "By James Kir | ★ 4.9")
+            Surface(
+                onClick = { showGroupEditor = true },
+                shape = RoundedCornerShape(20.dp),
+                color = JaauKyaColors.Canvas,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AvatarStack(trip)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "By $coordinator",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = JaauKyaColors.Charcoal,
+                        )
+                        Text(
+                            text = "${trip.people.size} travelers · tap to edit",
+                            fontSize = 12.sp,
+                            color = JaauKyaColors.Muted,
+                        )
+                    }
+                    StatusPill(
+                        text = "$answered/${trip.tasks.size}",
+                        backgroundColor = JaauKyaColors.PastelMint,
+                        contentColor = JaauKyaColors.StatusGreen,
+                        icon = Icons.Rounded.CheckCircle,
+                    )
+                }
+            }
+
+            CoralPillButton(
+                text = "Show my family",
+                leadingIcon = Icons.Rounded.Favorite,
+                onClick = { onNavigateTab(3) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (showGroupEditor) {
+        GroupEditor(
+            t = trip,
+            close = { showGroupEditor = false },
+            save = {
+                onUpdate(it)
+                showGroupEditor = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun RouteSketchCard(
+    origin: String,
+    destination: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .height(156.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(JaauKyaColors.PastelSky)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("Planned route", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp),
+        ) {
+            val start = Offset(10f, size.height * 0.78f)
+            val end = Offset(size.width - 10f, size.height * 0.25f)
+            val path = Path().apply {
+                moveTo(start.x, start.y)
+                quadraticTo(size.width * 0.5f, size.height * 0.05f, end.x, end.y)
+            }
+            drawPath(
+                path = path,
+                color = JaauKyaColors.Coral,
+                style = Stroke(
+                    width = 5f,
+                    cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)),
+                ),
+            )
+            drawCircle(color = JaauKyaColors.Charcoal, radius = 8f, center = start)
+            drawCircle(color = JaauKyaColors.Coral, radius = 10f, center = end)
+        }
+        Column {
+            Text(
+                text = "$origin → $destination",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 13.sp,
+                color = JaauKyaColors.Charcoal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(subtitle, fontSize = 11.sp, color = JaauKyaColors.Muted)
+        }
+    }
+}
+
+@Composable
+private fun TripSnapshotCard(
+    amountLabel: String,
+    subline: String,
+    extraLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .height(156.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(JaauKyaColors.PastelCream)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("Trip snapshot", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
+        Column {
+            Text(
+                text = amountLabel,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = JaauKyaColors.Charcoal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text("per person est.", fontSize = 11.sp, color = JaauKyaColors.Muted)
+        }
+        Column {
+            Text(subline, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.StatusAmber)
+            Text(extraLabel, fontSize = 11.sp, color = JaauKyaColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun AvatarStack(trip: Trip) {
+    val palette = listOf(
+        JaauKyaColors.CoralSoft,
+        JaauKyaColors.PastelSky,
+        JaauKyaColors.PastelMint,
+        JaauKyaColors.PastelCream,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+        trip.people.take(4).forEachIndexed { idx, member ->
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .background(palette[idx % palette.size], CircleShape)
+                    .border(2.dp, JaauKyaColors.SurfaceWhite, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = member.name.take(1).uppercase(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Faces(t:Trip){
-    Row(verticalAlignment=Alignment.CenterVertically){
-        Row(horizontalArrangement=Arrangement.spacedBy((-5).dp)){
-            t.people.take(4).forEachIndexed{i,m->
-                Box(Modifier.size(29.dp).background(listOf(Color(0xffbddbff),Color(0xffffd5b7),Color(0xffb2ebd5),Color(0xffdccfff))[i],CircleShape)
-                    .border(2.dp,Color.White,CircleShape),contentAlignment=Alignment.Center){
-                    Text(m.name.take(1).uppercase(),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+private fun GroupEditor(t: Trip, close: () -> Unit, save: (Trip) -> Unit) {
+    var people by remember { mutableStateOf(t.members) }
+    var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    fun append(): Boolean {
+        val v = name.trim()
+        if (v.isEmpty() || people.any { it.name.equals(v, true) }) {
+            error = "Choose a new name"
+            return false
+        }
+        people = people + Member(v)
+        name = ""
+        error = ""
+        return true
+    }
+    Editor("Travelers", close, {
+        if (name.isBlank() || append()) {
+            if (people.none { it.going }) error = "Select at least one traveler"
+            else save(t.copy(members = people))
+        }
+    }) {
+        people.forEachIndexed { i, m ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(m.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                Text(if (m.going) "Going" else "Out", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                Spacer(Modifier.width(6.dp))
+                Switch(
+                    checked = m.going,
+                    onCheckedChange = { v -> people = people.toMutableList().apply { set(i, m.copy(going = v)) } },
+                )
+                IconButton(onClick = { people = people.filterIndexed { j, _ -> j != i } }) {
+                    Icon(Icons.Rounded.Close, "Remove ${m.name}", tint = JaauKyaColors.Muted)
+                }
+            }
+            if (m.going) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = m.consent,
+                        onCheckedChange = { v -> people = people.toMutableList().apply { set(i, m.copy(consent = v)) } },
+                    )
+                    Text("Share name with family", fontSize = 12.sp, color = JaauKyaColors.Muted)
                 }
             }
         }
-        Text("  "+t.people.size+if(t.people.size==1)" traveler" else " travelers",color=Muted,style=MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
-fun Board(t:Trip,update:(Trip)->Unit,go:(Int)->Unit){
-    var group by remember{mutableStateOf(false)}
-    Box(Modifier.clip(RoundedCornerShape(26.dp))){
-        Image(painterResource(art(t.art)),null,Modifier.fillMaxWidth().aspectRatio(1.95f),contentScale=ContentScale.Crop)
-        Text(t.dates.ifBlank{"Dates open"},Modifier.align(Alignment.BottomStart).padding(14.dp).background(Color.White,CircleShape).padding(horizontal=14.dp,vertical=7.dp),style=MaterialTheme.typography.labelLarge)
-    }
-    if(t.reason.isNotBlank())Text(t.reason,color=Muted)
-    Panel(onClick={group=true}){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Column(Modifier.weight(1f)){
-                Text("Who's coming?",fontWeight=FontWeight.Bold,fontSize=18.sp)
-                Spacer(Modifier.height(8.dp));Faces(t)
-            }
-            Icon(Icons.Rounded.GroupAdd,"Manage travelers",tint=Blue)
-        }
-    }
-    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        listOf("Plan & costs","Checklist").forEachIndexed{i,s->
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(if(i==0)Color(0xffe0eaff) else Color(0xffffebd9))
-                .clickable{go(i+1)}.padding(16.dp)){
-                Icon(if(i==0)Icons.Rounded.Wallet else Icons.Rounded.FactCheck,null,tint=if(i==0)Blue else Orange)
-                Spacer(Modifier.height(12.dp))
-                Text(s,fontWeight=FontWeight.Bold)
-                Text(if(i==1)"${t.open.size} open" else if(t.cost.shares.isEmpty()||t.plan.prices.isEmpty())"Add costs" else
-                    money(t.cost.shares.first())+(if(t.cost.missing.isEmpty())" each" else " + extras"),style=MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-    Button(onClick={go(3)},Modifier.fillMaxWidth().heightIn(min=54.dp)){
-        Icon(Icons.Rounded.Favorite,null,Modifier.size(19.dp));Text("  Show my family",fontWeight=FontWeight.Bold)
-    }
-    if(t.open.isNotEmpty())Panel(onClick={go(2)}){
-        Text("Still to check",fontWeight=FontWeight.Bold)
-        t.open.take(3).forEach{Text("•  "+it.question,Modifier.padding(top=8.dp),color=Muted)}
-    }
-    if(group)GroupEditor(t,{group=false}){update(it);group=false}
-}
-
-@Composable
-private fun GroupEditor(t:Trip,close:()->Unit,save:(Trip)->Unit){
-    var people by remember{mutableStateOf(t.members)}
-    var name by remember{mutableStateOf("")}
-    var error by remember{mutableStateOf("")}
-    fun append():Boolean{
-        val v=name.trim()
-        if(v.isEmpty()||people.any{it.name.equals(v,true)}){error="Choose a new name";return false}
-        people=people+Member(v);name="";error="";return true
-    }
-    Editor("Travelers",close,{
-        if(name.isBlank()||append()){
-            if(people.none{it.going})error="Select at least one traveler"
-            else save(t.copy(members=people))
-        }
-    }){
-        people.forEachIndexed{i,m->
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Text(m.name,Modifier.weight(1f),fontWeight=FontWeight.Bold)
-                Text(if(m.going)"Going" else "Out")
-                Switch(m.going,{v->people=people.toMutableList().apply{set(i,m.copy(going=v))}})
-                IconButton(onClick={people=people.filterIndexed{j,_->j!=i}}){Icon(Icons.Rounded.Close,"Remove "+m.name)}
-            }
-            if(m.going)Row(verticalAlignment=Alignment.CenterVertically){
-                Checkbox(m.consent,{v->people=people.toMutableList().apply{set(i,m.copy(consent=v))}})
-                Text("Agreed to share name",style=MaterialTheme.typography.bodySmall)
-            }
-        }
-        OutlinedTextField(name,{name=it},label={Text("Friend’s name")},singleLine=true,
-            trailingIcon={IconButton(onClick={append()}){Icon(Icons.Rounded.Add,"Add friend")}})
-        if(error.isNotEmpty())Text(error,color=Orange)
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Friend’s name") },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            trailingIcon = {
+                IconButton(onClick = { append() }) {
+                    Icon(Icons.Rounded.Add, "Add friend", tint = JaauKyaColors.Coral)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (error.isNotEmpty()) Text(error, color = JaauKyaColors.StatusAmber, fontSize = 12.sp)
     }
 }

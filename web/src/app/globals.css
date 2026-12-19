@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #f7f8fa;
+  --surface: #ffffff;
+  --coral: #ee7a44;
+  --coral-soft: #fce2d2;
+  --charcoal: #141923;
+  --muted: #6b7280;
+  --pastel-sky: #e6f3f6;
+  --pastel-mint: #eaf6f0;
+  --pastel-cream: #fff4ea;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--charcoal);
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

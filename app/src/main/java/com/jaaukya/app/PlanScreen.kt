@@ -15,10 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight.Companion.Bold
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jaaukya.app.ui.*
 import java.math.BigDecimal
 
 @Composable
@@ -29,75 +30,164 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit) {
     val close = { edit = "" }
     val save: (Plan) -> Unit = { update(t.withPlan(it)); close() }
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Option switcher pills (Dark Charcoal active pill matching reference mockup)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             t.options.forEachIndexed { i, p ->
-                FilterChip(
+                DarkFilterPill(
+                    label = p.name,
                     selected = t.selected == i,
-                    onClick = { if (i == t.selected) edit = "plan" else { index = i; edit = "compare" } },
-                    label = { Text(p.name, fontWeight = Bold) },
-                    shape = CircleShape,
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Ink, selectedLabelColor = Color.White)
+                    onClick = {
+                        if (i == t.selected) edit = "plan"
+                        else {
+                            index = i
+                            edit = "compare"
+                        }
+                    },
                 )
             }
         }
-        IconButton(onClick = { edit = "copy" }) {
-            Icon(Icons.Rounded.AddCircle, "Add plan option", tint = Blue)
-        }
+        CircleIconButton(
+            icon = Icons.Rounded.Add,
+            contentDescription = "Add plan option",
+            onClick = { edit = "copy" },
+            containerColor = JaauKyaColors.CoralSoft,
+            iconTint = JaauKyaColors.Charcoal,
+        )
     }
 
-    Panel(onClick = { edit = "plan" }) {
+    // Active Option Summary Card
+    Panel(containerColor = JaauKyaColors.PastelSky, onClick = { edit = "plan" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(plan.name, Modifier.weight(1f), fontWeight = Bold, fontSize = 20.sp, color = Ink)
-            Icon(Icons.Rounded.Edit, "Edit plan", tint = Blue, modifier = Modifier.size(19.dp))
+            Text(
+                text = plan.name,
+                modifier = Modifier.weight(1f),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 20.sp,
+                color = JaauKyaColors.Charcoal,
+            )
+            StatusPill(
+                text = "Edit",
+                backgroundColor = JaauKyaColors.SurfaceWhite,
+                contentColor = JaauKyaColors.Charcoal,
+                icon = Icons.Rounded.Edit,
+            )
         }
-        Spacer(Modifier.height(12.dp))
-        PlanLine(Icons.Rounded.Hotel, plan.stay.ifBlank { "Add a stay" }, "${plan.rooms} ${if (plan.rooms == 1) "room" else "rooms"} · ${plan.nights} ${if (plan.nights == 1) "night" else "nights"}")
-        PlanLine(Icons.Rounded.Landscape, plan.outing.ifBlank { "Add an outing" }, plan.backup.takeIf { it.isNotBlank() }?.let { "Backup · $it" })
-        PlanLine(Icons.Rounded.DirectionsBus, plan.bus.ifBlank { "Add return travel" }, plan.departure.takeIf { it.isNotBlank() }?.let { "Leaves at $it" })
+        Spacer(Modifier.height(10.dp))
+        PlanLine(
+            icon = Icons.Rounded.Hotel,
+            title = plan.stay.ifBlank { "Add a stay" },
+            subtitle = "${plan.rooms} ${if (plan.rooms == 1) "room" else "rooms"} · ${plan.nights} ${if (plan.nights == 1) "night" else "nights"}",
+        )
+        PlanLine(
+            icon = Icons.Rounded.Landscape,
+            title = plan.outing.ifBlank { "Add an outing" },
+            subtitle = plan.backup.takeIf { it.isNotBlank() }?.let { "Backup · $it" },
+        )
+        PlanLine(
+            icon = Icons.Rounded.DirectionsBus,
+            title = plan.bus.ifBlank { "Add return travel" },
+            subtitle = plan.departure.takeIf { it.isNotBlank() }?.let { "Leaves at $it" },
+        )
         if ((plan.shortBy ?: 0) > 0) {
-            Text("Short by ${plan.shortBy} min · Finish by ${plan.latestEnd}",
-                Modifier.fillMaxWidth().background(Color(0xfffff1da), RoundedCornerShape(14.dp)).padding(12.dp),
-                color = Color(0xff894400), fontWeight = Bold, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(JaauKyaColors.PastelCream)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.Schedule, null, tint = JaauKyaColors.StatusAmber, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "Short by ${plan.shortBy} min · Finish by ${plan.latestEnd}",
+                    color = JaauKyaColors.StatusAmber,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                )
+            }
         }
     }
 
+    // Itinerary
     PlanHeader("Itinerary", "Add stop") { index = -1; edit = "stop" }
     if (plan.itinerary.isEmpty()) {
-        Panel(onClick = { index = -1; edit = "stop" }) { Text("＋  Add your first stop", color = Blue, fontWeight = Bold) }
+        Panel(onClick = { index = -1; edit = "stop" }) {
+            Text("＋  Add your first stop", color = JaauKyaColors.Coral, fontWeight = FontWeight.Bold)
+        }
     }
     plan.itinerary.withIndex().groupBy { it.value.day }.toSortedMap().forEach { (day, stops) ->
         Panel {
-            Text("DAY $day", fontWeight = Bold, color = Blue, fontSize = 12.sp, letterSpacing = 1.sp)
+            StatusPill(
+                text = "DAY $day",
+                backgroundColor = JaauKyaColors.PastelCream,
+                contentColor = JaauKyaColors.CoralDeep,
+            )
+            Spacer(Modifier.height(6.dp))
             stops.sortedBy { it.value.time.padStart(5, '0') }.forEach { (i, stop) ->
-                Row(Modifier.fillMaxWidth().clickable { index = i; edit = "stop" }.heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(stop.time, Modifier.widthIn(min = 58.dp), color = Muted, fontSize = 14.sp)
-                    Box(Modifier.padding(horizontal = 10.dp).size(8.dp).background(Orange, CircleShape))
-                    Text(stop.title, Modifier.weight(1f), color = Ink, fontWeight = Bold)
-                    Icon(Icons.Rounded.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { index = i; edit = "stop" }
+                        .heightIn(min = 46.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stop.time, Modifier.widthIn(min = 56.dp), color = JaauKyaColors.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.padding(horizontal = 10.dp).size(8.dp).background(JaauKyaColors.Coral, CircleShape))
+                    Text(stop.title, Modifier.weight(1f), color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(18.dp))
                 }
             }
         }
     }
 
-    PlanHeader("Trip costs", "Add cost") { index = -1; edit = "price" }
+    // Quoted Costs
+    PlanHeader("Quoted costs", "Add quote") { index = -1; edit = "price" }
     Panel {
         PriceSummary(t)
         plan.prices.forEachIndexed { i, price ->
-            HorizontalDivider(color = Ink.copy(alpha = .07f))
-            Row(Modifier.fillMaxWidth().clickable { index = i; edit = "price" }.padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(color = JaauKyaColors.Divider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { index = i; edit = "price" }
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text(price.label, fontWeight = Bold, color = Ink)
-                    Text(listOfNotNull(price.unit, price.date.takeIf { it.isNotBlank() }).joinToString(" · "), color = Muted, fontSize = 12.sp)
+                    Text(price.label, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                    Text(
+                        listOfNotNull(price.unit, price.date.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        color = JaauKyaColors.Muted,
+                        fontSize = 12.sp,
+                    )
                 }
                 val known = t.amount(price) != null
-                Text(if (known) money(price.amount!!) else "Check price", color = if (known) Ink else Color(0xff98470c), fontWeight = Bold)
+                Text(
+                    text = if (known) money(price.amount!!) else "Check quote",
+                    color = if (known) JaauKyaColors.Charcoal else JaauKyaColors.StatusAmber,
+                    fontWeight = FontWeight.ExtraBold,
+                )
             }
         }
         if (t.people.isNotEmpty()) {
-            TextButton(onClick = { edit = "split" }) { Text("See everyone’s share") }
+            Spacer(Modifier.height(6.dp))
+            CoralPillButton(
+                text = "Everyone’s share",
+                onClick = { edit = "split" },
+                soft = true,
+            )
         }
     }
 
@@ -118,40 +208,87 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit) {
             val diff = alt.diff(t)
             AlertDialog(
                 onDismissRequest = close,
-                title = { Text("Switch to ${alt.plan.name}?") },
+                containerColor = JaauKyaColors.SurfaceWhite,
+                shape = RoundedCornerShape(28.dp),
+                title = {
+                    Column {
+                        Text("What changes?", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Coral)
+                        Text("${plan.name} → ${alt.plan.name}", fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    }
+                },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${plan.name} → ${alt.plan.name}", color = Muted)
-                        Text("${t.cost.perHead()} → ${alt.cost.perHead()} each", fontWeight = Bold, color = Blue)
-                        if (alt.cost.missing.isNotEmpty()) Text("Pending · ${alt.cost.missing.joinToString()}")
-                        Text(listOf(alt.plan.stay, alt.plan.bus, alt.plan.departure).filter(String::isNotBlank).joinToString(" · "))
-                        listOf("Changed" to diff.changed, "Check again" to diff.again, "Still applies" to diff.still).forEach { (label, lines) ->
-                            if (lines.isNotEmpty()) {
-                                Text(label, fontWeight = Bold, color = Ink)
-                                lines.forEach { Text("•  $it") }
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        StatusPill(
+                            text = "${t.cost.perHead()} → ${alt.cost.perHead()} each",
+                            backgroundColor = JaauKyaColors.PastelSky,
+                            contentColor = JaauKyaColors.Charcoal,
+                        )
+                        if (alt.cost.missing.isNotEmpty()) {
+                            Text(
+                                "Pending quotes · ${alt.cost.missing.joinToString()}",
+                                fontSize = 12.sp,
+                                color = JaauKyaColors.StatusAmber,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (diff.again.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(JaauKyaColors.PastelCream)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("Check again", fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.StatusAmber, fontSize = 13.sp)
+                                diff.again.forEach { Text("↻  $it", fontSize = 13.sp, color = JaauKyaColors.Charcoal) }
+                            }
+                        }
+                        if (diff.still.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(JaauKyaColors.PastelMint)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("Still applies", fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.StatusGreen, fontSize = 13.sp)
+                                diff.still.forEach { Text("✓  $it", fontSize = 13.sp, color = JaauKyaColors.Charcoal) }
                             }
                         }
                     }
                 },
-                confirmButton = { Button(onClick = { update(alt); close() }) { Text("Use plan") } },
-                dismissButton = { TextButton(onClick = close) { Text("Keep current") } }
+                confirmButton = {
+                    CoralPillButton(text = "Use ${alt.plan.name}", onClick = { update(alt); close() })
+                },
+                dismissButton = {
+                    TextButton(onClick = close) { Text("Keep current", color = JaauKyaColors.Muted) }
+                },
             )
         }
         "split" -> AlertDialog(
             onDismissRequest = close,
-            title = { Text("Shared costs") },
+            containerColor = JaauKyaColors.SurfaceWhite,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Shared costs", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     PriceSummary(t)
                     t.cost.shares.forEachIndexed { i, share ->
                         Row(Modifier.padding(vertical = 8.dp)) {
-                            Text(t.people[i].name, Modifier.weight(1f))
-                            Text(money(share), fontWeight = Bold)
+                            Text(t.people[i].name, Modifier.weight(1f), color = JaauKyaColors.Charcoal)
+                            Text(money(share), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = close) { Text("Done") } }
+            confirmButton = {
+                CoralPillButton(text = "Done", onClick = close, soft = true)
+            },
         )
     }
 }
@@ -161,28 +298,55 @@ private fun Cost.perHead() = shares.firstOrNull()?.let { money(it) + if (missing
 @Composable
 private fun PriceSummary(trip: Trip) {
     val c = trip.cost
-    Text("${c.perHead()} each", fontSize = 24.sp, fontWeight = Bold, color = Blue)
-    Text("${money(c.total)} subtotal · ${trip.people.size} travelers", color = Muted, fontSize = 14.sp)
-    if (c.missing.isNotEmpty()) Text("Pending · ${c.missing.joinToString()}", fontSize = 13.sp, color = Color(0xff98470c))
-    if (trip.budget > 0 && (c.shares.maxOrNull() ?: 0) > trip.budget) Text("Above ${money(trip.budget)} target", color = MaterialTheme.colorScheme.error)
-    Spacer(Modifier.height(12.dp))
+    Text("${c.perHead()} each", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+    Text("${money(c.total)} known total · ${trip.people.size} travelers", color = JaauKyaColors.Muted, fontSize = 13.sp)
+    if (c.missing.isNotEmpty()) {
+        Spacer(Modifier.height(4.dp))
+        Text("Pending · ${c.missing.joinToString()}", fontSize = 12.sp, color = JaauKyaColors.StatusAmber, fontWeight = FontWeight.SemiBold)
+    }
+    if (trip.budget > 0 && (c.shares.maxOrNull() ?: 0) > trip.budget) {
+        Text("Above ${money(trip.budget)} target", color = JaauKyaColors.StatusRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+    Spacer(Modifier.height(10.dp))
 }
 
 @Composable
 private fun PlanHeader(title: String, action: String, onAdd: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontWeight = Bold, color = Ink, fontSize = 20.sp)
-        TextButton(onClick = onAdd) { Text("+ $action", color = Blue, fontWeight = Bold) }
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal, fontSize = 19.sp)
+        Text(
+            text = "+ $action",
+            color = JaauKyaColors.Coral,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onAdd)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 
 @Composable
 private fun PlanLine(icon: ImageVector, title: String, subtitle: String?) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.background(Blue.copy(alpha = .08f), CircleShape).padding(10.dp).size(20.dp), tint = Blue)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(JaauKyaColors.SurfaceWhite),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, modifier = Modifier.size(19.dp), tint = JaauKyaColors.Coral)
+        }
         Column(Modifier.padding(start = 12.dp)) {
-            Text(title, color = Ink, fontWeight = Bold)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, fontSize = 13.sp, color = Muted)
+            Text(title, color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, fontSize = 12.sp, color = JaauKyaColors.Muted)
         }
     }
 }
@@ -190,9 +354,22 @@ private fun PlanLine(icon: ImageVector, title: String, subtitle: String?) {
 private fun String.validClock() = matches(Regex("([01]?[0-9]|2[0-3]):[0-5][0-9]"))
 
 @Composable
-private fun PlanInput(label: String, value: String, modifier: Modifier = Modifier, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
-    OutlinedTextField(value, onChange, modifier.fillMaxWidth(), label = { Text(label) },
-        singleLine = true, shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+private fun PlanInput(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    keyboard: KeyboardType = KeyboardType.Text,
+    onChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+    )
 }
 
 @Composable
@@ -218,9 +395,21 @@ private fun EditPlan(p: Plan, close: () -> Unit, save: (Plan) -> Unit) {
             else -> ""
         }
         if (error.isEmpty()) {
-            save(p.copy(name = name.trim(), stay = stay.trim(), rooms = rooms.toInt(), nights = nights.toInt(),
-                outing = outing.trim(), backup = backup.trim(), bus = bus.trim(), departure = departure.trim(),
-                end = end.trim(), transfer = transfer.toInt(), buffer = buffer.toInt()))
+            save(
+                p.copy(
+                    name = name.trim(),
+                    stay = stay.trim(),
+                    rooms = rooms.toInt(),
+                    nights = nights.toInt(),
+                    outing = outing.trim(),
+                    backup = backup.trim(),
+                    bus = bus.trim(),
+                    departure = departure.trim(),
+                    end = end.trim(),
+                    transfer = transfer.toInt(),
+                    buffer = buffer.toInt(),
+                )
+            )
         }
     }) {
         PlanInput("Option name", name) { name = it }
@@ -236,7 +425,7 @@ private fun EditPlan(p: Plan, close: () -> Unit, save: (Plan) -> Unit) {
         PlanInput("Last activity ends · HH:mm", end) { end = it }
         PlanInput("Transfer · min", transfer, keyboard = KeyboardType.Number) { transfer = it }
         PlanInput("Extra time · min", buffer, keyboard = KeyboardType.Number) { buffer = it }
-        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (error.isNotEmpty()) Text(error, color = JaauKyaColors.StatusRed, fontSize = 12.sp)
     }
 }
 
@@ -259,9 +448,11 @@ private fun EditStop(p: Plan, index: Int, close: () -> Unit, save: (Plan) -> Uni
         PlanInput("Activity", name) { name = it }
         PlanInput("Day number", day, keyboard = KeyboardType.Number) { day = it }
         PlanInput("Time · HH:mm", time) { time = it }
-        if (error) Text("Add a title, day (1–365) and 24-hour time.", color = MaterialTheme.colorScheme.error)
-        if (stop != null) TextButton(onClick = { save(p.copy(itinerary = p.itinerary.filterIndexed { i, _ -> i != index })) }) {
-            Text("Remove stop", color = MaterialTheme.colorScheme.error)
+        if (error) Text("Add a title, day (1–365) and 24-hour time.", color = JaauKyaColors.StatusRed, fontSize = 12.sp)
+        if (stop != null) {
+            TextButton(onClick = { save(p.copy(itinerary = p.itinerary.filterIndexed { i, _ -> i != index })) }) {
+                Text("Remove stop", color = JaauKyaColors.StatusRed)
+            }
         }
     }
 }
@@ -270,9 +461,9 @@ private fun EditStop(p: Plan, index: Int, close: () -> Unit, save: (Plan) -> Uni
 private fun PricePicker(value: String, choices: List<String>, select: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }) {
-            Text(value)
-            Icon(Icons.Rounded.ArrowDropDown, null)
+        OutlinedButton(onClick = { expanded = true }, shape = CircleShape) {
+            Text(value, color = JaauKyaColors.Charcoal)
+            Icon(Icons.Rounded.ArrowDropDown, null, tint = JaauKyaColors.Charcoal)
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             choices.forEach { item ->
@@ -294,29 +485,38 @@ private fun EditPrice(t: Trip, index: Int, close: () -> Unit, save: (Plan) -> Un
     var date by rememberSaveable { mutableStateOf(if (stale) "" else quote?.date.orEmpty()) }
     var source by rememberSaveable { mutableStateOf(if (stale) "" else quote?.link.orEmpty()) }
     var error by rememberSaveable { mutableStateOf(false) }
-    Editor(if (quote == null) "Add cost" else "Edit cost", close, {
+    Editor(if (quote == null) "Add quote" else "Edit quote", close, {
         val valid = amount.isBlank() || amount.matches(Regex("[0-9]{1,9}([.][0-9]{1,2})?"))
         error = label.isBlank() || !valid
         if (!error) {
             val paise = amount.takeUnless { it.isBlank() }?.toBigDecimal()?.movePointRight(2)?.longValueExact()
-            val replacement = Price(label.trim(), paise, unit, date.trim(), source.trim(), item,
-                party = if (item == "Stay") t.people.size else 0)
+            val replacement = Price(
+                label.trim(),
+                paise,
+                unit,
+                date.trim(),
+                source.trim(),
+                item,
+                party = if (item == "Stay") t.people.size else 0,
+            )
             val prices = p.prices.toMutableList()
             if (quote == null) prices.add(replacement) else prices[index] = replacement
             save(p.copy(prices = prices))
         }
     }) {
-        if (stale) Text("Plan changed · Enter a fresh quote", color = Color(0xff98470c))
+        if (stale) Text("Plan changed · Enter a fresh quote", color = JaauKyaColors.StatusAmber, fontSize = 12.sp)
         PlanInput("Name", label) { label = it }
         PlanInput("₹ · blank if unknown", amount, keyboard = KeyboardType.Decimal) { amount = it }
         PricePicker(unit, priceUnits) { unit = it }
-        Text("Linked to", color = Muted)
+        Text("Linked to", color = JaauKyaColors.Muted, fontSize = 12.sp)
         PricePicker(item, listOf("Other", "Stay", "Return", "Outing")) { item = it }
         PlanInput("Quote date · optional", date) { date = it }
         PlanInput("Source or link · private", source) { source = it }
-        if (error) Text("Enter a name and a valid rupee amount.", color = MaterialTheme.colorScheme.error)
-        if (quote != null) TextButton(onClick = { save(p.copy(prices = p.prices.filterIndexed { i, _ -> i != index })) }) {
-            Text("Remove cost", color = MaterialTheme.colorScheme.error)
+        if (error) Text("Enter a name and a valid rupee amount.", color = JaauKyaColors.StatusRed, fontSize = 12.sp)
+        if (quote != null) {
+            TextButton(onClick = { save(p.copy(prices = p.prices.filterIndexed { i, _ -> i != index })) }) {
+                Text("Remove quote", color = JaauKyaColors.StatusRed)
+            }
         }
     }
 }

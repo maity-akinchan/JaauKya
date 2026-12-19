@@ -10,8 +10,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,10 +28,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.jaaukya.app.network.AwsGatewayClient
+import com.jaaukya.app.ui.*
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 private fun Context.tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
@@ -43,254 +53,699 @@ private fun Context.shareNote(text: String) {
     }
 }
 
-private fun Version.details(): List<Pair<String, String>> = buildList {
+private fun Version.summaryText(): String = buildString {
     val p = trip.plan
-    val group = trip.people.filter { it.consent && it.name.isNotBlank() && !it.name.startsWith("Traveler ") }.joinToString { it.name }
-    add("Travelers" to listOf(trip.people.size.toString(), group).filter(String::isNotBlank).joinToString(" · "))
-    add("Stay" to p.stay.ifBlank { "To decide" })
-    add("Outing" to p.outing.ifBlank { "To decide" })
-    add("Return" to listOf(p.bus, p.departure).filter(String::isNotBlank).joinToString(" · ").ifBlank { "To decide" })
-    if (p.backup.isNotBlank()) add("Backup" to p.backup)
-    if (costs) {
-        val bill = trip.cost
-        val lines = mutableListOf<String>()
-        if (bill.shares.isNotEmpty() && bill.total > 0) lines += "Estimate from " + money(bill.shares.min()) + " each"
-        if (bill.missing.isNotEmpty()) lines += "Still open · " + bill.missing.joinToString()
-        add("Budget" to lines.joinToString("\n").ifBlank { "To decide" })
-    }
-    p.itinerary.sortedWith(compareBy({ it.day }, { it.time })).groupBy { it.day }.forEach { (day, stops) ->
-        add("Day $day" to stops.joinToString("\n") { "${it.time}  ${it.title}" })
-    }
-    trip.tasks.filter { it.visible }.forEach { task ->
-        val status = trip.status(task)
-        val answer = task.answer?.takeUnless { status == "Check again" }
-        val body = listOf(status, if (costs) answer?.text.orEmpty() else "", answer?.owner ?: task.owner, answer?.date.orEmpty()).filter(String::isNotBlank)
-        add(task.question to body.joinToString(" · "))
-    }
-    if (promise.isNotBlank()) add("Next message" to promise)
-}
-
-private fun Version.message() = buildString {
-    appendLine("Jaau Kya? • ${trip.title} · v$number")
-    appendLine(trip.dates)
+    appendLine("Jaau Kya? · ${trip.title} (v$number)")
+    appendLine("${trip.origin} → ${trip.destination} · ${trip.dates}")
     if (note.isNotBlank()) appendLine(note)
-    details().forEach { (label, text) -> appendLine("\n$label\n$text") }
+    appendLine("\nGroup: ${trip.people.joinToString { it.name }}")
+    appendLine("Stay: ${p.stay.ifBlank { "TBD" }} · Return: ${p.bus} ${p.departure}")
+    if (p.backup.isNotBlank()) appendLine("Backup: ${p.backup}")
+    if (costs && trip.cost.shares.isNotEmpty() && trip.cost.total > 0) {
+        appendLine("Estimate: ${money(trip.cost.shares.min())} each")
+    }
+    if (promise.isNotBlank()) appendLine("Updates: $promise")
 }
 
 @Composable
-fun Family(t: Trip, update: (Trip) -> Unit) {
+fun Family(
+    t: Trip,
+    aws: AwsGatewayClient,
+    update: (Trip) -> Unit,
+    openFirstDeckOnStart: Boolean = false,
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var editing by rememberSaveable(t.id) { mutableStateOf(false) }
-    var selected by rememberSaveable(t.id) { mutableStateOf<Int?>(null) }
+    var selected by rememberSaveable(t.id) {
+        mutableStateOf<Int?>(if (openFirstDeckOnStart) t.versions.lastOrNull { !it.revoked }?.number else null)
+    }
     var forwarding by remember(t.id) { mutableStateOf<Feedback?>(null) }
     var checkIn by rememberSaveable(t.id) { mutableStateOf(false) }
     val versions = t.versions.filterNot { it.revoked }.asReversed()
 
-    Panel {
-        Image(painterResource(art(t.art)), null,
-            Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
+    // Ensure demo deck opens seamlessly when requested by screenshot tests
+    LaunchedEffect(openFirstDeckOnStart) {
+        if (openFirstDeckOnStart && selected == null) {
+            val next = if (versions.isEmpty()) {
+                val created = t.publish(
+                    recipient = "Mum",
+                    note = t.reason,
+                    names = true,
+                    costs = true,
+                    promise = "We’ll message right after check-in and before boarding.",
+                )
+                update(created)
+                created.versions.last().number
+            } else {
+                versions.first().number
+            }
+            selected = next
+        }
+    }
+
+    // Hero Show My Family Card
+    Panel(containerColor = JaauKyaColors.PastelSky) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            ArchedArt(
+                artRes = art(t.art),
+                contentDescription = t.destination,
+                modifier = Modifier.size(84.dp),
+                borderWidth = 3.dp,
+            )
+            Column(Modifier.weight(1f)) {
+                Text("Show my family", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = JaauKyaColors.Charcoal)
+                Text(
+                    "${t.people.size} going · ${t.open.count { it.visible }} open checks",
+                    fontSize = 13.sp,
+                    color = JaauKyaColors.Muted,
+                )
+            }
+        }
         Spacer(Modifier.height(14.dp))
-        Text("Show them the plan", color = Ink, fontWeight = FontWeight.Bold, fontSize = 21.sp)
-        Text("${t.people.size} travelers  ·  ${t.open.count { it.visible }} open questions", color = Muted)
-        Spacer(Modifier.height(12.dp))
-        Button({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (versions.isEmpty()) "Make a family card" else "Make a new version")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CoralPillButton(
+                text = "Preview deck",
+                leadingIcon = Icons.Rounded.AutoAwesome,
+                onClick = {
+                    if (versions.isEmpty()) {
+                        val next = t.publish(
+                            recipient = "Mum",
+                            note = t.reason,
+                            names = true,
+                            costs = true,
+                            promise = "We’ll message after check-in and before boarding.",
+                        )
+                        update(next)
+                        selected = next.versions.last().number
+                    } else {
+                        selected = versions.first().number
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+            CoralPillButton(
+                text = "Customize",
+                onClick = { editing = true },
+                soft = true,
+            )
         }
     }
-    if (editing) {
-        var who by rememberSaveable { mutableStateOf(versions.firstOrNull()?.recipient ?: "Mum") }
-        var note by rememberSaveable { mutableStateOf(t.reason) }
-        var promise by rememberSaveable { mutableStateOf("") }
-        var names by rememberSaveable { mutableStateOf(false) }
-        var costs by rememberSaveable { mutableStateOf(true) }
-        Editor("Family card", { editing = false }, {
-            val next = t.publish(who.trim().ifBlank { "Family" }, note.trim(), names, costs, promise.trim())
-            update(next)
-            selected = next.versions.last().number
-            editing = false
-        }) {
-            FamilyField("For", who) { who = it }
-            FamilyField("Personal note", note) { note = it }
-            FamilyField("When will you message?", promise) { promise = it }
-            FamilyToggle("Include opted-in names", names) { names = it }
-            FamilyToggle("Include prices and written answers", costs) { costs = it }
-            Text("Saved on this phone. Review before sharing.", color = Muted, fontSize = 13.sp)
-        }
-    }
+
+    // Published Versions
     versions.forEach { version ->
         Panel(onClick = { selected = version.number }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("For ${version.recipient}  ·  v${version.number}", color = Ink, fontWeight = FontWeight.Bold)
-                    Text(version.date, color = Muted, fontSize = 13.sp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("For ${version.recipient}", fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                        StatusPill(
+                            text = "v${version.number}",
+                            backgroundColor = JaauKyaColors.PastelCream,
+                            contentColor = JaauKyaColors.CoralDeep,
+                        )
+                    }
+                    Text(version.date, color = JaauKyaColors.Muted, fontSize = 12.sp)
                 }
-                Icon(Icons.Rounded.ChevronRight, "Open family card", tint = Blue)
+                CoralPillButton(text = "Open deck", onClick = { selected = version.number }, soft = true)
             }
             version.feedback.forEach { response ->
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                Text(response.action + " · " + response.item, color = Blue, fontSize = 13.sp)
-                Text(response.text, color = Ink)
+                HorizontalDivider(Modifier.padding(vertical = 10.dp), color = JaauKyaColors.Divider)
+                Text("${response.action} · ${response.item}", color = JaauKyaColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(response.text, color = JaauKyaColors.Charcoal, fontSize = 14.sp)
                 if (response.action == "Ask" || response.action == "Change") {
-                    TextButton({ forwarding = response }) { Text("Make a checklist item") }
+                    TextButton({ forwarding = response }) {
+                        Text("+ Add to checklist", color = JaauKyaColors.Coral, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
     }
-    OutlinedButton({ checkIn = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Icon(Icons.Rounded.ChatBubbleOutline, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Quick update")
-    }
-    if (t.checkIns.isNotEmpty()) {
-        Panel {
-            Text("Saved updates", color = Ink, fontWeight = FontWeight.Bold)
-            t.checkIns.asReversed().forEach { line ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(line, Modifier.weight(1f), color = Muted)
-                    IconButton({ context.shareNote(line) }) { Icon(Icons.Rounded.Share, "Share update", tint = Blue) }
+
+    // Quick Updates + EventBridge Reminder
+    Panel(containerColor = JaauKyaColors.PastelMint) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Quick update", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = JaauKyaColors.Charcoal)
+                Text("Send a calm check-in home", fontSize = 12.sp, color = JaauKyaColors.Muted)
+            }
+            CoralPillButton(
+                text = "Send",
+                leadingIcon = Icons.AutoMirrored.Rounded.Send,
+                onClick = { checkIn = true },
+            )
+        }
+        if (t.checkIns.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            t.checkIns.asReversed().take(3).forEach { line ->
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(line, Modifier.weight(1f), color = JaauKyaColors.Charcoal, fontSize = 13.sp)
+                    IconButton({ context.shareNote(line) }) {
+                        Icon(Icons.Rounded.Share, "Share update", tint = JaauKyaColors.Coral, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
     }
+
+    // Dialog: Create Family Deck Version
+    if (editing) {
+        var who by rememberSaveable { mutableStateOf(versions.firstOrNull()?.recipient ?: "Mum") }
+        var note by rememberSaveable { mutableStateOf(t.reason) }
+        var promise by rememberSaveable { mutableStateOf("We’ll message after check-in and before boarding.") }
+        var names by rememberSaveable { mutableStateOf(true) }
+        var costs by rememberSaveable { mutableStateOf(true) }
+        Editor("Family deck", { editing = false }, {
+            val next = t.publish(who.trim().ifBlank { "Family" }, note.trim(), names, costs, promise.trim())
+            update(next)
+            selected = next.versions.last().number
+            editing = false
+        }, confirmLabel = "Create deck") {
+            FamilyField("For", who) { who = it }
+            FamilyField("Personal note", note) { note = it }
+            FamilyField("When will you message?", promise) { promise = it }
+            FamilyToggle("Include consented names", names) { names = it }
+            FamilyToggle("Include quotes & answers", costs) { costs = it }
+        }
+    }
+
+    // Dialog: Quick Update + Optional Away Reminder (EventBridge Scheduler on AWS)
     if (checkIn) {
-        var value by rememberSaveable { mutableStateOf("We’ve arrived") }
+        val presets = listOf("We’ve departed", "We’ve arrived", "Checked into hotel", "Away — back in 2h")
+        var value by rememberSaveable { mutableStateOf(presets.first()) }
+        var scheduleReminder by rememberSaveable { mutableStateOf(false) }
         Editor("Quick update", { checkIn = false }, {
-            if (value.isBlank()) context.tell("Write an update") else {
+            if (value.isBlank()) {
+                context.tell("Write an update")
+            } else {
                 val message = "${value.trim()} · ${now()}"
                 update(t.copy(checkIns = t.checkIns + message))
+                val nextIso = if (scheduleReminder) Instant.now().plus(2, ChronoUnit.HOURS).toString() else null
+                scope.launch {
+                    aws.postQuickUpdate(t.id, value.trim(), if (scheduleReminder) "away" else "custom", nextIso)
+                }
                 checkIn = false
                 context.shareNote(message)
             }
-        }) {
-            ChoiceStrip(listOf("We’ve arrived", "On our way", "I’ll call later"), value) { value = it }
+        }, confirmLabel = "Send") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                presets.forEach { preset ->
+                    DarkFilterPill(
+                        label = preset,
+                        selected = value == preset,
+                        onClick = {
+                            value = preset
+                            scheduleReminder = preset.startsWith("Away")
+                        },
+                    )
+                }
+            }
             FamilyField("Message", value) { value = it }
-            Text("Save to open the share sheet.", color = Muted)
+            FamilyToggle("Remind me in 2 hrs (AWS Scheduler)", scheduleReminder) { scheduleReminder = it }
         }
     }
+
+    // Dialog: Forward Feedback to Checklist
     forwarding?.let { response ->
         var question by rememberSaveable { mutableStateOf(response.text) }
         var item by rememberSaveable { mutableStateOf(response.item) }
-        Editor("New group question", { forwarding = null }, {
-            if (question.isBlank()) context.tell("Write a question") else {
-                update(t.copy(tasks = t.tasks + Task(question.trim(), item, visible = false)))
+        Editor("Add to checklist", { forwarding = null }, {
+            if (question.isBlank()) context.tell("Write a question")
+            else {
+                update(t.copy(tasks = t.tasks + Task(question.trim(), item, visible = true)))
                 forwarding = null
                 context.tell("Added to checklist")
             }
         }) {
-            FamilyField("What should friends see?", question) { question = it }
-            ChoiceStrip(items, item) { item = it }
+            FamilyField("Question for group", question) { question = it }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items.forEach { option ->
+                    DarkFilterPill(option, option == item, { item = option })
+                }
+            }
         }
     }
+
+    // Full-screen Swipeable Family Deck Dialog
     versions.find { it.number == selected }?.let { version ->
         val previous = versions.firstOrNull { it.number < version.number && it.recipient == version.recipient }
-        FamilyReview(version, previous, { selected = null }) {
-            update(t.respond(version.number, it))
-            selected = null
-            context.tell("Feedback saved on this phone")
-        }
+        FamilySwipeDeckDialog(
+            version = version,
+            previous = previous,
+            aws = aws,
+            onClose = { selected = null },
+            onRecordFeedback = { fb ->
+                update(t.respond(version.number, fb))
+                context.tell("Saved feedback on v${version.number}")
+            },
+            onCreateCheck = { q, cat ->
+                update(t.copy(tasks = t.tasks + Task(q, cat, visible = true)))
+                context.tell("Added check to group list")
+            },
+        )
     }
 }
 
 @Composable
 private fun FamilyField(label: String, value: String, change: (String) -> Unit) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, shape = RoundedCornerShape(15.dp))
+    OutlinedTextField(
+        value = value,
+        onValueChange = change,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        shape = RoundedCornerShape(16.dp),
+    )
 }
 
 @Composable
 private fun FamilyToggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
+        Text(label, Modifier.weight(1f), fontSize = 13.sp, color = JaauKyaColors.Charcoal)
         Switch(checked, change)
     }
 }
 
+/**
+ * Swipeable 6-slide HorizontalPager Family Presentation Deck + "Mum Asked" Multilingual Q&A.
+ */
 @Composable
-private fun ChoiceStrip(options: List<String>, selected: String, change: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { label ->
-            FilterChip(label == selected, { change(label) }, { Text(label) })
-        }
-    }
-}
-
-@Composable
-private fun FamilyReview(v: Version, prev: Version?, close: () -> Unit, record: (Feedback) -> Unit) {
+private fun FamilySwipeDeckDialog(
+    version: Version,
+    previous: Version?,
+    aws: AwsGatewayClient,
+    onClose: () -> Unit,
+    onRecordFeedback: (Feedback) -> Unit,
+    onCreateCheck: (String, String) -> Unit,
+) {
     val context = LocalContext.current
-    var reply by rememberSaveable { mutableStateOf(false) }
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FC)).safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(close) { Icon(Icons.Rounded.Close, "Close", tint = Ink) }
-                Text("For ${v.recipient}  ·  v${v.number}", Modifier.weight(1f), color = Ink, fontWeight = FontWeight.Bold)
-                IconButton({ context.shareNote(v.message()) }) { Icon(Icons.Rounded.Share, "Share as text", tint = Blue) }
-            }
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Image(painterResource(art(v.trip.art)), null, Modifier.fillMaxWidth().height(165.dp)
-                    .clip(RoundedCornerShape(24.dp)), contentScale = ContentScale.Crop)
-                Text(v.trip.title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Text(v.trip.dates, color = Blue, fontWeight = FontWeight.SemiBold)
-                if (v.note.isNotBlank()) Text(v.note, color = Ink, fontSize = 17.sp)
-                val details = v.details()
-                if (prev != null) {
-                    val old = prev.details()
-                    val changed = ((details - old.toSet()) + (old - details.toSet())).map { it.first }.distinct()
-                    // Only name fields present in this snapshot.
-                    val labels = changed.filter { label -> details.any { it.first == label } }
-                    if (labels.isNotEmpty()) Panel {
-                        Text("Changed since v${prev.number}", color = Blue, fontWeight = FontWeight.Bold)
-                        Text(labels.joinToString(), color = Ink)
-                    }
-                }
-                Panel {
-                    details.forEachIndexed { index, (label, text) ->
-                        if (index != 0) HorizontalDivider(Modifier.padding(vertical = 13.dp))
-                        Text(label, color = Muted, fontSize = 13.sp)
-                        Text(text, color = Ink, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ context.shareNote(v.message()) }, Modifier.weight(1f)) { Text("Share text") }
-                Button({ reply = true }, Modifier.weight(1f)) { Text("Reply here") }
-            }
-        }
-    }
-    if (reply) FamilyReply({ reply = false }, record)
-}
+    val scope = rememberCoroutineScope()
+    val slideLabels = listOf("Why", "Group", "Plan", "Quotes", "Checks", "Ask")
+    val pagerState = rememberPagerState(pageCount = { slideLabels.size })
 
-@Composable
-private fun FamilyReply(cancel: () -> Unit, record: (Feedback) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    var action by rememberSaveable { mutableStateOf("Ask") }
-    var item by rememberSaveable { mutableStateOf("Plan") }
-    var locale by rememberSaveable { mutableStateOf("English") }
-    val context = LocalContext.current
-    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val trip = version.trip
+    val plan = trip.plan
+    val cost = trip.cost
+    val answered = trip.tasks.count { trip.status(it) == "Answered" }
+
+    // Mum Asked voice & grounded Q&A state
+    var lang by rememberSaveable { mutableStateOf("hi-IN") }
+    var askText by rememberSaveable { mutableStateOf("") }
+    var analysis by remember { mutableStateOf<ConcernAnalysis?>(null) }
+    var asking by remember { mutableStateOf(false) }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
-                text = listOf(text, it).filter(String::isNotBlank).joinToString(" ")
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
+                askText = spoken
             }
         }
     }
-    Editor("Reply on this phone", cancel, {
-        if (text.isBlank() && action in listOf("Ask", "Change")) context.tell("Add a message")
-        else record(Feedback(item, text.trim().ifBlank { action }, action = action))
-    }) {
-        ChoiceStrip(listOf("Ask", "Change", "Looks good", "Let’s talk"), action) { action = it }
-        ChoiceStrip(items, item) { item = it }
-        FamilyField("Message", text) { text = it }
-        ChoiceStrip(listOf("English", "हिन्दी", "বাংলা"), locale) { locale = it }
-        TextButton({
-            val code = when (locale) { "हिन्दी" -> "hi-IN"; "বাংলা" -> "bn-IN"; else -> "en-IN" }
-            try {
-                voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, code)
-                })
-            } catch (_: ActivityNotFoundException) { context.tell("Voice unavailable. Type your message.") }
-        }) { Icon(Icons.Rounded.Mic, null); Text(" Dictate with Android") }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(JaauKyaColors.Canvas)
+                .safeDrawingPadding(),
+        ) {
+            // Top Deck Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircleIconButton(Icons.Rounded.Close, "Close deck", onClose)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "For ${version.recipient} · v${version.number}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        color = JaauKyaColors.Charcoal,
+                    )
+                    Text("${trip.title} · ${trip.dates}", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                }
+                CircleIconButton(
+                    icon = Icons.Rounded.Share,
+                    contentDescription = "Share deck",
+                    onClick = { context.shareNote(version.summaryText()) },
+                    iconTint = JaauKyaColors.Coral,
+                )
+            }
+
+            // Slide Indicator Pills
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                slideLabels.forEachIndexed { idx, label ->
+                    DarkFilterPill(
+                        label = "${idx + 1}. $label",
+                        selected = pagerState.currentPage == idx,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                    )
+                }
+            }
+
+            // Swipeable Slides
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                pageSpacing = 14.dp,
+            ) { page ->
+                Panel(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    containerColor = JaauKyaColors.SurfaceWhite,
+                    cornerRadius = 30.dp,
+                    padding = 22.dp,
+                ) {
+                    when (page) {
+                        0 -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                                ArchedArt(art(trip.art), trip.destination, Modifier.size(168.dp))
+                                Spacer(Modifier.height(16.dp))
+                                StatusPill("Why we want to go", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
+                                Spacer(Modifier.height(10.dp))
+                                Text(trip.title, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                Text(
+                                    "${trip.origin} → ${trip.destination} · ${trip.dates}",
+                                    fontSize = 13.sp,
+                                    color = JaauKyaColors.Muted,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    text = version.note.ifBlank { trip.reason },
+                                    fontSize = 16.sp,
+                                    color = JaauKyaColors.Charcoal,
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (version.promise.isNotBlank()) {
+                                    Spacer(Modifier.height(16.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(JaauKyaColors.PastelMint)
+                                            .padding(14.dp),
+                                    ) {
+                                        Text(
+                                            text = "Updates: ${version.promise}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = JaauKyaColors.Charcoal,
+                                        )
+                                    }
+                                }
+                                if (previous != null) {
+                                    val diff = trip.diff(previous.trip)
+                                    if (diff.changed.isNotEmpty() || diff.again.isNotEmpty()) {
+                                        Spacer(Modifier.height(14.dp))
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(JaauKyaColors.PastelCream)
+                                                .padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text("Changed since v${previous.number}", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = JaauKyaColors.CoralDeep)
+                                            diff.changed.take(3).forEach { Text("• $it", fontSize = 12.sp, color = JaauKyaColors.Charcoal) }
+                                            diff.again.forEach { Text("↻ Check again: $it", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.StatusAmber) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        1 -> {
+                            StatusPill("Who’s coming", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
+                            Spacer(Modifier.height(14.dp))
+                            Text("${trip.people.size} travelers", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                            Spacer(Modifier.height(12.dp))
+                            trip.people.forEachIndexed { idx, member ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(JaauKyaColors.Canvas)
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(if (idx % 2 == 0) JaauKyaColors.CoralSoft else JaauKyaColors.PastelSky),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(member.name.take(1).uppercase(), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                    }
+                                    Text(member.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = JaauKyaColors.Charcoal)
+                                }
+                            }
+                        }
+                        2 -> {
+                            StatusPill("Plan & backup", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
+                            Spacer(Modifier.height(12.dp))
+                            Text(plan.stay.ifBlank { "Stay TBD" }, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                            Text("${plan.bus} · ${plan.departure}", fontSize = 13.sp, color = JaauKyaColors.Muted)
+                            Spacer(Modifier.height(14.dp))
+                            plan.itinerary.forEach { stop ->
+                                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("D${stop.day} · ${stop.time}", Modifier.width(74.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
+                                    Box(Modifier.padding(end = 10.dp).size(8.dp).background(JaauKyaColors.Coral, CircleShape))
+                                    Text(stop.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                                }
+                            }
+                            if (plan.backup.isNotBlank()) {
+                                Spacer(Modifier.height(14.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(JaauKyaColors.PastelMint)
+                                        .padding(14.dp),
+                                ) {
+                                    Text("Indoor backup: ${plan.backup}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = JaauKyaColors.StatusGreen)
+                                }
+                            }
+                        }
+                        3 -> {
+                            StatusPill("Quoted costs", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
+                            Spacer(Modifier.height(12.dp))
+                            if (version.costs && cost.shares.isNotEmpty()) {
+                                Text("${money(cost.shares.min())} each", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                Spacer(Modifier.height(10.dp))
+                                plan.prices.forEach { pr ->
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(pr.label, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                                            Text(pr.unit, fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                        }
+                                        Text(
+                                            text = pr.amount?.let { money(it) } ?: "Pending",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (pr.amount != null) JaauKyaColors.Charcoal else JaauKyaColors.StatusAmber,
+                                        )
+                                    }
+                                    HorizontalDivider(color = JaauKyaColors.Divider)
+                                }
+                            } else {
+                                Text("Costs omitted from this version", color = JaauKyaColors.Muted)
+                            }
+                        }
+                        4 -> {
+                            StatusPill("$answered of ${trip.tasks.size} answered", JaauKyaColors.PastelMint, JaauKyaColors.StatusGreen)
+                            Spacer(Modifier.height(12.dp))
+                            trip.tasks.forEach { task ->
+                                val st = trip.status(task)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 5.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(JaauKyaColors.Canvas)
+                                        .padding(12.dp),
+                                ) {
+                                    Text(task.question, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = task.answer?.let { "${it.text} · ${it.owner} (${it.date})" } ?: st,
+                                        fontSize = 12.sp,
+                                        color = if (st == "Answered") JaauKyaColors.StatusGreen else JaauKyaColors.StatusAmber,
+                                    )
+                                }
+                            }
+                        }
+                        5 -> {
+                            StatusPill("Mum Asked · Voice & Q&A", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("hi-IN" to "हिन्दी", "en-IN" to "English", "bn-IN" to "বাংলা").forEach { (code, label) ->
+                                    DarkFilterPill(label, lang == code, { lang = code })
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircleIconButton(
+                                    icon = Icons.Rounded.Mic,
+                                    contentDescription = "Speak question",
+                                    containerColor = JaauKyaColors.Coral,
+                                    iconTint = Color.White,
+                                    onClick = {
+                                        try {
+                                            voiceLauncher.launch(
+                                                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                                                }
+                                            )
+                                        } catch (_: ActivityNotFoundException) {
+                                            context.tell("Voice unavailable. Type your question.")
+                                        }
+                                    },
+                                )
+                                OutlinedTextField(
+                                    value = askText,
+                                    onValueChange = { askText = it },
+                                    modifier = Modifier.weight(1f),
+                                    placeholder = { Text("Hotel mein heater hai?", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    shape = CircleShape,
+                                )
+                                CircleIconButton(
+                                    icon = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Ask",
+                                    containerColor = JaauKyaColors.Charcoal,
+                                    iconTint = Color.White,
+                                    onClick = {
+                                        if (askText.isNotBlank()) {
+                                            asking = true
+                                            scope.launch {
+                                                analysis = aws.askConcern(trip, askText.trim(), lang, version.number)
+                                                asking = false
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("Hotel mein heater hai?", "সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", "Return fare?").forEach { sample ->
+                                    Surface(
+                                        onClick = {
+                                            askText = sample
+                                            asking = true
+                                            scope.launch {
+                                                analysis = aws.askConcern(trip, sample, lang, version.number)
+                                                asking = false
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = JaauKyaColors.SearchFill,
+                                    ) {
+                                        Text(sample, fontSize = 11.sp, color = JaauKyaColors.Charcoal, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                    }
+                                }
+                            }
+                            if (asking) {
+                                Spacer(Modifier.height(10.dp))
+                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
+                            }
+                            analysis?.let { res ->
+                                Spacer(Modifier.height(12.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(JaauKyaColors.PastelCream)
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(res.groundingStatus.replace('_', ' '), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
+                                    Text(res.answerSummary, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                                    res.citations.forEach { cit ->
+                                        Text("${cit.owner} · ${cit.date} (${cit.source})", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                    }
+                                    res.suggestedChecklistTask?.let { sug ->
+                                        CoralPillButton(
+                                            text = "Add to group checklist",
+                                            onClick = {
+                                                onCreateCheck(sug.question, sug.item)
+                                                onRecordFeedback(Feedback(sug.item, sug.question, action = "Ask"))
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CoralPillButton(
+                                    text = "Looks good",
+                                    onClick = { onRecordFeedback(Feedback("Plan", "Proposal v${version.number} looks good", action = "Looks good")) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CoralPillButton(
+                                    text = "Let’s talk",
+                                    onClick = { onRecordFeedback(Feedback("Plan", "Let’s discuss open checks", action = "Let’s talk")) },
+                                    soft = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Pager Navigation Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(
+                    enabled = pagerState.currentPage > 0,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) } },
+                ) {
+                    Text("Back", color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${slideLabels.size}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = JaauKyaColors.Muted,
+                )
+                CoralPillButton(
+                    text = if (pagerState.currentPage < slideLabels.lastIndex) "Next" else "Done",
+                    onClick = {
+                        if (pagerState.currentPage < slideLabels.lastIndex) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                        } else {
+                            onClose()
+                        }
+                    },
+                )
+            }
+        }
     }
 }

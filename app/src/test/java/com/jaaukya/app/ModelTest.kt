@@ -103,4 +103,19 @@ class ModelTest {
         val unsure = original.answer(heat, "", "Phone", result = "Couldn't confirm")
         assertTrue(unsure.tasks.first() in unsure.open)
     }
+
+    @Test fun localConcernMatcherGroundsRecordedAndUnconfirmedQueries() {
+        val recorded = matchConcernLocally(original, "Hotel mein heater hai kya?", "hinglish")
+        assertEquals("RECORDED", recorded.groundingStatus)
+        assertEquals(1, recorded.citations.size)
+        assertEquals("Riya", recorded.citations.first().owner)
+
+        val unconfirmed = matchConcernLocally(original, "Is there a pharmacy nearby?", "en-IN")
+        assertEquals("UNCONFIRMED", unconfirmed.groundingStatus)
+        assertNotNull(unconfirmed.suggestedChecklistTask)
+
+        val bengaliTime = matchConcernLocally(original, "সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", "bn-IN")
+        assertEquals("TIMING_CONFLICT", bengaliTime.groundingStatus)
+        assertNotNull(bengaliTime.suggestedChangePreview)
+    }
 }
