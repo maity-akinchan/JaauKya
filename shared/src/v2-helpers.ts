@@ -151,15 +151,17 @@ export function searchSeedsLocally(input: LocalSeedSearchInput): LocalSeedSearch
 
 const PII_PATTERNS: RegExp[] = [
   /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
-  /(?:\+91[\s-]?)?[6-9]\d{9}\b/,
+  /(?:^|[\s(,:])(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b/,
+  /(?:^|[\s(,:])(?:\+91[\s-]?)?[6-9]\d{2}[\s-]?\d{3}[\s-]?\d{4}\b/,
   /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/,
   /\b[A-Z]{5}\d{4}[A-Z]\b/,
   /\b(home address is|phone number is|whatsapp me at|call me at)\b/i,
 ];
 
 const TOXIC_PATTERNS: RegExp[] = [
-  /\b(kill yourself|kys|terrorist|rape|molest|porn|xxx|escort|fuck|bitch|bastard|asshole|cunt|stalker)\b/i,
-  /\b(madarchod|behenchod|bhosdike|chutiya|harami|randi)\b/i,
+  /\b(kill yourself|kys|terrorist\w*|rape|raped|raping|rapist\w*|molest\w*|porn\w*|xxx|escort\w*|fuck\w*|motherfuck\w*|bitch\w*|bastard\w*|asshole\w*|cunt\w*|dickhead\w*|shithead\w*|stalker\w*)\b/i,
+  /\b(madarchod\w*|behenchod\w*|bhenchod\w*|bhos[dr]i\w*|chutiy\w*|haram(?:i\w*|khor\w*|zada\w*)|kamin[ae]\w*|randi\w*|gandu\w*)\b/i,
+  /(?:मादरचोद|बहनचोद|भोस[ड़ड]़?[ीि]?क?[ेै]?|चूतिया|हरामी|रंडी|गांडू|लौड़ा|कमीने|कमीना)/,
   /\b(hate all|attack them|beat them up)\b/i,
 ];
 
@@ -168,9 +170,10 @@ const SPAM_PATTERNS: RegExp[] = [
 ];
 
 const UNRELIABLE_COMMITMENT_PATTERNS: RegExp[] = [
-  /\b(weather forecast|rain forecast|snow forecast|will definitely rain|won't rain|no rain guaranteed|zero chance of rain|guaranteed sunshine|temperature will be)\b/i,
-  /\d+\s?°\s?[cf]\b/i,
-  /\b(100%\s*safe|guaranteed safe|completely safe road|zero accident|safety score\s*:?\s*\d+|officially certified safe)\b/i,
+  /\b(?:weather|rainy?|snowy?|sunny|monsoon|storm|temp(?:erature)?)\s+(?:forecast|prediction)s?\b/i,
+  /\b(?:will definitely rain|won't rain|no rain guaranteed|zero chance of rain|guaranteed sunshine|temperature\s+(?:is|will\s+be|around|drops?\s+to))\b/i,
+  /\d+\s*(?:°\s*[cf]|degrees?\s*(?:celsius|fahrenheit|c|f))\b/i,
+  /\b(?:100%\s*safe|guaranteed\s+safe(?:ty)?|safe(?:ty)?\s+(?:is\s+)?guaranteed|safe\s+(?:road|route|drive|highway|trip|travel)\s+guaranteed|completely\s+safe\s+(?:road|route|drive|to\s+travel)|zero\s+(?:accident|risk)s?|safety\s+score\s*:?\s*\d+|officially\s+certified\s+safe)\b/i,
 ];
 
 export function moderateTextLocally(text: string): ModerationDecision {

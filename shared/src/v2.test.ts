@@ -376,17 +376,37 @@ describe("Jaau Kya? v2 Shared Contracts & Seeds", () => {
 
     expect(moderateTextLocally("   ").reasonCode).toBe("EMPTY_CONTENT");
     expect(moderateTextLocally("Call me at 9876543210 for cab").reasonCode).toBe("PII_DETECTED");
+    expect(moderateTextLocally("Ping 98765 43210 or 98765-43210 for details").reasonCode).toBe("PII_DETECTED");
     expect(moderateTextLocally("Reach out at traveler@example.com").reasonCode).toBe("PII_DETECTED");
     expect(moderateTextLocally("You are a complete idiot and asshole").reasonCode).toBe("TOXIC_CONTENT");
+    expect(moderateTextLocally("This is a fucking scam").reasonCode).toBe("TOXIC_CONTENT");
+    for (const devanagariSlur of [
+      "मादरचोद",
+      "बहनचोद",
+      "चूतिया",
+      "हरामी",
+      "भोसड़ीके",
+      "रंडी",
+      "गांडू",
+    ]) {
+      expect(moderateTextLocally(`यह ${devanagariSlur} है`).reasonCode).toBe("TOXIC_CONTENT");
+    }
     expect(
       moderateTextLocally("Join our crypto giveaway https://a.example https://b.example").reasonCode
     ).toBe("SPAM_DETECTED");
     expect(
       moderateTextLocally("Guaranteed sunshine with 22°C and no rain guaranteed next week").reasonCode
     ).toBe("UNRELIABLE_COMMITMENT");
+    expect(moderateTextLocally("Heavy rainy forecast tomorrow").reasonCode).toBe(
+      "UNRELIABLE_COMMITMENT"
+    );
+    expect(moderateTextLocally("sunny forecast ahead").reasonCode).toBe("UNRELIABLE_COMMITMENT");
     expect(
       moderateTextLocally("This highway has a safety score 95 and is 100% safe").reasonCode
     ).toBe("UNRELIABLE_COMMITMENT");
+    expect(moderateTextLocally("safe road guaranteed all winter").reasonCode).toBe(
+      "UNRELIABLE_COMMITMENT"
+    );
   });
 
   it("searches seeded spots, community threads, and events locally", () => {
