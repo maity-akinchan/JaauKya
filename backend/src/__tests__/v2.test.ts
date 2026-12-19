@@ -1,0 +1,976 @@
+import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ApiErrorEnvelopeSchema,
+  createSampleManaliTrip,
+  MAX_IMAGE_UPLOAD_BYTES,
+  PlaceSearchResponseSchema,
+  PresignMediaResponseSchema,
+  UpcomingEventsResponseSchema,
+} from "@jaaukya/shared";
+import { createCommunityHandler } from "../handlers/community.js";
+import { createFamilyHandler } from "../handlers/family.js";
+import { createMediaHandler } from "../handlers/media.js";
+import { createProfileHandler, type CognitoGroupSyncPort } from "../handlers/profile.js";
+import { createSearchHandler } from "../handlers/search.js";
+import { createSpotsHandler } from "../handlers/spots.js";
+import { createTripsHandler } from "../handlers/trips.js";
+import { DynamoTripRepository } from "../lib/dynamo.js";
+import { AwsAiSynthesisService } from "../services/ai-synthesis.js";
+import { AwsLocationPlacesService } from "../services/location.js";
+import type { MediaStoragePort } from "../services/media.js";
+import { AwsModerationService } from "../services/moderation.js";
+import { ConfigurableWebSearchService } from "../services/web-search.js";
+import { InMemoryJaauKyaRepository } from "./in-memory-repo.js";
+
+function mockEvent(opts: {
+  method: string;
+  path: string;
+  sub?: string;
+  groups?: string[];
+  name?: string;
+  email?: string;
+  pathParameters?: Record<string, string>;
+  queryStringParameters?: Record<string, string>;
+  body?: unknown;
+  rawBody?: string;
+  omitJwt?: boolean;
+}): APIGatewayProxyEventV2 {
+  const body =
+    opts.rawBody !== undefined
+      ? opts.rawBody
+      : opts.body !== undefined
+        ? JSON.stringify(opts.body)
+        : undefined;
+  return {
+    version: "2.0",
+    routeKey: `${opts.method} ${opts.path}`,
+    rawPath: opts.path,
+    rawQueryString: "",
+    headers: {},
+    pathParameters: opts.pathParameters,
+    queryStringParameters: opts.queryStringParameters,
+    body,
+    isBase64Encoded: false,
+    requestContext: {
+      accountId: "123456789012",
+      apiId: "test",
+      domainName: "api.example.com",
+      domainPrefix: "api",
+      http: {
+        method: opts.method,
+        path: opts.path,
+        protocol: "HTTP/1.1",
+        sourceIp: "127.0.0.1",
+        userAgent: "vitest",
+      },
+      requestId: "req-v2-test",
+      routeKey: `${opts.method} ${opts.path}`,
+      stage: "$default",
+      time: "19/Dec/2026:12:00:00 +0000",
+      timeEpoch: Date.now(),
+      authorizer: opts.omitJwt
+        ? undefined
+        : {
+            jwt: {
+              claims: {
+                sub: opts.sub ?? "user-1",
+                email: opts.email ?? `${opts.sub ?? "user-1"}@example.com`,
+                name: opts.name ?? opts.sub ?? "User One",
+                "cognito:username": opts.sub ?? "user-1",
+                "cognito:groups": opts.groups ?? [],
+              },
+              scopes: [],
+            },
+          },
+    } as unknown as APIGatewayProxyEventV2["requestContext"],
+  };
+}
+
+class MockMediaStorage implements MediaStoragePort {
+  isConfigured() {
+    return true;
+  }
+  async presignPut(input: { objectKey: string; contentType: string }) {
+    return `https://mock-s3.local/put/${encodeURIComponent(input.objectKey)}?ct=${encodeURIComponent(input.contentType)}`;
+  }
+  async presignGet(input: { objectKey: string }) {
+    return `https://mock-s3.local/get/${encodeURIComponent(input.objectKey)}?sig=fresh`;
+  }
+}
+
+describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
+  it("always emits ApiErrorEnvelopeSchema with calm consumerMessage", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const spotsHandler = createSpotsHandler(repo);
+
+    // 401 unauthorized
+    const unauth = (await spotsHandler(
+      mockEvent({ method: "GET", path: "/v1/regions", omitJwt: true })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(unauth.statusCode).toBe(401);
+    const unauthEnv = ApiErrorEnvelopeSchema.parse(JSON.parse(unauth.body!));
+    expect(unauthEnv.error.consumerMessage).not.toMatch(/aws|cognito|jwt|dynamo/i);
+
+    // 400 INVALID_REGION
+    const badRegion = (await spotsHandler(
+      mockEvent({
+        method: "GET",
+        path: "/v1/regions/IN-ZZ/spots",
+        pathParameters: { regionCode: "IN-ZZ" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(badRegion.statusCode).toBe(400);
+    const regionEnv = ApiErrorEnvelopeSchema.parse(JSON.parse(badRegion.body!));
+    expect(regionEnv.error.code).toBe("INVALID_REGION");
+    expect(regionEnv.error.consumerMessage).toBe("Selected region was not found.");
+
+    // 500 unexpected server error
+    const brokenRepo = {
+      ...repo,
+      listRegionSpots: async () => {
+        throw new Error("Simulated DynamoDB crash");
+      },
+    };
+    const brokenSpots = createSpotsHandler(brokenRepo as never);
+    const err500 = (await brokenSpots(
+      mockEvent({
+        method: "GET",
+        path: "/v1/regions/IN-HP/spots",
+        pathParameters: { regionCode: "IN-HP" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(err500.statusCode).toBe(500);
+    const env500 = ApiErrorEnvelopeSchema.parse(JSON.parse(err500.body!));
+    expect(env500.error.consumerMessage).not.toMatch(/dynamo|aws|crash/i);
+  });
+
+  it("supports profile role fallback on v1 routes, Cognito group sync, and circle email resolution", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const synced: Array<{ username: string; role: string }> = [];
+    const groupSync: CognitoGroupSyncPort = {
+      syncUserRoleGroup: async (input) => {
+        synced.push(input);
+      },
+    };
+
+    const profileHandler = createProfileHandler(repo, groupSync);
+    const tripsHandler = createTripsHandler(repo);
+    const familyHandler = createFamilyHandler(repo, {
+      publishFamilyEvent: async () => {},
+    });
+
+    // Self-registered traveler with empty cognito:groups completes onboarding
+    const getInit = (await profileHandler(
+      mockEvent({ method: "GET", path: "/v1/profile", sub: "self-user-1", groups: [] })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(getInit.statusCode).toBe(200);
+    expect(JSON.parse(getInit.body!).profile.onboardingCompleted).toBe(false);
+
+    const putTraveler = (await profileHandler(
+      mockEvent({
+        method: "PUT",
+        path: "/v1/profile",
+        sub: "self-user-1",
+        groups: [],
+        email: "Aanya.Sharma@Example.com",
+        body: {
+          displayName: "Aanya Sharma",
+          role: "traveler",
+          homeCity: "Delhi",
+          homeRegionCode: "IN-DL",
+          preferredLanguage: "hinglish",
+          onboardingCompleted: true,
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(putTraveler.statusCode).toBe(200);
+    expect(synced).toEqual([{ username: "self-user-1", role: "traveler" }]);
+
+    // Now v1 trips route allows self-registered user without waiting for JWT refresh
+    const manali = createSampleManaliTrip();
+    const createRes = (await tripsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/trips",
+        sub: "self-user-1",
+        groups: [],
+        body: manali,
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(createRes.statusCode).toBe(201);
+
+    // Register a parent user so circle email resolution finds contactSub
+    await profileHandler(
+      mockEvent({
+        method: "PUT",
+        path: "/v1/profile",
+        sub: "parent-sub-99",
+        groups: [],
+        email: "mum.sharma@example.com",
+        body: {
+          displayName: "Kavita Sharma",
+          role: "parent",
+          homeCity: "Delhi",
+          preferredLanguage: "hi-IN",
+          onboardingCompleted: true,
+        },
+      })
+    );
+
+    const addMatchedRes = (await profileHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/circle",
+        sub: "self-user-1",
+        body: {
+          displayName: "Mum",
+          email: "MUM.SHARMA@example.com",
+          relation: "parent",
+          role: "parent",
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(addMatchedRes.statusCode).toBe(201);
+    const matchedConn = JSON.parse(addMatchedRes.body!).connection;
+    expect(matchedConn.contactSub).toBe("parent-sub-99");
+    expect(matchedConn.status).toBe("active");
+
+    const addInvitedRes = (await profileHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/circle",
+        sub: "self-user-1",
+        body: {
+          displayName: "Riya",
+          email: "riya@example.com",
+          relation: "friend",
+          role: "traveler",
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(addInvitedRes.statusCode).toBe(201);
+    const invitedConn = JSON.parse(addInvitedRes.body!).connection;
+    expect(invitedConn.contactSub).toBeUndefined();
+    expect(invitedConn.status).toBe("invited");
+
+    // Delete circle connection
+    const delRes = (await profileHandler(
+      mockEvent({
+        method: "DELETE",
+        path: `/v1/circle/${invitedConn.connectionId}`,
+        sub: "self-user-1",
+        pathParameters: { connectionId: invitedConn.connectionId },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(delRes.statusCode).toBe(200);
+
+    // Parent role switch blocks traveler trip creation and allows parent inbox
+    await profileHandler(
+      mockEvent({
+        method: "PUT",
+        path: "/v1/profile",
+        sub: "self-user-1",
+        groups: ["traveler"], // stale JWT still says traveler
+        body: {
+          displayName: "Aanya Sharma",
+          role: "parent",
+          homeCity: "Delhi",
+          preferredLanguage: "en-IN",
+          onboardingCompleted: true,
+        },
+      })
+    );
+    const blockedTrip = (await tripsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/trips",
+        sub: "self-user-1",
+        groups: ["traveler"],
+        body: manali,
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(blockedTrip.statusCode).toBe(403);
+
+    const familyInbox = (await familyHandler(
+      mockEvent({
+        method: "GET",
+        path: "/v1/family/trips",
+        sub: "self-user-1",
+        groups: [],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(familyInbox.statusCode).toBe(200);
+  });
+
+  it("moderates content via Comprehend DetectPiiEntities + Bedrock Converse + deterministic fallback (never DetectToxicContent)", async () => {
+    const comprehendSend = vi.fn().mockResolvedValue({ Entities: [] });
+    const bedrockSend = vi.fn().mockResolvedValue({
+      output: {
+        message: {
+          content: [
+            {
+              toolUse: {
+                name: "submit_moderation_verdict",
+                input: { status: "APPROVED" },
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    const moderation = new AwsModerationService(
+      "amazon.nova-lite-v1:0",
+      { send: bedrockSend },
+      { send: comprehendSend }
+    );
+
+    // 1. Clean text passes
+    const clean = await moderation.moderateContent({
+      text: "Great morning chai near Mall Road in Manali.",
+      context: "thread",
+    });
+    expect(clean.status).toBe("APPROVED");
+    expect(clean.provider).toBe("bedrock");
+    expect(comprehendSend).toHaveBeenCalledTimes(1);
+    const sentCmd = comprehendSend.mock.calls[0][0];
+    expect(sentCmd.constructor.name).toBe("DetectPiiEntitiesCommand");
+
+    // 2. Comprehend PII detection blocks
+    comprehendSend.mockResolvedValueOnce({
+      Entities: [{ Type: "IN_AADHAAR", Score: 0.96, BeginOffset: 0, EndOffset: 14 }],
+    });
+    const piiBlocked = await moderation.moderateContent({
+      text: "My ID details are stored right here for the booking.",
+      context: "comment",
+    });
+    expect(piiBlocked.status).toBe("REJECTED");
+    expect(piiBlocked.reasonCode).toBe("PII_DETECTED");
+    expect(piiBlocked.provider).toBe("comprehend");
+
+    // 3. Weather / safety commitment blocked deterministically before AWS calls
+    const weatherBlocked = await moderation.moderateContent({
+      text: "Zero chance of rain tomorrow, 100% safe road guaranteed!",
+      context: "thread",
+    });
+    expect(weatherBlocked.status).toBe("REJECTED");
+    expect(weatherBlocked.reasonCode).toBe("UNRELIABLE_COMMITMENT");
+    expect(weatherBlocked.provider).toBe("deterministic-guard");
+
+    // 4. Bedrock rejection returns 422 in handler
+    bedrockSend.mockResolvedValueOnce({
+      output: {
+        message: {
+          content: [
+            {
+              toolUse: {
+                name: "submit_moderation_verdict",
+                input: {
+                  status: "REJECTED",
+                  reasonCode: "HARASSMENT",
+                  consumerMessage: "Please keep comments respectful.",
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+    const repo = new InMemoryJaauKyaRepository();
+    const communityHandler = createCommunityHandler(repo, moderation, new MockMediaStorage());
+    const rejectedRes = (await communityHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/regions/IN-HP/threads",
+        pathParameters: { regionCode: "IN-HP" },
+        body: {
+          regionCode: "IN-HP",
+          title: "Subtle rude post",
+          body: "Subtle personal attack that needs semantic moderation.",
+          postType: "discussion",
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(rejectedRes.statusCode).toBe(422);
+    const errEnv = ApiErrorEnvelopeSchema.parse(JSON.parse(rejectedRes.body!));
+    expect(errEnv.error.consumerMessage).toBe("Please keep comments respectful.");
+
+    // 5. Bedrock + Comprehend outage falls back deterministically without throwing
+    comprehendSend.mockRejectedValueOnce(new Error("AccessDeniedException"));
+    bedrockSend.mockRejectedValueOnce(new Error("ThrottlingException"));
+    const fallbackRes = await moderation.moderateContent({
+      text: "Visit Hidimba Temple early morning for peaceful cedar views.",
+      context: "spot",
+    });
+    expect(fallbackRes.status).toBe("APPROVED");
+    expect(fallbackRes.provider).toBe("deterministic-guard");
+  });
+
+  it("discovers places via @aws-sdk/client-geo-places and degrades cleanly on failure", async () => {
+    const send = vi.fn().mockResolvedValue({
+      ResultItems: [
+        {
+          PlaceId: "gp-123-manali",
+          PlaceType: "PointOfInterest",
+          Title: "Johnson's Cafe & Hotel",
+          Position: [77.1887, 32.2432],
+          Address: {
+            Label: "Circuit House Road, Manali, Himachal Pradesh 175131",
+            Locality: "Manali",
+            Region: { Code: "HP", Name: "Himachal Pradesh" },
+          },
+          Categories: [{ Id: "cafe", Name: "Cafe" }],
+        },
+      ],
+    });
+    const service = new AwsLocationPlacesService({ send });
+
+    const places = await service.searchPlaces({
+      query: "cafes",
+      regionCode: "IN-HP",
+      limit: 5,
+    });
+    expect(places).toHaveLength(1);
+    expect(places[0].source).toBe("amazon-location");
+    expect(places[0].regionCode).toBe("IN-HP");
+    expect(places[0].category).toBe("cafe");
+    expect(places[0].externalPlaceId).toBe("gp-123-manali");
+    const cmdInput = send.mock.calls[0][0].input;
+    expect(cmdInput.Filter).toEqual({ IncludeCountries: ["IND"] });
+    expect(cmdInput.BiasPosition).toHaveLength(2);
+
+    // Transient error returns []
+    send.mockRejectedValueOnce(new Error("ServiceUnavailable"));
+    const emptyOnError = await service.searchPlaces({ query: "cafes", regionCode: "IN-HP" });
+    expect(emptyOnError).toEqual([]);
+  });
+
+  it("presigns media uploads (<= 5MB, valid MIME), validates mediaIds, and re-signs photoUrls on read", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const storage = new MockMediaStorage();
+    const mediaHandler = createMediaHandler(repo, storage);
+    const spotsHandler = createSpotsHandler(
+      repo,
+      new AwsModerationService("amazon.nova-lite-v1:0", {
+        send: vi.fn().mockRejectedValue(new Error("offline")),
+      }, null),
+      new AwsLocationPlacesService(null, false),
+      storage
+    );
+
+    // Rejects invalid MIME
+    const badMime = (await mediaHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/media/presign",
+        sub: "aanya-1",
+        body: {
+          scope: "spot",
+          targetId: "IN-HP",
+          contentType: "image/svg+xml",
+          fileSizeBytes: 2048,
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(badMime.statusCode).toBe(400);
+    expect(JSON.parse(badMime.body!).error.code).toBe("INVALID_MEDIA_TYPE");
+
+    // Rejects > 5MB
+    const tooLarge = (await mediaHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/media/presign",
+        sub: "aanya-1",
+        body: {
+          scope: "spot",
+          targetId: "IN-HP",
+          contentType: "image/jpeg",
+          fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES + 1,
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(tooLarge.statusCode).toBe(400);
+    expect(JSON.parse(tooLarge.body!).error.code).toBe("FILE_TOO_LARGE");
+
+    // Valid presign
+    const okPresign = (await mediaHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/media/presign",
+        sub: "aanya-1",
+        body: {
+          scope: "spot",
+          targetId: "IN-HP",
+          contentType: "image/webp",
+          fileSizeBytes: 120_000,
+          fileName: "old-manali.webp",
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(okPresign.statusCode).toBe(200);
+    const presigned = PresignMediaResponseSchema.parse(JSON.parse(okPresign.body!));
+    expect(presigned.uploadUrl).toContain("ct=image%2Fwebp");
+
+    // GET /v1/media/{mediaId} re-signs URL (and ?redirect=true returns 302)
+    const getMedia = (await mediaHandler(
+      mockEvent({
+        method: "GET",
+        path: `/v1/media/${presigned.mediaId}`,
+        pathParameters: { mediaId: presigned.mediaId },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(getMedia.statusCode).toBe(200);
+    expect(JSON.parse(getMedia.body!).url).toContain("sig=fresh");
+
+    const redirectMedia = (await mediaHandler(
+      mockEvent({
+        method: "GET",
+        path: `/v1/media/${presigned.mediaId}`,
+        pathParameters: { mediaId: presigned.mediaId },
+        queryStringParameters: { redirect: "true" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(redirectMedia.statusCode).toBe(302);
+    expect(redirectMedia.headers?.location).toContain("sig=fresh");
+
+    // Reject unknown mediaId when creating spot
+    const badRef = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/regions/IN-HP/spots",
+        pathParameters: { regionCode: "IN-HP" },
+        sub: "aanya-1",
+        body: {
+          regionCode: "IN-HP",
+          name: "Cafe 1947",
+          category: "cafe",
+          city: "Manali",
+          summary: "Riverside cafe in Old Manali.",
+          mediaIds: ["med-does-not-exist"],
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(badRef.statusCode).toBe(400);
+    expect(JSON.parse(badRef.body!).error.code).toBe("INVALID_MEDIA_REFERENCE");
+
+    // Create spot with valid mediaId -> stored spot has mediaIds, read hydrates fresh photoUrls
+    const createdSpotRes = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/regions/IN-HP/spots",
+        pathParameters: { regionCode: "IN-HP" },
+        sub: "aanya-1",
+        body: {
+          regionCode: "IN-HP",
+          name: "Cafe 1947",
+          category: "cafe",
+          city: "Manali",
+          summary: "Riverside cafe in Old Manali.",
+          mediaIds: [presigned.mediaId],
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(createdSpotRes.statusCode).toBe(201);
+    const createdSpot = JSON.parse(createdSpotRes.body!).spot;
+    expect(createdSpot.mediaIds).toEqual([presigned.mediaId]);
+    expect(createdSpot.photoUrls).toHaveLength(1);
+    expect(createdSpot.photoUrls[0]).toContain("sig=fresh");
+    // Stored record in repo does not persist expiring photoUrls
+    const rawStored = await repo.getSpot(createdSpot.id);
+    expect(rawStored?.photoUrls).toEqual([]);
+  });
+
+  it("materializes seeded & Location spots on first rating/highlight and performs idempotent re-rating", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const spotsHandler = createSpotsHandler(
+      repo,
+      new AwsModerationService("amazon.nova-lite-v1:0", {
+        send: vi.fn().mockRejectedValue(new Error("offline")),
+      }, null),
+      new AwsLocationPlacesService({
+        send: vi.fn().mockResolvedValue({
+          ResultItems: [
+            {
+              PlaceId: "gp-shimla-1",
+              PlaceType: "PointOfInterest",
+              Title: "Jakhoo Ropeway Station",
+              Position: [77.184, 31.101],
+              Address: { Label: "Jakhoo Hill, Shimla", Locality: "Shimla" },
+              Categories: [{ Id: "nature", Name: "Viewpoint" }],
+            },
+          ],
+        }),
+      }),
+      new MockMediaStorage()
+    );
+
+    // 36 regions returned
+    const regionsRes = (await spotsHandler(
+      mockEvent({ method: "GET", path: "/v1/regions" })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(regionsRes.statusCode).toBe(200);
+    expect(JSON.parse(regionsRes.body!).regions).toHaveLength(36);
+
+    // Seeded spot initial stats: spot-ap-araku-coffee has ratingSum=46, ratingCount=10
+    const rate1 = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/spot-ap-araku-coffee/rate",
+        pathParameters: { spotId: "spot-ap-araku-coffee" },
+        sub: "user-a",
+        body: { rating: 5 },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(rate1.statusCode).toBe(200);
+    const s1 = JSON.parse(rate1.body!).spot;
+    expect(s1.ratingSum).toBe(51);
+    expect(s1.ratingCount).toBe(11);
+
+    // Same user re-rates from 5 -> 3: ratingCount stays 11, ratingSum becomes 51 - 5 + 3 = 49
+    const rate2 = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/spot-ap-araku-coffee/rate",
+        pathParameters: { spotId: "spot-ap-araku-coffee" },
+        sub: "user-a",
+        body: { rating: 3 },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(rate2.statusCode).toBe(200);
+    const s2 = JSON.parse(rate2.body!).spot;
+    expect(s2.ratingSum).toBe(49);
+    expect(s2.ratingCount).toBe(11);
+    expect(s2.averageRating).toBe(Number((49 / 11).toFixed(2)));
+
+    // Toggle highlight ON then OFF on seeded spot
+    const hlOn = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/spot-ap-araku-coffee/highlight",
+        pathParameters: { spotId: "spot-ap-araku-coffee" },
+        sub: "user-a",
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(hlOn.statusCode).toBe(200);
+    expect(JSON.parse(hlOn.body!).highlighted).toBe(true);
+    expect(JSON.parse(hlOn.body!).spot.highlightCount).toBe(35);
+
+    const hlOff = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/spots/spot-ap-araku-coffee/highlight",
+        pathParameters: { spotId: "spot-ap-araku-coffee" },
+        sub: "user-a",
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(hlOff.statusCode).toBe(200);
+    expect(JSON.parse(hlOff.body!).highlighted).toBe(false);
+    expect(JSON.parse(hlOff.body!).spot.highlightCount).toBe(34);
+
+    // Discovered Location spot materializes on first highlight without 404
+    const discoverRes = (await spotsHandler(
+      mockEvent({
+        method: "GET",
+        path: "/v1/regions/IN-HP/spots",
+        pathParameters: { regionCode: "IN-HP" },
+        queryStringParameters: { discover: "true" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    const discoveredSpot = JSON.parse(discoverRes.body!).spots.find(
+      (s: { source: string }) => s.source === "amazon-location"
+    );
+    expect(discoveredSpot).toBeDefined();
+
+    const rateLoc = (await spotsHandler(
+      mockEvent({
+        method: "POST",
+        path: `/v1/spots/${discoveredSpot.id}/rate`,
+        pathParameters: { spotId: discoveredSpot.id },
+        sub: "user-b",
+        body: { rating: 4, spot: discoveredSpot },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(rateLoc.statusCode).toBe(200);
+    expect(JSON.parse(rateLoc.body!).spot.ratingCount).toBe(1);
+    expect(JSON.parse(rateLoc.body!).spot.ratingSum).toBe(4);
+  });
+
+  it("merges curated starter threads with user posts and materializes starter threads on comment", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const moderation = new AwsModerationService(
+      "amazon.nova-lite-v1:0",
+      { send: vi.fn().mockRejectedValue(new Error("offline")) },
+      null
+    );
+    const communityHandler = createCommunityHandler(repo, moderation, new MockMediaStorage());
+
+    // Invalid region rejected
+    const badRegion = (await communityHandler(
+      mockEvent({
+        method: "GET",
+        path: "/v1/regions/INVALID/threads",
+        pathParameters: { regionCode: "INVALID" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(badRegion.statusCode).toBe(400);
+
+    // Comment on seeded starter thread thread-ap-1 materializes it and increments commentCount
+    const cmtRes = (await communityHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/threads/thread-ap-1/comments",
+        pathParameters: { threadId: "thread-ap-1" },
+        sub: "parent-1",
+        groups: ["parent"],
+        name: "Kavita",
+        body: { body: "Very helpful train timing tip, thank you!" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(cmtRes.statusCode).toBe(201);
+    const cmtBody = JSON.parse(cmtRes.body!);
+    expect(cmtBody.comment.authorType).toBe("parent");
+    expect(cmtBody.thread.commentCount).toBe(1);
+
+    // List threads for IN-AP reflects updated commentCount and curated starter flags
+    const listThreads = (await communityHandler(
+      mockEvent({
+        method: "GET",
+        path: "/v1/regions/IN-AP/threads",
+        pathParameters: { regionCode: "IN-AP" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(listThreads.statusCode).toBe(200);
+    const threads = JSON.parse(listThreads.body!).threads;
+    const starter = threads.find((t: { id: string }) => t.id === "thread-ap-1");
+    expect(starter.isCuratedStarter).toBe(true);
+    expect(starter.authorType).toBe("curated_starter");
+    expect(starter.commentCount).toBe(1);
+  });
+
+  it("handles SEARCH_API_KEY missing vs configured gracefully and synthesizes places & events", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const location = new AwsLocationPlacesService({
+      send: vi.fn().mockResolvedValue({
+        ResultItems: [
+          {
+            PlaceId: "gp-jaipur-1",
+            PlaceType: "PointOfInterest",
+            Title: "Tapri Central Cafe",
+            Position: [75.805, 26.902],
+            Address: { Label: "C Scheme, Jaipur", Locality: "Jaipur" },
+            Categories: [{ Id: "cafe", Name: "Cafe" }],
+          },
+        ],
+      }),
+    });
+
+    // 1. Missing SEARCH_API_KEY: immediate graceful fallback, never throws
+    const unconfiguredSearch = new ConfigurableWebSearchService("", "tavily", vi.fn());
+    const offlineBedrock = new AwsAiSynthesisService("amazon.nova-lite-v1:0", null);
+    const searchHandlerNoKey = createSearchHandler(
+      repo,
+      location,
+      unconfiguredSearch,
+      offlineBedrock,
+      new MockMediaStorage()
+    );
+
+    const placesNoKey = (await searchHandlerNoKey(
+      mockEvent({
+        method: "POST",
+        path: "/v1/search/places",
+        body: { query: "cafe", regionCode: "IN-RJ" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(placesNoKey.statusCode).toBe(200);
+    const placesData = PlaceSearchResponseSchema.parse(JSON.parse(placesNoKey.body!));
+    expect(placesData.sourcesUsed.webSearch).toBe(false);
+    expect(placesData.sourcesUsed.locationPlaces).toBe(true);
+    expect(placesData.searchNotice).toBeTruthy();
+    expect(placesData.searchNotice).not.toMatch(/SEARCH_API_KEY|AWS|Tavily/i);
+
+    const eventsNoKey = (await searchHandlerNoKey(
+      mockEvent({
+        method: "GET",
+        path: "/v1/events",
+        queryStringParameters: { regionCode: "IN-RJ" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(eventsNoKey.statusCode).toBe(200);
+    const eventsData = UpcomingEventsResponseSchema.parse(JSON.parse(eventsNoKey.body!));
+    expect(eventsData.externalSearchConfigured).toBe(false);
+    expect(eventsData.events.length).toBeGreaterThan(0);
+    expect(eventsData.notice).toBeTruthy();
+
+    // 2. Invalid region on /v1/events returns 400 INVALID_REGION
+    const badEventsRegion = (await searchHandlerNoKey(
+      mockEvent({
+        method: "GET",
+        path: "/v1/events",
+        queryStringParameters: { regionCode: "IN-XX" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(badEventsRegion.statusCode).toBe(400);
+
+    // 3. Configured SEARCH_API_KEY (Tavily) + Bedrock synthesis
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [
+          {
+            title: "Jaipur Literature Festival Seasonal Schedule",
+            content: "Annual winter gathering of authors and music in Jaipur.",
+            url: "https://example.org/jlf",
+          },
+        ],
+      }),
+    });
+    const configuredSearch = new ConfigurableWebSearchService("tvly-test-key", "tavily", mockFetch as never);
+    const workingBedrock = new AwsAiSynthesisService("amazon.nova-lite-v1:0", {
+      send: vi.fn().mockResolvedValue({
+        output: {
+          message: {
+            content: [
+              {
+                text: "Jaipur hosts cultural winter gatherings alongside cozy C Scheme cafes during Oct–Mar.",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const searchHandlerLive = createSearchHandler(
+      repo,
+      location,
+      configuredSearch,
+      workingBedrock,
+      new MockMediaStorage()
+    );
+
+    const eventsLive = (await searchHandlerLive(
+      mockEvent({
+        method: "GET",
+        path: "/v1/events",
+        queryStringParameters: { regionCode: "IN-RJ", query: "literature" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(eventsLive.statusCode).toBe(200);
+    const liveData = UpcomingEventsResponseSchema.parse(JSON.parse(eventsLive.body!));
+    expect(liveData.externalSearchConfigured).toBe(true);
+    expect(liveData.events.some((e) => e.sourceType === "web_search")).toBe(true);
+    expect(liveData.aiOverview).toContain("Jaipur");
+
+    // 4. Serper & Brave providers + timeout/error resilience + AI synthesis weather/safety guard
+    const serperSearch = new ConfigurableWebSearchService(
+      "serper-key",
+      "serper",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          organic: [{ title: "Hornbill Festival", snippet: "Cultural week in Nagaland", link: "https://example.org/hb" }],
+        }),
+      }) as never
+    );
+    const serperRes = await serperSearch.searchWeb({ query: "Hornbill Nagaland" });
+    expect(serperRes.configured).toBe(true);
+    expect(serperRes.results[0].title).toBe("Hornbill Festival");
+
+    const braveSearch = new ConfigurableWebSearchService(
+      "brave-key",
+      "brave",
+      vi.fn().mockRejectedValue(new Error("Network error")) as never
+    );
+    const braveErr = await braveSearch.searchWeb({ query: "Kerala backwaters" });
+    expect(braveErr).toEqual({ configured: true, results: [] });
+
+    const unsafeBedrock = new AwsAiSynthesisService("amazon.nova-lite-v1:0", {
+      send: vi.fn().mockResolvedValue({
+        output: {
+          message: {
+            content: [{ text: "Weather forecast shows zero chance of rain and 100% safe road." }],
+          },
+        },
+      }),
+    });
+    const sanitized = await unsafeBedrock.synthesizePlacesAndEvents({
+      mode: "places",
+      query: "cafes",
+      spots: [],
+      communityMentions: [],
+      externalResults: [],
+    });
+    expect(sanitized.usedAi).toBe(false);
+    expect(sanitized.aiOverview).not.toMatch(/weather forecast|100% safe/i);
+  });
+
+  it("constructs accurate DynamoDB single-table keys for profile EMAIL# GSI1 and spot rating transactions", async () => {
+    const sentCommands: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const fakeDocClient = {
+      send: vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        sentCommands.push({ name: cmd.constructor.name, input: cmd.input });
+        if (cmd.constructor.name === "QueryCommand") {
+          return {
+            Items: [
+              {
+                spot: {
+                  id: "spot-ap-araku-coffee",
+                  regionCode: "IN-AP",
+                  name: "Araku Tribal Coffee House",
+                  category: "cafe",
+                  city: "Araku Valley",
+                  address: "Padmapuram Main Road",
+                  summary: "Single-origin coffee.",
+                  source: "curated",
+                  averageRating: 4.6,
+                  ratingCount: 10,
+                  ratingSum: 46,
+                  highlightCount: 34,
+                  tags: ["coffee"],
+                  mediaIds: [],
+                  photoUrls: [],
+                  isCuratedStarter: true,
+                  createdAt: "2026-01-10T09:00:00.000Z",
+                },
+              },
+            ],
+          };
+        }
+        if (cmd.constructor.name === "GetCommand") {
+          return { Item: undefined };
+        }
+        return {};
+      }),
+    };
+
+    const ddbRepo = new DynamoTripRepository("JaauKyaTable", undefined, fakeDocClient as never);
+    await ddbRepo.putProfile({
+      userSub: "sub-123",
+      displayName: "Aanya",
+      email: "AANYA@Example.COM",
+      role: "traveler",
+      homeCity: "Pune",
+      preferredLanguage: "en-IN",
+      onboardingCompleted: true,
+      updatedAt: "2026-12-19T12:00:00.000Z",
+    });
+
+    const putProfileCmd = sentCommands.find((c) => c.name === "PutCommand");
+    expect(putProfileCmd?.input.Item).toMatchObject({
+      PK: "USER#sub-123",
+      SK: "PROFILE",
+      GSI1PK: "EMAIL#aanya@example.com",
+      GSI1SK: "PROFILE",
+    });
+
+    const rated = await ddbRepo.rateSpot({
+      spotId: "spot-ap-araku-coffee",
+      userSub: "sub-123",
+      rating: 5,
+    });
+    expect(rated.ratingSum).toBe(51);
+    expect(rated.ratingCount).toBe(11);
+    const txCmd = sentCommands.find((c) => c.name === "TransactWriteCommand");
+    expect(txCmd).toBeDefined();
+  });
+});

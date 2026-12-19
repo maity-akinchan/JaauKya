@@ -1,0 +1,244 @@
+import crypto from "node:crypto";
+import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
+import {
+  PlaceSearchRequestSchema,
+  searchSeedsLocally,
+  SEEDED_UPCOMING_EVENTS,
+  type CommunityThread,
+  type IndiaRegion,
+  type PlaceSearchResponse,
+  type Spot,
+  type UpcomingEvent,
+  type UpcomingEventsResponse,
+} from "@jaaukya/shared";
+import { extractAuth } from "../lib/auth.js";
+import {
+  defaultRepo,
+  type CommunityRepositoryPort,
+  type MediaRepositoryPort,
+} from "../lib/dynamo.js";
+import { assertValidRegionCode, handleHttp, HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
+import { AwsAiSynthesisService, type AiSynthesisPort } from "../services/ai-synthesis.js";
+import { AwsLocationPlacesService, type LocationPlacesPort } from "../services/location.js";
+import {
+  AwsMediaStorageService,
+  hydrateSpotPhotos,
+  hydrateThreadPhotos,
+  type MediaStoragePort,
+} from "../services/media.js";
+import { ConfigurableWebSearchService, type WebSearchPort } from "../services/web-search.js";
+
+export type SearchHandlerRepo = CommunityRepositoryPort & MediaRepositoryPort;
+
+function matchesQueryTokens(haystack: string, query: string): boolean {
+  const tokens = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+  if (tokens.length === 0) return true;
+  const lower = haystack.toLowerCase();
+  return tokens.some((t) => lower.includes(t));
+}
+
+function mapExternalResultToEvent(
+  result: { title: string; snippet: string; url: string },
+  region: IndiaRegion
+): UpcomingEvent {
+  const id = `web-evt-${crypto.createHash("sha256").update(result.url).digest("hex").slice(0, 12)}`;
+  const combined = `${result.title} ${result.snippet}`.toLowerCase();
+  let category: UpcomingEvent["category"] = "cultural";
+  if (/\b(music|concert|folk|jazz)\b/.test(combined)) category = "music";
+  else if (/\b(food|culinary|taste|cuisine)\b/.test(combined)) category = "food";
+  else if (/\b(fair|mela|market|craft)\b/.test(combined)) category = "fair";
+  else if (/\b(exhibition|art|museum|gallery)\b/.test(combined)) category = "exhibition";
+  else if (/\b(festival|utsav|celebration|carnival)\b/.test(combined)) category = "festival";
+
+  return {
+    id,
+    regionCode: region.code,
+    title: result.title.slice(0, 140),
+    dateLabel: `Seasonal · ${region.bestMonths}`,
+    venue: region.capital,
+    category,
+    summary: (result.snippet || `Seasonal event in ${region.name}.`).slice(0, 400),
+    sourceType: "web_search",
+    sourceUrl: result.url,
+  };
+}
+
+export function createSearchHandler(
+  repo: SearchHandlerRepo = defaultRepo(),
+  locationPlaces: LocationPlacesPort = new AwsLocationPlacesService(),
+  webSearch: WebSearchPort = new ConfigurableWebSearchService(),
+  aiSynthesis: AiSynthesisPort = new AwsAiSynthesisService(),
+  mediaStorage: MediaStoragePort = new AwsMediaStorageService()
+) {
+  return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
+    handleHttp(event, async () => {
+      const auth = extractAuth(event);
+      const method = event.requestContext.http.method.toUpperCase();
+      const path = event.rawPath;
+
+      // POST /v1/search/places
+      if (method === "POST" && path === "/v1/search/places") {
+        const body = parseJsonBody(event, PlaceSearchRequestSchema);
+        const region = body.regionCode ? assertValidRegionCode(body.regionCode) : undefined;
+
+        const seedMatches = searchSeedsLocally({
+          query: body.query,
+          regionCode: region?.code,
+          category: body.category,
+        });
+
+        const webQuery = region
+          ? `${body.query} ${region.name} India travel`
+          : `${body.query} India travel`;
+
+        const [storedSpots, storedThreads, locationSpots, webRes] = await Promise.all([
+          region ? repo.listRegionSpots(region.code, body.category) : Promise.resolve([]),
+          region ? repo.listRegionThreads(region.code) : Promise.resolve([]),
+          locationPlaces.searchPlaces({
+            query: body.query,
+            regionCode: region?.code,
+            category: body.category,
+            limit: 8,
+          }),
+          webSearch.searchWeb({ query: webQuery, maxResults: 5 }),
+        ]);
+
+        const spotMap = new Map<string, Spot>();
+        for (const s of seedMatches.spots) {
+          spotMap.set(s.id, s);
+        }
+        for (const s of storedSpots) {
+          if (matchesQueryTokens(`${s.name} ${s.city} ${s.summary} ${s.tags.join(" ")}`, body.query)) {
+            spotMap.set(s.id, s);
+          }
+        }
+        for (const s of locationSpots) {
+          if (!spotMap.has(s.id)) {
+            spotMap.set(s.id, s);
+          }
+        }
+
+        const threadMap = new Map<string, CommunityThread>();
+        for (const t of seedMatches.communityMentions) {
+          threadMap.set(t.id, t);
+        }
+        for (const t of storedThreads) {
+          if (matchesQueryTokens(`${t.title} ${t.body} ${t.tags.join(" ")}`, body.query)) {
+            threadMap.set(t.id, t);
+          }
+        }
+
+        const rawSpots = [...spotMap.values()].slice(0, 20);
+        const rawThreads = [...threadMap.values()].slice(0, 12);
+
+        const highlightedIds = await repo.listUserHighlightedSpotIds(
+          auth.sub,
+          rawSpots.map((s) => s.id)
+        );
+        const [spots, communityMentions] = await Promise.all([
+          Promise.all(
+            rawSpots.map(async (s) => ({
+              ...(await hydrateSpotPhotos(s, repo, mediaStorage)),
+              highlightedByUser: highlightedIds.has(s.id),
+            }))
+          ),
+          Promise.all(rawThreads.map((t) => hydrateThreadPhotos(t, repo, mediaStorage))),
+        ]);
+
+        const synthesis = await aiSynthesis.synthesizePlacesAndEvents({
+          mode: "places",
+          query: body.query,
+          region,
+          spots,
+          communityMentions,
+          externalResults: webRes.results,
+        });
+
+        const response: PlaceSearchResponse = {
+          query: body.query,
+          regionCode: region?.code,
+          aiOverview: synthesis.aiOverview,
+          spots,
+          communityMentions,
+          externalResults: webRes.results,
+          sourcesUsed: {
+            community:
+              communityMentions.length > 0 ||
+              spots.some((s) => s.source === "community" || s.source === "curated"),
+            locationPlaces: locationSpots.length > 0,
+            webSearch: webRes.configured && webRes.results.length > 0,
+            aiSynthesis: synthesis.usedAi,
+          },
+          ...(!webRes.configured
+            ? {
+                searchNotice:
+                  "Showing curated spots, community discussions, and regional place matches.",
+              }
+            : {}),
+        };
+
+        return jsonResponse(200, response);
+      }
+
+      // GET /v1/events
+      if (method === "GET" && path === "/v1/events") {
+        const regionCodeParam = event.queryStringParameters?.regionCode;
+        const region =
+          regionCodeParam !== undefined
+            ? assertValidRegionCode(regionCodeParam)
+            : assertValidRegionCode("IN-DL");
+        const query = (event.queryStringParameters?.query ?? event.queryStringParameters?.q ?? "").trim();
+
+        const seedResult = searchSeedsLocally({
+          query,
+          regionCode: region.code,
+        });
+        const curatedEvents =
+          seedResult.events.length > 0
+            ? seedResult.events
+            : query
+              ? []
+              : SEEDED_UPCOMING_EVENTS.filter((e) => e.regionCode === region.code);
+
+        const webQuery = query
+          ? `${query} ${region.name} India festivals cultural events`
+          : `upcoming cultural festivals fairs events in ${region.name} India`;
+        const webRes = await webSearch.searchWeb({ query: webQuery, maxResults: 5 });
+
+        const webEvents = webRes.results.map((r) => mapExternalResultToEvent(r, region));
+        const events: UpcomingEvent[] = [...webEvents, ...curatedEvents];
+
+        const synthesis = await aiSynthesis.synthesizePlacesAndEvents({
+          mode: "events",
+          query: query || undefined,
+          region,
+          events,
+          externalResults: webRes.results,
+        });
+
+        const response: UpcomingEventsResponse = {
+          regionCode: region.code,
+          regionName: region.name,
+          aiOverview: synthesis.aiOverview,
+          events,
+          externalSearchConfigured: webRes.configured,
+          ...(!webRes.configured
+            ? {
+                notice:
+                  "Showing curated seasonal and cultural events. Live web updates are currently unavailable.",
+              }
+            : {}),
+        };
+
+        return jsonResponse(200, response);
+      }
+
+      throw new HttpError(404, "NOT_FOUND", `Route not handled: ${method} ${path}`);
+    });
+}
+
+export const handler = createSearchHandler();

@@ -12,8 +12,12 @@ import {
   activePlan,
 } from "@jaaukya/shared";
 import { z } from "zod";
-import { extractAuth } from "../lib/auth.js";
-import { defaultRepo, type TripRepositoryPort } from "../lib/dynamo.js";
+import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import {
+  defaultRepo,
+  type ProfileRepositoryPort,
+  type TripRepositoryPort,
+} from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
 
 const UpdateTripBodySchema = z.object({
@@ -40,10 +44,12 @@ const AddMemberBodySchema = z.object({
   consent: z.boolean().default(false),
 });
 
-export function createTripsHandler(repo: TripRepositoryPort = defaultRepo()) {
+export function createTripsHandler(
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile">> = defaultRepo()
+) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = extractAuth(event);
+      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const tripId = event.pathParameters?.tripId;

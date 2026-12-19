@@ -1,5 +1,6 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
+  BatchGetCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
@@ -8,7 +9,21 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { Feedback, Trip, Version } from "@jaaukya/shared";
+import {
+  SEEDED_COMMUNITY_THREADS,
+  SEEDED_SPOTS,
+  type AllowedImageMime,
+  type CircleConnection,
+  type CommunityComment,
+  type CommunityThread,
+  type Feedback,
+  type MediaScope,
+  type Spot,
+  type SpotCategory,
+  type Trip,
+  type UserProfile,
+  type Version,
+} from "@jaaukya/shared";
 import { HttpError } from "./http.js";
 
 export interface MemberGrant {
@@ -50,6 +65,17 @@ export interface StoredReminder {
   cancelled: boolean;
 }
 
+export interface StoredMediaRecord {
+  mediaId: string;
+  objectKey: string;
+  scope: MediaScope;
+  targetId: string;
+  contentType: AllowedImageMime;
+  fileSizeBytes: number;
+  ownerSub: string;
+  createdAt: string;
+}
+
 export interface TripRepositoryPort {
   getTrip(tripId: string): Promise<Trip | null>;
   listTravelerTripIds(userSub: string): Promise<string[]>;
@@ -71,19 +97,79 @@ export interface TripRepositoryPort {
   getReminder(tripId: string, reminderId: string): Promise<StoredReminder | null>;
 }
 
+export interface ProfileRepositoryPort {
+  getProfile(userSub: string): Promise<UserProfile | null>;
+  putProfile(profile: UserProfile): Promise<UserProfile>;
+  getProfileByEmail(email: string): Promise<UserProfile | null>;
+  listCircleConnections(ownerSub: string): Promise<CircleConnection[]>;
+  putCircleConnection(connection: CircleConnection): Promise<CircleConnection>;
+  deleteCircleConnection(ownerSub: string, connectionId: string): Promise<boolean>;
+}
+
+export interface CommunityRepositoryPort {
+  listRegionSpots(regionCode: string, category?: SpotCategory): Promise<Spot[]>;
+  getSpot(spotId: string): Promise<Spot | null>;
+  putSpot(spot: Spot): Promise<Spot>;
+  materializeSpot(spot: Spot): Promise<Spot>;
+  rateSpot(input: {
+    spotId: string;
+    userSub: string;
+    rating: number;
+    fallbackSpot?: Spot;
+  }): Promise<Spot>;
+  toggleSpotHighlight(input: {
+    spotId: string;
+    userSub: string;
+    fallbackSpot?: Spot;
+  }): Promise<{ spot: Spot; highlighted: boolean }>;
+  listUserHighlightedSpotIds(userSub: string, spotIds: string[]): Promise<Set<string>>;
+  listRegionThreads(regionCode: string): Promise<CommunityThread[]>;
+  getThread(threadId: string): Promise<CommunityThread | null>;
+  putThread(thread: CommunityThread): Promise<CommunityThread>;
+  materializeThread(thread: CommunityThread): Promise<CommunityThread>;
+  listThreadComments(threadId: string): Promise<CommunityComment[]>;
+  addThreadComment(
+    comment: CommunityComment,
+    fallbackThread?: CommunityThread
+  ): Promise<{ comment: CommunityComment; thread: CommunityThread }>;
+}
+
+export interface MediaRepositoryPort {
+  putMediaRecord(record: StoredMediaRecord): Promise<StoredMediaRecord>;
+  getMediaRecord(mediaId: string): Promise<StoredMediaRecord | null>;
+}
+
+export type FullRepositoryPort = TripRepositoryPort &
+  ProfileRepositoryPort &
+  CommunityRepositoryPort &
+  MediaRepositoryPort;
+
 const padVersion = (n: number) => String(n).padStart(5, "0");
 
-export class DynamoTripRepository implements TripRepositoryPort {
-  private readonly doc: DynamoDBDocumentClient;
+export function findSeededSpot(spotId: string): Spot | undefined {
+  return SEEDED_SPOTS.find((s) => s.id === spotId);
+}
+
+export function findSeededThread(threadId: string): CommunityThread | undefined {
+  return SEEDED_COMMUNITY_THREADS.find((t) => t.id === threadId);
+}
+
+export class DynamoTripRepository implements FullRepositoryPort {
+  private readonly doc: Pick<DynamoDBDocumentClient, "send">;
 
   constructor(
     private readonly tableName: string,
-    client: DynamoDBClient = new DynamoDBClient({})
+    client: DynamoDBClient = new DynamoDBClient({}),
+    docClient?: Pick<DynamoDBDocumentClient, "send">
   ) {
-    this.doc = DynamoDBDocumentClient.from(client, {
-      marshallOptions: { removeUndefinedValues: true },
-    });
+    this.doc =
+      docClient ??
+      DynamoDBDocumentClient.from(client, {
+        marshallOptions: { removeUndefinedValues: true },
+      });
   }
+
+  // ---- v1 Trip Methods ----
 
   async getTrip(tripId: string): Promise<Trip | null> {
     const res = await this.doc.send(
@@ -417,10 +503,592 @@ export class DynamoTripRepository implements TripRepositoryPort {
     );
     return (res.Item?.reminder as StoredReminder | undefined) ?? null;
   }
+
+  // ---- v2 Profile & Circle Methods ----
+
+  async getProfile(userSub: string): Promise<UserProfile | null> {
+    const res = await this.doc.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: `USER#${userSub}`, SK: "PROFILE" },
+      })
+    );
+    return (res.Item?.profile as UserProfile | undefined) ?? null;
+  }
+
+  async putProfile(profile: UserProfile): Promise<UserProfile> {
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    const stored: UserProfile = {
+      ...profile,
+      email: normalizedEmail,
+    };
+    const item: Record<string, unknown> = {
+      PK: `USER#${stored.userSub}`,
+      SK: "PROFILE",
+      entityType: "PROFILE",
+      profile: stored,
+      updatedAt: stored.updatedAt,
+    };
+    if (normalizedEmail) {
+      item.GSI1PK = `EMAIL#${normalizedEmail}`;
+      item.GSI1SK = "PROFILE";
+    }
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: item,
+      })
+    );
+    return stored;
+  }
+
+  async getProfileByEmail(email: string): Promise<UserProfile | null> {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return null;
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        IndexName: "GSI1",
+        KeyConditionExpression: "GSI1PK = :pk AND GSI1SK = :sk",
+        ExpressionAttributeValues: {
+          ":pk": `EMAIL#${normalizedEmail}`,
+          ":sk": "PROFILE",
+        },
+        Limit: 1,
+      })
+    );
+    return (res.Items?.[0]?.profile as UserProfile | undefined) ?? null;
+  }
+
+  async listCircleConnections(ownerSub: string): Promise<CircleConnection[]> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": `USER#${ownerSub}`,
+          ":prefix": "CIRCLE#",
+        },
+      })
+    );
+    return (res.Items ?? []).map((i) => i.connection as CircleConnection);
+  }
+
+  async putCircleConnection(connection: CircleConnection): Promise<CircleConnection> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `USER#${connection.ownerSub}`,
+          SK: `CIRCLE#${connection.connectionId}`,
+          entityType: "CIRCLE",
+          connection,
+        },
+      })
+    );
+    return connection;
+  }
+
+  async deleteCircleConnection(ownerSub: string, connectionId: string): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new DeleteCommand({
+          TableName: this.tableName,
+          Key: { PK: `USER#${ownerSub}`, SK: `CIRCLE#${connectionId}` },
+          ConditionExpression: "attribute_exists(PK)",
+        })
+      );
+      return true;
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  // ---- v2 Spots, Ratings & Highlights ----
+
+  async listRegionSpots(regionCode: string, category?: SpotCategory): Promise<Spot[]> {
+    const normalized = regionCode.trim().toUpperCase();
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": `REGION#${normalized}`,
+          ":prefix": "SPOT#",
+        },
+      })
+    );
+    const items = (res.Items ?? []).map((i) => i.spot as Spot);
+    return category ? items.filter((s) => s.category === category) : items;
+  }
+
+  async getSpot(spotId: string): Promise<Spot | null> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        IndexName: "GSI1",
+        KeyConditionExpression: "GSI1PK = :pk AND GSI1SK = :sk",
+        ExpressionAttributeValues: {
+          ":pk": `SPOT#${spotId}`,
+          ":sk": "META",
+        },
+        Limit: 1,
+      })
+    );
+    return (res.Items?.[0]?.spot as Spot | undefined) ?? null;
+  }
+
+  async putSpot(spot: Spot): Promise<Spot> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `REGION#${spot.regionCode}`,
+          SK: `SPOT#${spot.id}`,
+          GSI1PK: `SPOT#${spot.id}`,
+          GSI1SK: "META",
+          entityType: "SPOT",
+          regionCode: spot.regionCode,
+          spotId: spot.id,
+          category: spot.category,
+          spot,
+        },
+      })
+    );
+    return spot;
+  }
+
+  async materializeSpot(spot: Spot): Promise<Spot> {
+    const existing = await this.getSpot(spot.id);
+    if (existing) return existing;
+    try {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: {
+            PK: `REGION#${spot.regionCode}`,
+            SK: `SPOT#${spot.id}`,
+            GSI1PK: `SPOT#${spot.id}`,
+            GSI1SK: "META",
+            entityType: "SPOT",
+            regionCode: spot.regionCode,
+            spotId: spot.id,
+            category: spot.category,
+            spot,
+          },
+          ConditionExpression: "attribute_not_exists(PK)",
+        })
+      );
+      return spot;
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+        const winner = await this.getSpot(spot.id);
+        if (winner) return winner;
+      }
+      throw err;
+    }
+  }
+
+  private async ensureMaterializedSpot(spotId: string, fallbackSpot?: Spot): Promise<Spot> {
+    const existing = await this.getSpot(spotId);
+    if (existing) return existing;
+    const candidate = findSeededSpot(spotId) ?? fallbackSpot;
+    if (!candidate) {
+      throw new HttpError(404, "SPOT_NOT_FOUND", `Spot not found: ${spotId}`);
+    }
+    return this.materializeSpot(candidate);
+  }
+
+  async rateSpot(input: {
+    spotId: string;
+    userSub: string;
+    rating: number;
+    fallbackSpot?: Spot;
+  }): Promise<Spot> {
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const spot = await this.ensureMaterializedSpot(input.spotId, input.fallbackSpot);
+      const ratingRes = await this.doc.send(
+        new GetCommand({
+          TableName: this.tableName,
+          Key: { PK: `SPOT#${spot.id}`, SK: `RATING#${input.userSub}` },
+        })
+      );
+      const existingRating = ratingRes.Item?.rating as number | undefined;
+      const oldRating = typeof existingRating === "number" ? existingRating : 0;
+      const isNewRating = existingRating === undefined;
+
+      const nextSum = Math.max(0, spot.ratingSum - oldRating + input.rating);
+      const nextCount = spot.ratingCount + (isNewRating ? 1 : 0);
+      const nextAverage = nextCount > 0 ? Number((nextSum / nextCount).toFixed(2)) : 0;
+      const nowIso = new Date().toISOString();
+
+      try {
+        await this.doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: this.tableName,
+                  Item: {
+                    PK: `SPOT#${spot.id}`,
+                    SK: `RATING#${input.userSub}`,
+                    entityType: "SPOT_RATING",
+                    spotId: spot.id,
+                    userSub: input.userSub,
+                    rating: input.rating,
+                    updatedAt: nowIso,
+                  },
+                  ...(isNewRating
+                    ? { ConditionExpression: "attribute_not_exists(PK)" }
+                    : {
+                        ConditionExpression: "rating = :expectedRating",
+                        ExpressionAttributeValues: { ":expectedRating": oldRating },
+                      }),
+                },
+              },
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { PK: `REGION#${spot.regionCode}`, SK: `SPOT#${spot.id}` },
+                  UpdateExpression:
+                    "SET spot.ratingSum = :newSum, spot.ratingCount = :newCount, spot.averageRating = :newAvg",
+                  ConditionExpression: "spot.ratingSum = :prevSum AND spot.ratingCount = :prevCount",
+                  ExpressionAttributeValues: {
+                    ":newSum": nextSum,
+                    ":newCount": nextCount,
+                    ":newAvg": nextAverage,
+                    ":prevSum": spot.ratingSum,
+                    ":prevCount": spot.ratingCount,
+                  },
+                },
+              },
+            ],
+          })
+        );
+        return {
+          ...spot,
+          ratingSum: nextSum,
+          ratingCount: nextCount,
+          averageRating: nextAverage,
+        };
+      } catch (err: unknown) {
+        if (
+          (err as { name?: string })?.name === "TransactionCanceledException" &&
+          attempt < maxAttempts - 1
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new HttpError(409, "RATING_CONFLICT", "Could not record rating due to concurrent update.");
+  }
+
+  async toggleSpotHighlight(input: {
+    spotId: string;
+    userSub: string;
+    fallbackSpot?: Spot;
+  }): Promise<{ spot: Spot; highlighted: boolean }> {
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const spot = await this.ensureMaterializedSpot(input.spotId, input.fallbackSpot);
+      const highlightRes = await this.doc.send(
+        new GetCommand({
+          TableName: this.tableName,
+          Key: { PK: `SPOT#${spot.id}`, SK: `HIGHLIGHT#${input.userSub}` },
+        })
+      );
+      const currentlyHighlighted = Boolean(highlightRes.Item);
+      const nextHighlighted = !currentlyHighlighted;
+      const nextCount = nextHighlighted
+        ? spot.highlightCount + 1
+        : Math.max(0, spot.highlightCount - 1);
+      const nowIso = new Date().toISOString();
+
+      try {
+        await this.doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              currentlyHighlighted
+                ? {
+                    Delete: {
+                      TableName: this.tableName,
+                      Key: { PK: `SPOT#${spot.id}`, SK: `HIGHLIGHT#${input.userSub}` },
+                      ConditionExpression: "attribute_exists(PK)",
+                    },
+                  }
+                : {
+                    Put: {
+                      TableName: this.tableName,
+                      Item: {
+                        PK: `SPOT#${spot.id}`,
+                        SK: `HIGHLIGHT#${input.userSub}`,
+                        entityType: "SPOT_HIGHLIGHT",
+                        spotId: spot.id,
+                        userSub: input.userSub,
+                        createdAt: nowIso,
+                      },
+                      ConditionExpression: "attribute_not_exists(PK)",
+                    },
+                  },
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { PK: `REGION#${spot.regionCode}`, SK: `SPOT#${spot.id}` },
+                  UpdateExpression: "SET spot.highlightCount = :nextCount",
+                  ConditionExpression: "spot.highlightCount = :prevCount",
+                  ExpressionAttributeValues: {
+                    ":nextCount": nextCount,
+                    ":prevCount": spot.highlightCount,
+                  },
+                },
+              },
+            ],
+          })
+        );
+        return {
+          spot: {
+            ...spot,
+            highlightCount: nextCount,
+            highlightedByUser: nextHighlighted,
+          },
+          highlighted: nextHighlighted,
+        };
+      } catch (err: unknown) {
+        if (
+          (err as { name?: string })?.name === "TransactionCanceledException" &&
+          attempt < maxAttempts - 1
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new HttpError(409, "HIGHLIGHT_CONFLICT", "Could not toggle highlight due to concurrent update.");
+  }
+
+  async listUserHighlightedSpotIds(userSub: string, spotIds: string[]): Promise<Set<string>> {
+    const unique = [...new Set(spotIds.filter(Boolean))];
+    const highlighted = new Set<string>();
+    if (!userSub || unique.length === 0) return highlighted;
+
+    for (let i = 0; i < unique.length; i += 100) {
+      const chunk = unique.slice(i, i + 100);
+      const res = await this.doc.send(
+        new BatchGetCommand({
+          RequestItems: {
+            [this.tableName]: {
+              Keys: chunk.map((spotId) => ({
+                PK: `SPOT#${spotId}`,
+                SK: `HIGHLIGHT#${userSub}`,
+              })),
+            },
+          },
+        })
+      );
+      for (const item of res.Responses?.[this.tableName] ?? []) {
+        if (typeof item.spotId === "string") {
+          highlighted.add(item.spotId);
+        }
+      }
+    }
+    return highlighted;
+  }
+
+  // ---- v2 Community Threads & Comments ----
+
+  async listRegionThreads(regionCode: string): Promise<CommunityThread[]> {
+    const normalized = regionCode.trim().toUpperCase();
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": `REGION#${normalized}`,
+          ":prefix": "THREAD#",
+        },
+        ScanIndexForward: false,
+      })
+    );
+    return (res.Items ?? []).map((i) => i.thread as CommunityThread);
+  }
+
+  async getThread(threadId: string): Promise<CommunityThread | null> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        IndexName: "GSI1",
+        KeyConditionExpression: "GSI1PK = :pk AND GSI1SK = :sk",
+        ExpressionAttributeValues: {
+          ":pk": `THREAD#${threadId}`,
+          ":sk": "META",
+        },
+        Limit: 1,
+      })
+    );
+    return (res.Items?.[0]?.thread as CommunityThread | undefined) ?? null;
+  }
+
+  async putThread(thread: CommunityThread): Promise<CommunityThread> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `REGION#${thread.regionCode}`,
+          SK: `THREAD#${thread.createdAt}#${thread.id}`,
+          GSI1PK: `THREAD#${thread.id}`,
+          GSI1SK: "META",
+          entityType: "THREAD",
+          regionCode: thread.regionCode,
+          threadId: thread.id,
+          thread,
+        },
+      })
+    );
+    return thread;
+  }
+
+  async materializeThread(thread: CommunityThread): Promise<CommunityThread> {
+    const existing = await this.getThread(thread.id);
+    if (existing) return existing;
+    try {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: {
+            PK: `REGION#${thread.regionCode}`,
+            SK: `THREAD#${thread.createdAt}#${thread.id}`,
+            GSI1PK: `THREAD#${thread.id}`,
+            GSI1SK: "META",
+            entityType: "THREAD",
+            regionCode: thread.regionCode,
+            threadId: thread.id,
+            thread,
+          },
+          ConditionExpression: "attribute_not_exists(PK)",
+        })
+      );
+      return thread;
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+        const winner = await this.getThread(thread.id);
+        if (winner) return winner;
+      }
+      throw err;
+    }
+  }
+
+  async listThreadComments(threadId: string): Promise<CommunityComment[]> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": `THREAD#${threadId}`,
+          ":prefix": "COMMENT#",
+        },
+        ScanIndexForward: true,
+      })
+    );
+    return (res.Items ?? []).map((i) => i.comment as CommunityComment);
+  }
+
+  async addThreadComment(
+    comment: CommunityComment,
+    fallbackThread?: CommunityThread
+  ): Promise<{ comment: CommunityComment; thread: CommunityThread }> {
+    let thread = await this.getThread(comment.threadId);
+    if (!thread) {
+      const candidate = findSeededThread(comment.threadId) ?? fallbackThread;
+      if (!candidate) {
+        throw new HttpError(404, "THREAD_NOT_FOUND", `Thread not found: ${comment.threadId}`);
+      }
+      thread = await this.materializeThread(candidate);
+    }
+
+    const storedComment: CommunityComment = {
+      ...comment,
+      regionCode: thread.regionCode,
+    };
+    const nextCommentCount = thread.commentCount + 1;
+
+    await this.doc.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: {
+                PK: `THREAD#${thread.id}`,
+                SK: `COMMENT#${storedComment.createdAt}#${storedComment.id}`,
+                entityType: "COMMENT",
+                threadId: thread.id,
+                comment: storedComment,
+              },
+              ConditionExpression: "attribute_not_exists(PK)",
+            },
+          },
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: {
+                PK: `REGION#${thread.regionCode}`,
+                SK: `THREAD#${thread.createdAt}#${thread.id}`,
+              },
+              UpdateExpression:
+                "SET thread.commentCount = if_not_exists(thread.commentCount, :zero) + :one",
+              ExpressionAttributeValues: {
+                ":zero": 0,
+                ":one": 1,
+              },
+            },
+          },
+        ],
+      })
+    );
+
+    return {
+      comment: storedComment,
+      thread: { ...thread, commentCount: nextCommentCount },
+    };
+  }
+
+  // ---- v2 Media Metadata ----
+
+  async putMediaRecord(record: StoredMediaRecord): Promise<StoredMediaRecord> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `MEDIA#${record.mediaId}`,
+          SK: "META",
+          GSI1PK: `USER#${record.ownerSub}`,
+          GSI1SK: `MEDIA#${record.createdAt}`,
+          entityType: "MEDIA",
+          record,
+        },
+      })
+    );
+    return record;
+  }
+
+  async getMediaRecord(mediaId: string): Promise<StoredMediaRecord | null> {
+    const res = await this.doc.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: `MEDIA#${mediaId}`, SK: "META" },
+      })
+    );
+    return (res.Item?.record as StoredMediaRecord | undefined) ?? null;
+  }
 }
 
-let cachedRepo: TripRepositoryPort | null = null;
-export function defaultRepo(): TripRepositoryPort {
+let cachedRepo: DynamoTripRepository | null = null;
+export function defaultRepo(): DynamoTripRepository {
   if (!cachedRepo) {
     const tableName = process.env.TABLE_NAME ?? "JaauKyaTable";
     cachedRepo = new DynamoTripRepository(tableName);

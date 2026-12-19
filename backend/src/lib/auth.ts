@@ -1,4 +1,5 @@
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import type { ProfileRepositoryPort } from "./dynamo.js";
 import { HttpError } from "./http.js";
 
 export interface AuthContext {
@@ -51,5 +52,36 @@ export function extractAuth(event: APIGatewayProxyEventV2): AuthContext {
     groups,
     isTraveler: groups.includes("traveler"),
     isParent: groups.includes("parent"),
+  };
+}
+
+/**
+ * Resolves effective traveler/parent roles using Cognito JWT groups first,
+ * falling back to (or honoring role switches stored in) DynamoDB USER#<sub>/PROFILE.
+ */
+export async function resolveEffectiveRoles(
+  auth: AuthContext,
+  repo?: Partial<Pick<ProfileRepositoryPort, "getProfile">>
+): Promise<AuthContext> {
+  if (!repo || typeof repo.getProfile !== "function") {
+    return auth;
+  }
+
+  const profile = await repo.getProfile(auth.sub);
+  if (!profile) {
+    return auth;
+  }
+
+  const isTraveler = profile.role === "traveler";
+  const isParent = profile.role === "parent";
+  const mergedGroups = Array.from(new Set([...auth.groups, profile.role]));
+
+  return {
+    ...auth,
+    name: auth.name === "User" && profile.displayName ? profile.displayName : auth.name,
+    email: auth.email || profile.email,
+    groups: mergedGroups,
+    isTraveler,
+    isParent,
   };
 }

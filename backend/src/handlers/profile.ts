@@ -1,0 +1,198 @@
+import crypto from "node:crypto";
+import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
+import {
+  AdminAddUserToGroupCommand,
+  AdminRemoveUserFromGroupCommand,
+  CognitoIdentityProviderClient,
+} from "@aws-sdk/client-cognito-identity-provider";
+import {
+  CreateCircleConnectionRequestSchema,
+  UpdateProfileRequestSchema,
+  type CircleConnection,
+  type UserProfile,
+  type UserRole,
+} from "@jaaukya/shared";
+import { extractAuth } from "../lib/auth.js";
+import { defaultRepo, type ProfileRepositoryPort } from "../lib/dynamo.js";
+import {
+  assertValidRegionCode,
+  handleHttp,
+  HttpError,
+  jsonResponse,
+  logStructured,
+  parseJsonBody,
+} from "../lib/http.js";
+
+export interface CognitoGroupSyncPort {
+  syncUserRoleGroup(input: { username: string; role: UserRole }): Promise<void>;
+}
+
+export class AwsCognitoGroupSyncService implements CognitoGroupSyncPort {
+  constructor(
+    private readonly userPoolId: string = process.env.USER_POOL_ID ?? "",
+    private readonly client: Pick<CognitoIdentityProviderClient, "send"> = new CognitoIdentityProviderClient(
+      {}
+    )
+  ) {}
+
+  async syncUserRoleGroup(input: { username: string; role: UserRole }): Promise<void> {
+    if (!this.userPoolId.trim() || !input.username.trim()) {
+      return;
+    }
+    const targetGroup = input.role;
+    const otherGroup: UserRole = input.role === "traveler" ? "parent" : "traveler";
+
+    try {
+      await this.client.send(
+        new AdminAddUserToGroupCommand({
+          UserPoolId: this.userPoolId,
+          Username: input.username,
+          GroupName: targetGroup,
+        })
+      );
+      await this.client
+        .send(
+          new AdminRemoveUserFromGroupCommand({
+            UserPoolId: this.userPoolId,
+            Username: input.username,
+            GroupName: otherGroup,
+          })
+        )
+        .catch(() => {
+          // Ignore if user was not in the opposite group
+        });
+    } catch (err) {
+      logStructured("WARN", "cognito_group_sync_failed", {
+        username: input.username,
+        role: input.role,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+}
+
+function extractCognitoUsername(event: APIGatewayProxyEventV2, fallbackSub: string): string {
+  const authorizer = (
+    event.requestContext as unknown as {
+      authorizer?: { jwt?: { claims?: Record<string, unknown> } };
+    }
+  )?.authorizer;
+  const raw = authorizer?.jwt?.claims?.["cognito:username"];
+  return typeof raw === "string" && raw.trim() ? raw.trim() : fallbackSub;
+}
+
+export function createProfileHandler(
+  repo: ProfileRepositoryPort = defaultRepo(),
+  groupSync: CognitoGroupSyncPort = new AwsCognitoGroupSyncService()
+) {
+  return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
+    handleHttp(event, async () => {
+      const auth = extractAuth(event);
+      const method = event.requestContext.http.method.toUpperCase();
+      const path = event.rawPath;
+      const connectionId = event.pathParameters?.connectionId;
+
+      // GET /v1/profile
+      if (method === "GET" && path === "/v1/profile") {
+        const existing = await repo.getProfile(auth.sub);
+        if (existing) {
+          return jsonResponse(200, { profile: existing, exists: true });
+        }
+        const defaultRole: UserRole = auth.isParent && !auth.isTraveler ? "parent" : "traveler";
+        const defaultProfile: UserProfile = {
+          userSub: auth.sub,
+          displayName: auth.name,
+          email: auth.email,
+          role: defaultRole,
+          homeCity: "",
+          preferredLanguage: "en-IN",
+          onboardingCompleted: false,
+          updatedAt: new Date().toISOString(),
+        };
+        return jsonResponse(200, { profile: defaultProfile, exists: false });
+      }
+
+      // PUT /v1/profile
+      if (method === "PUT" && path === "/v1/profile") {
+        const body = parseJsonBody(event, UpdateProfileRequestSchema);
+        let normalizedRegionCode: string | undefined;
+        if (body.homeRegionCode) {
+          normalizedRegionCode = assertValidRegionCode(body.homeRegionCode).code;
+        }
+        const existing = await repo.getProfile(auth.sub);
+        const profile: UserProfile = {
+          userSub: auth.sub,
+          displayName: body.displayName,
+          email: (body.email ?? auth.email ?? existing?.email ?? "").trim().toLowerCase(),
+          role: body.role,
+          homeCity: body.homeCity,
+          homeRegionCode: normalizedRegionCode,
+          preferredLanguage: body.preferredLanguage,
+          onboardingCompleted: body.onboardingCompleted,
+          avatarUrl: body.avatarUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        const saved = await repo.putProfile(profile);
+        await groupSync.syncUserRoleGroup({
+          username: extractCognitoUsername(event, auth.sub),
+          role: saved.role,
+        });
+        logStructured("INFO", "profile_saved", {
+          userSub: auth.sub,
+          role: saved.role,
+          onboardingCompleted: saved.onboardingCompleted,
+        });
+        return jsonResponse(200, { profile: saved });
+      }
+
+      // GET /v1/circle
+      if (method === "GET" && path === "/v1/circle") {
+        const connections = await repo.listCircleConnections(auth.sub);
+        return jsonResponse(200, { connections });
+      }
+
+      // POST /v1/circle
+      if (method === "POST" && path === "/v1/circle") {
+        const body = parseJsonBody(event, CreateCircleConnectionRequestSchema);
+        const normalizedEmail = body.email?.trim().toLowerCase();
+        const matchedProfile = normalizedEmail ? await repo.getProfileByEmail(normalizedEmail) : null;
+        const connection: CircleConnection = {
+          connectionId: `conn-${crypto.randomUUID()}`,
+          ownerSub: auth.sub,
+          displayName: body.displayName,
+          email: normalizedEmail,
+          contactSub: matchedProfile?.userSub,
+          relation: body.relation,
+          role: body.role,
+          status: matchedProfile || !normalizedEmail ? "active" : "invited",
+          createdAt: new Date().toISOString(),
+        };
+        const saved = await repo.putCircleConnection(connection);
+        logStructured("INFO", "circle_connection_added", {
+          ownerSub: auth.sub,
+          connectionId: saved.connectionId,
+          resolvedContactSub: Boolean(saved.contactSub),
+        });
+        return jsonResponse(201, { connection: saved });
+      }
+
+      // DELETE /v1/circle/{connectionId}
+      if (method === "DELETE" && connectionId) {
+        const deleted = await repo.deleteCircleConnection(auth.sub, connectionId);
+        if (!deleted) {
+          throw new HttpError(
+            404,
+            "CIRCLE_CONNECTION_NOT_FOUND",
+            `Circle connection not found: ${connectionId}`,
+            undefined,
+            "That contact was not found in your circle."
+          );
+        }
+        return jsonResponse(200, { deleted: true, connectionId });
+      }
+
+      throw new HttpError(404, "NOT_FOUND", `Route not handled: ${method} ${path}`);
+    });
+}
+
+export const handler = createProfileHandler();
