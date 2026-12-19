@@ -163,20 +163,15 @@ export default function HomePage() {
         }}
       />
 
-      {/* Consumer Hero Banner */}
+      {/* Concise Consumer Hero */}
       <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs sm:p-7">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#EE7A44]">
-              {isParent ? "Family Review & India Explorer" : "Travel Planner & Regional Community"}
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
               Hi, {profile.displayName || "Traveler"}
             </h1>
-            <p className="mt-1.5 max-w-xl text-sm text-[#6B7280]">
-              {isParent
-                ? "Review shared family trip plans, ask questions in your language, and explore spots across all 36 states & union territories."
-                : "Plan trips with friends, keep family in the loop, and discover curated spots & community tips across all 36 regions of India."}
+            <p className="mt-1 text-sm text-[#6B7280]">
+              {isParent ? "Review family plans & explore India." : "Plan with friends. Share with family."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -185,7 +180,7 @@ export default function HomePage() {
               className="inline-flex items-center gap-1.5 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
             >
               <Compass className="h-4 w-4" aria-hidden="true" />
-              Explore 36 regions
+              Explore India
             </Link>
             <Link
               href="/profile"
@@ -437,7 +432,7 @@ export default function HomePage() {
           </Link>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {PREDEFINED_TRIP_TEMPLATES.slice(0, 6).map((tpl) => {
+          {PREDEFINED_TRIP_TEMPLATES.slice(0, 3).map((tpl) => {
             const region = getRegionByCode(tpl.regionCode);
             return (
               <article

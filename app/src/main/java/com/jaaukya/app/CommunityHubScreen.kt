@@ -76,45 +76,32 @@ fun CommunityHubScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Panel(containerColor = JaauKyaColors.PastelCream) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "India Community",
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = JaauKyaColors.Charcoal,
-                    )
-                    Text(
-                        text = "Curated starter guides alongside Traveler & Parent notes across 36 regions.",
-                        fontSize = 12.sp,
-                        color = JaauKyaColors.Muted,
-                    )
-                }
-                CircleIconButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "New post",
-                    containerColor = JaauKyaColors.Coral,
-                    iconTint = JaauKyaColors.SurfaceWhite,
-                    onClick = { showNewPost = true },
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Community",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                )
+                Text(
+                    text = if (selectedRegionCode == "ALL") "All 36 regions"
+                    else regions.firstOrNull { it.code == selectedRegionCode }?.name ?: selectedRegionCode,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = JaauKyaColors.Coral,
+                    modifier = Modifier.clickable { showRegionMenu = true },
                 )
             }
-            Spacer(Modifier.height(10.dp))
             Box {
-                OutlinedButton(
+                CircleIconButton(
+                    icon = Icons.Rounded.FilterList,
+                    contentDescription = "Filter by state",
                     onClick = { showRegionMenu = true },
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Filter by state / UT", Modifier.weight(1f), color = JaauKyaColors.Muted)
-                    Text(
-                        if (selectedRegionCode == "ALL") "All 36 regions"
-                        else regions.firstOrNull { it.code == selectedRegionCode }?.name ?: selectedRegionCode,
-                        color = JaauKyaColors.Charcoal,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Icon(Icons.Rounded.ArrowDropDown, null, tint = JaauKyaColors.Charcoal)
-                }
+                )
                 DropdownMenu(
                     expanded = showRegionMenu,
                     onDismissRequest = { showRegionMenu = false },
@@ -132,6 +119,14 @@ fun CommunityHubScreen(
                     }
                 }
             }
+            Spacer(Modifier.width(8.dp))
+            CircleIconButton(
+                icon = Icons.Rounded.Add,
+                contentDescription = "New post",
+                containerColor = JaauKyaColors.Coral,
+                iconTint = JaauKyaColors.SurfaceWhite,
+                onClick = { showNewPost = true },
+            )
         }
 
         Row(

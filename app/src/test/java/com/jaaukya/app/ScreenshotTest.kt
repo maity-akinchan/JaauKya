@@ -36,10 +36,21 @@ class ScreenshotTest {
 
     @Test
     fun capturesFullUserJourney() {
-        // 0. First-run Onboarding Screen
+        // 0. Multi-step Onboarding Wizard (Step 1 Welcome -> Step 2 Role -> Step 3 About -> Step 4 Circle)
         compose.onNodeWithText("Welcome to Jaau Kya?").assertIsDisplayed()
         snap("onboarding.png")
-        compose.onNodeWithText("Continue as guest").performScrollTo().performClick()
+
+        compose.onNodeWithText("Get started").performClick()
+        compose.onNodeWithText("How are you joining?").assertIsDisplayed()
+        snap("onboarding_role.png")
+
+        compose.onNodeWithText("Continue").performClick()
+        compose.onNodeWithText("A little about you").assertIsDisplayed()
+
+        compose.onNodeWithText("Continue").performClick()
+        compose.onNodeWithText("Your circle").assertIsDisplayed()
+
+        compose.onNodeWithText("Start exploring").performClick()
 
         // 1. Home Shelf (Featured trip + My Trips grid + search + dark filter pills)
         compose.onNodeWithText("Manali").assertIsDisplayed()
@@ -85,13 +96,18 @@ class ScreenshotTest {
 
         // 7. Dedicated Region Detail Screen (Andhra Pradesh)
         compose.onNodeWithText("Andhra Pradesh").performClick()
-        compose.onNodeWithText("Capital: Amaravati", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Amaravati", substring = true).assertIsDisplayed()
         snap("region_detail.png")
 
-        // 8. Profile & Family/Friends Circle Screen
+        // 8. Community Hub Screen
         compose.onNodeWithContentDescription("Back to Explore").performClick()
+        compose.onNodeWithText("Community").performClick()
+        compose.onNodeWithText("All 36 regions").assertIsDisplayed()
+        snap("community.png")
+
+        // 9. Profile & Family/Friends Circle Screen
         compose.onNodeWithText("Profile").performClick()
-        compose.onNodeWithText("Profile settings").assertIsDisplayed()
+        compose.onNodeWithText("Family & Friends").assertIsDisplayed()
         snap("profile.png")
     }
 }

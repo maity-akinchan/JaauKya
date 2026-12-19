@@ -149,25 +149,20 @@ fun RegionDetailScreen(
                 color = JaauKyaColors.Charcoal,
             )
             Text(
-                text = "Capital: ${region.capital} · Best season: ${region.bestMonths}",
+                text = "${region.capital} · Best ${region.bestMonths}",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = JaauKyaColors.Muted,
             )
-            Text(
-                text = region.tagline,
-                fontSize = 14.sp,
-                color = JaauKyaColors.Charcoal,
-            )
 
-            // Highlights row
+            // Compact highlights row (max 3 chips)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                region.highlights.forEach { hl ->
+                region.highlights.take(3).forEach { hl ->
                     StatusPill(
                         text = hl,
                         backgroundColor = JaauKyaColors.PastelSky,
@@ -192,7 +187,7 @@ fun RegionDetailScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DarkFilterPill("Plans (${templates.size})", selectedSubTab == 0, { selectedSubTab = 0 })
+                DarkFilterPill("Plans", selectedSubTab == 0, { selectedSubTab = 0 })
                 DarkFilterPill("Spots (${allSpots.size})", selectedSubTab == 1, { selectedSubTab = 1 })
                 DarkFilterPill("Community (${allThreads.size})", selectedSubTab == 2, { selectedSubTab = 2 })
                 DarkFilterPill("Events", selectedSubTab == 3, { selectedSubTab = 3 })
@@ -203,16 +198,16 @@ fun RegionDetailScreen(
                     templates.forEach { tpl ->
                         Panel(containerColor = JaauKyaColors.PastelSky) {
                             StatusPill(
-                                text = "Predefined Plan · ${tpl.trip.category}",
+                                text = tpl.trip.category.ifBlank { "Curated Plan" },
                                 backgroundColor = JaauKyaColors.SurfaceWhite,
                                 contentColor = JaauKyaColors.CoralDeep,
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(tpl.trip.title, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                            Text(tpl.tagline, fontSize = 13.sp, color = JaauKyaColors.Muted)
+                            Text(tpl.tagline, fontSize = 13.sp, color = JaauKyaColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "${tpl.trip.dates} · ${tpl.trip.options.size} plan option(s) · ${tpl.trip.tasks.size} checks",
+                                "${tpl.trip.dates} · ${tpl.trip.tasks.size} checks",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = JaauKyaColors.Charcoal,

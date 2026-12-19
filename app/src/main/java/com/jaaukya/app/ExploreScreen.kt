@@ -24,7 +24,7 @@ import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.launch
 
-private val macroZones = listOf("All zones", "North", "South", "East", "West", "Northeast", "Central", "Islands")
+private val exploreFilters = listOf("All", "States", "UTs", "North", "South", "East", "West", "Northeast", "Central", "Islands")
 
 @Composable
 fun ExploreScreen(
@@ -40,8 +40,7 @@ fun ExploreScreen(
     val scope = rememberCoroutineScope()
 
     var query by rememberSaveable { mutableStateOf("") }
-    var typeFilter by rememberSaveable { mutableStateOf("all") } // "all", "state", "ut"
-    var zoneFilter by rememberSaveable { mutableStateOf("All zones") }
+    var activeFilter by rememberSaveable { mutableStateOf("All") }
 
     var searchResult by remember { mutableStateOf<PlaceSearchResponse?>(null) }
     var searching by remember { mutableStateOf(false) }
@@ -49,11 +48,15 @@ fun ExploreScreen(
     val statesCount = remember(regions) { regions.count { it.type == "state" } }
     val utCount = remember(regions) { regions.count { it.type == "ut" } }
 
-    val filteredRegions = remember(regions, query, typeFilter, zoneFilter) {
+    val filteredRegions = remember(regions, query, activeFilter) {
         val q = query.trim()
         regions.filter { reg ->
-            val matchesType = typeFilter == "all" || reg.type == typeFilter
-            val matchesZone = zoneFilter == "All zones" || reg.macroZone.equals(zoneFilter, ignoreCase = true)
+            val matchesFilter = when (activeFilter) {
+                "All" -> true
+                "States" -> reg.type == "state"
+                "UTs" -> reg.type == "ut"
+                else -> reg.macroZone.equals(activeFilter, ignoreCase = true)
+            }
             val matchesQuery = q.isBlank() || listOf(
                 reg.name,
                 reg.capital,
@@ -61,7 +64,7 @@ fun ExploreScreen(
                 reg.tagline,
                 reg.highlights.joinToString(" "),
             ).any { it.contains(q, ignoreCase = true) }
-            matchesType && matchesZone && matchesQuery
+            matchesFilter && matchesQuery
         }
     }
 
@@ -102,30 +105,23 @@ fun ExploreScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Header
+        // Compact single-line header
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Explore India",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = JaauKyaColors.Charcoal,
-                )
-                Text(
-                    text = "$statesCount States & $utCount Union Territories",
-                    fontSize = 13.sp,
-                    color = JaauKyaColors.Muted,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            StatusPill(
-                text = "${regions.size} Regions",
-                backgroundColor = JaauKyaColors.PastelSky,
-                contentColor = JaauKyaColors.Charcoal,
-                icon = Icons.Rounded.Public,
+            Text(
+                text = "Explore India",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = JaauKyaColors.Charcoal,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "$statesCount States · $utCount UTs",
+                fontSize = 12.sp,
+                color = JaauKyaColors.Muted,
+                fontWeight = FontWeight.SemiBold,
             )
         }
 
@@ -285,27 +281,15 @@ fun ExploreScreen(
             }
         }
 
-        // States / Union Territories filter pills
+        // Single clean horizontal filter row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DarkFilterPill("All (${regions.size})", typeFilter == "all", { typeFilter = "all" })
-            DarkFilterPill("States ($statesCount)", typeFilter == "state", { typeFilter = "state" })
-            DarkFilterPill("Union Territories ($utCount)", typeFilter == "ut", { typeFilter = "ut" })
-        }
-
-        // Macro zone pills
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            macroZones.forEach { zone ->
-                DarkFilterPill(zone, zoneFilter == zone, { zoneFilter = zone })
+            exploreFilters.forEach { label ->
+                DarkFilterPill(label, activeFilter == label, { activeFilter = label })
             }
         }
 
@@ -314,12 +298,11 @@ fun ExploreScreen(
                 Text("No matching states or territories", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
                 Spacer(Modifier.height(6.dp))
                 CoralPillButton(
-                    text = "Show all 36 regions",
+                    text = "Show all regions",
                     soft = true,
                     onClick = {
                         query = ""
-                        typeFilter = "all"
-                        zoneFilter = "All zones"
+                        activeFilter = "All"
                         searchResult = null
                     },
                 )

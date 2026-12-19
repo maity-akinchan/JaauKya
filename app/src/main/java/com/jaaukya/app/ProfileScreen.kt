@@ -32,6 +32,7 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var editingProfile by rememberSaveable { mutableStateOf(false) }
     var displayName by rememberSaveable(profile.displayName) { mutableStateOf(profile.displayName.ifBlank { "Traveler" }) }
     var homeCity by rememberSaveable(profile.homeCity) { mutableStateOf(profile.homeCity) }
     var role by rememberSaveable(profile.role) { mutableStateOf(profile.role) }
@@ -48,6 +49,26 @@ fun ProfileScreen(
 
     val selectedRegion = regions.firstOrNull { it.code == homeRegionCode }
 
+    fun persistProfile(
+        nextRole: String = role,
+        nextLanguage: String = language,
+        nextName: String = displayName,
+        nextCity: String = homeCity,
+        nextRegionCode: String = homeRegionCode,
+    ) {
+        onSaveProfile(
+            profile.copy(
+                displayName = nextName.trim().ifBlank { "Traveler" },
+                role = nextRole,
+                homeCity = nextCity.trim(),
+                homeRegionCode = nextRegionCode,
+                preferredLanguage = nextLanguage,
+                onboardingCompleted = true,
+                updatedAt = now(),
+            )
+        )
+    }
+
     Column(
         modifier = modifier
             .widthIn(max = 640.dp)
@@ -56,7 +77,7 @@ fun ProfileScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Header card
+        // Compact Profile Summary Card
         Panel(containerColor = JaauKyaColors.PastelSky) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -84,36 +105,38 @@ fun ProfileScreen(
                         color = JaauKyaColors.Charcoal,
                     )
                     Text(
-                        text = "Role: ${if (role == "parent") "Parent" else "Traveler"} · ${homeCity.ifBlank { selectedRegion?.name ?: "India" }}",
+                        text = "${if (role == "parent") "Parent" else "Traveler"} · ${homeCity.ifBlank { selectedRegion?.name ?: "India" }}",
                         fontSize = 13.sp,
                         color = JaauKyaColors.Muted,
                     )
                 }
-                StatusPill(
-                    text = if (session != null) "Signed in" else "Guest preview",
-                    backgroundColor = if (session != null) JaauKyaColors.PastelMint else JaauKyaColors.PastelCream,
-                    contentColor = if (session != null) JaauKyaColors.StatusGreen else JaauKyaColors.StatusAmber,
+                CircleIconButton(
+                    icon = Icons.Rounded.Edit,
+                    contentDescription = "Edit profile",
+                    onClick = { editingProfile = true },
                 )
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (session != null) {
                     CoralPillButton(
-                        text = "Account (${session.email.substringBefore('@')})",
+                        text = session.email.substringBefore('@'),
                         soft = true,
                         onClick = onOpenAccountDialog,
                         modifier = Modifier.weight(1f),
                     )
-                    CoralPillButton(
-                        text = "Sign out",
-                        onClick = onSignOut,
-                    )
+                    CoralPillButton(text = "Sign out", onClick = onSignOut)
                 } else {
                     CoralPillButton(
-                        text = "Sign in or create account",
+                        text = "Sign in",
                         leadingIcon = Icons.Rounded.Person,
                         onClick = onOpenAccountDialog,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
+                    )
+                    CoralPillButton(
+                        text = "Edit profile",
+                        soft = true,
+                        onClick = { editingProfile = true },
                     )
                 }
             }
@@ -127,100 +150,12 @@ fun ProfileScreen(
             )
         }
 
-        // Edit Profile & Role
-        Panel {
-            Text("Profile settings", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-            Text("Switch between Traveler and Parent anytime. Both roles have full access to Explore, Spots, and Community.", fontSize = 12.sp, color = JaauKyaColors.Muted)
-            Spacer(Modifier.height(10.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkFilterPill("Traveler", role == "traveler", { role = "traveler" })
-                DarkFilterPill("Parent", role == "parent", { role = "parent" })
-            }
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it.take(80) },
-                label = { Text("Display name") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = homeCity,
-                onValueChange = { homeCity = it.take(80) },
-                label = { Text("Home city") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            Box {
-                OutlinedButton(
-                    onClick = { showRegionMenu = true },
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Home state / UT", Modifier.weight(1f), color = JaauKyaColors.Muted)
-                    Text(selectedRegion?.name ?: "Select", color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold)
-                    Icon(Icons.Rounded.ArrowDropDown, null, tint = JaauKyaColors.Charcoal)
-                }
-                DropdownMenu(
-                    expanded = showRegionMenu,
-                    onDismissRequest = { showRegionMenu = false },
-                    modifier = Modifier.heightIn(max = 320.dp),
-                ) {
-                    regions.forEach { reg ->
-                        DropdownMenuItem(
-                            text = { Text("${reg.name} (${reg.type.uppercase()})") },
-                            onClick = {
-                                homeRegionCode = reg.code
-                                showRegionMenu = false
-                            },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("Preferred language", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                supportedLanguages.forEach { (code, label) ->
-                    DarkFilterPill(label, language == code, { language = code })
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            CoralPillButton(
-                text = "Save profile",
-                leadingIcon = Icons.Rounded.Check,
-                onClick = {
-                    onSaveProfile(
-                        profile.copy(
-                            displayName = displayName.trim().ifBlank { "Traveler" },
-                            role = role,
-                            homeCity = homeCity.trim(),
-                            homeRegionCode = homeRegionCode,
-                            preferredLanguage = language,
-                            onboardingCompleted = true,
-                            updatedAt = now(),
-                        )
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        // Family & Friends Circle
+        // Family & Friends Circle — immediately visible above the fold
         Panel(containerColor = JaauKyaColors.PastelCream) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Family & Friends circle", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                    Text("${circle.size} connected people", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                    Text("Family & Friends", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    Text("${circle.size} in your circle", fontSize = 12.sp, color = JaauKyaColors.Muted)
                 }
                 CircleIconButton(
                     icon = Icons.Rounded.PersonAdd,
@@ -232,7 +167,7 @@ fun ProfileScreen(
             }
             Spacer(Modifier.height(10.dp))
             if (circle.isEmpty()) {
-                Text("No contacts yet. Add family members or travel friends.", fontSize = 13.sp, color = JaauKyaColors.Muted)
+                Text("Add family or travel friends to keep them updated.", fontSize = 13.sp, color = JaauKyaColors.Muted)
             } else {
                 circle.forEach { contact ->
                     Row(
@@ -263,7 +198,6 @@ fun ProfileScreen(
                             Text(
                                 listOfNotNull(
                                     contact.relation.replaceFirstChar { it.uppercase() },
-                                    contact.role.replaceFirstChar { it.uppercase() },
                                     contact.email,
                                 ).joinToString(" · "),
                                 fontSize = 11.sp,
@@ -277,7 +211,90 @@ fun ProfileScreen(
                 }
             }
         }
+
+        // Compact Preferences (Role & Language)
+        Panel {
+            Text("Preferences", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DarkFilterPill("Traveler", role == "traveler", {
+                    role = "traveler"
+                    persistProfile(nextRole = "traveler")
+                })
+                DarkFilterPill("Parent", role == "parent", {
+                    role = "parent"
+                    persistProfile(nextRole = "parent")
+                })
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                supportedLanguages.forEach { (code, label) ->
+                    DarkFilterPill(label, language == code, {
+                        language = code
+                        persistProfile(nextLanguage = code)
+                    })
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (editingProfile) {
+        Editor(
+            title = "Edit profile",
+            onDismiss = { editingProfile = false },
+            confirmLabel = "Save",
+            onSave = {
+                persistProfile()
+                editingProfile = false
+            },
+        ) {
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { displayName = it.take(80) },
+                label = { Text("Display name") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = homeCity,
+                onValueChange = { homeCity = it.take(80) },
+                label = { Text("Home city") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Box {
+                OutlinedButton(
+                    onClick = { showRegionMenu = true },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("State / UT", Modifier.weight(1f), color = JaauKyaColors.Muted)
+                    Text(selectedRegion?.name ?: "Select", color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.ArrowDropDown, null, tint = JaauKyaColors.Charcoal)
+                }
+                DropdownMenu(
+                    expanded = showRegionMenu,
+                    onDismissRequest = { showRegionMenu = false },
+                    modifier = Modifier.heightIn(max = 300.dp),
+                ) {
+                    regions.forEach { reg ->
+                        DropdownMenuItem(
+                            text = { Text(reg.name) },
+                            onClick = {
+                                homeRegionCode = reg.code
+                                showRegionMenu = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     if (showAddContact) {
@@ -333,11 +350,6 @@ fun ProfileScreen(
                         },
                     )
                 }
-            }
-            Text("Role", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkFilterPill("Traveler", newContactRole == "traveler", { newContactRole = "traveler" })
-                DarkFilterPill("Parent", newContactRole == "parent", { newContactRole = "parent" })
             }
             if (contactError.isNotBlank()) Text(contactError, color = JaauKyaColors.StatusRed, fontSize = 12.sp)
         }
