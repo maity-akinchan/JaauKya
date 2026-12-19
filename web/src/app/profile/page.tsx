@@ -154,6 +154,7 @@ export default function ProfilePage() {
     clearSession();
     const guest = signInDemo(profile.displayName || "Guest", profile.role);
     setSession(guest);
+    setCircle(loadLocalCircle());
     setProfileNotice("Switched to guest preview.");
   }
 
@@ -169,7 +170,7 @@ export default function ProfilePage() {
         open={authModalOpen}
         initialProfile={profile}
         onClose={() => setAuthModalOpen(false)}
-        onComplete={({ session: nextSession, profile: nextProfile }) => {
+        onComplete={async ({ session: nextSession, profile: nextProfile }) => {
           setSession(nextSession);
           setProfile(nextProfile);
           setDisplayName(nextProfile.displayName);
@@ -178,6 +179,14 @@ export default function ProfilePage() {
           setHomeRegionCode(nextProfile.homeRegionCode ?? "IN-DL");
           setPreferredLanguage(nextProfile.preferredLanguage);
           setAuthModalOpen(false);
+          try {
+            const nextCircle = isGuestSession(nextSession)
+              ? loadLocalCircle()
+              : await fetchCircle(nextSession);
+            setCircle(nextCircle);
+          } catch {
+            setCircle(loadLocalCircle());
+          }
         }}
       />
 

@@ -126,6 +126,13 @@ function TripDetailContent() {
       });
   }, [tripId, versionNum, isPreviewMode]);
 
+  useEffect(() => {
+    return () => {
+      voiceRef.current?.stop();
+      voiceRef.current = null;
+    };
+  }, []);
+
   async function toggleMic() {
     setVoiceError("");
     if (listening) {
@@ -159,7 +166,9 @@ function TripDetailContent() {
     setVoiceError("");
     setSentBanner("");
     try {
-      const res = await askConcern(session, tripId, data.version, text, lang);
+      const res = await askConcern(session, tripId, data.version, text, lang, {
+        isPreview: isPreviewMode,
+      });
       setAnalysis(res);
     } catch (err) {
       setVoiceError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.checkPlanFailed));

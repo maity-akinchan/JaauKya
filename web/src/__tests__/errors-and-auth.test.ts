@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
+import {
+  askConcern,
+  fetchRegionSpots,
+  fetchRemoteProfileStatus,
+  loadDashboardData,
+  uploadPhoto,
+} from "../lib/api";
 import {
   confirmSignUpCognito,
   loadSession,
   signInCognito,
   signInDemo,
   signUpCognito,
+  type AuthSession,
 } from "../lib/auth";
 import { CONSUMER_MESSAGES, parseApiError, toConsumerErrorMessage } from "../lib/errors";
 
@@ -136,5 +145,180 @@ describe("Consumer error mapping & auth client", () => {
     await expect(signInCognito("aanya@example.com", "wrong")).rejects.toThrow(
       CONSUMER_MESSAGES.signInFailed
     );
+  });
+
+  it("skips /v1/trips for signed-in parent dashboard and calls it for traveler dashboard", async () => {
+    const parentSession: AuthSession = {
+      idToken: "parent-jwt",
+      accessToken: "parent-access",
+      email: "mum@example.com",
+      name: "Mum",
+      role: "parent",
+      mode: "account",
+    };
+
+    const calledUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calledUrls.push(url);
+        if (url.endsWith("/v1/profile")) {
+          return new Response(
+            JSON.stringify({
+              exists: true,
+              profile: {
+                userSub: "mum-1",
+                displayName: "Mum",
+                email: "mum@example.com",
+                role: "parent",
+                homeCity: "Delhi",
+                preferredLanguage: "hi-IN",
+                onboardingCompleted: true,
+                updatedAt: new Date().toISOString(),
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith("/v1/family/trips")) {
+          return new Response(JSON.stringify({ proposals: [] }), { status: 200 });
+        }
+        if (url.endsWith("/v1/circle")) {
+          return new Response(JSON.stringify({ connections: [] }), { status: 200 });
+        }
+        if (url.endsWith("/v1/trips")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "TRAVELER_ROLE_REQUIRED",
+                message: "Only travelers",
+                consumerMessage: "Only travelers can manage collaborative trips.",
+              },
+            }),
+            { status: 403 }
+          );
+        }
+        return new Response("{}", { status: 404 });
+      })
+    );
+
+    const dashboard = await loadDashboardData(parentSession);
+    expect(dashboard.profile.role).toBe("parent");
+    expect(dashboard.trips).toEqual([]);
+    expect(calledUrls.some((u) => u.endsWith("/v1/trips"))).toBe(false);
+  });
+
+  it("omits versionNumber from askConcern in traveler preview mode and includes it for proposal review", async () => {
+    const travelerSession: AuthSession = {
+      idToken: "trav-jwt",
+      accessToken: "trav-access",
+      email: "aanya@example.com",
+      name: "Aanya",
+      role: "traveler",
+      mode: "account",
+    };
+
+    const sampleTrip = createSampleManaliTrip();
+    const { version } = projectFamilyVersion(sampleTrip, {
+      recipient: "Mum",
+      note: "Draft",
+      promise: "Update",
+      names: true,
+      costs: true,
+    });
+
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            analysis: {
+              language: "en-IN",
+              groundingStatus: "RECORDED",
+              answerSummary: "Confirmed.",
+              citations: [],
+              suggestedChecklistTask: null,
+              suggestedChangePreview: null,
+              modelSource: "bedrock",
+            },
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    await askConcern(travelerSession, sampleTrip.id, version, "Heater?", "en-IN", {
+      isPreview: true,
+    });
+    expect(bodies[0]).toEqual({ question: "Heater?", language: "en-IN" });
+    expect("versionNumber" in bodies[0]).toBe(false);
+
+    await askConcern(travelerSession, sampleTrip.id, version, "Heater?", "en-IN");
+    expect(bodies[1]).toEqual({
+      question: "Heater?",
+      language: "en-IN",
+      versionNumber: version.number,
+    });
+  });
+
+  it("preserves non-capital spots during guest Discover nearby and handles non-JSON presign 200 safely", async () => {
+    const guest = signInDemo("Aanya", "traveler");
+    const discovered = await fetchRegionSpots(guest, "IN-HP", {
+      discover: true,
+      query: "Shimla",
+    });
+    // IN-HP seeded spots include Manali spots alongside Shimla spots
+    expect(discovered.some((s) => s.city.toLowerCase() !== "shimla")).toBe(true);
+
+    const accountSession: AuthSession = {
+      idToken: "jwt-1",
+      accessToken: "acc-1",
+      email: "aanya@example.com",
+      name: "Aanya",
+      role: "traveler",
+      mode: "account",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/v1/media/presign")) {
+          return new Response("<html>not json</html>", { status: 200 });
+        }
+        if (url.endsWith("/v1/profile")) {
+          return new Response(
+            JSON.stringify({
+              exists: true,
+              profile: {
+                userSub: "u-1",
+                displayName: "Existing Cloud User",
+                email: "aanya@example.com",
+                role: "parent",
+                homeCity: "Jaipur",
+                preferredLanguage: "hi-IN",
+                onboardingCompleted: true,
+                updatedAt: new Date().toISOString(),
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("{}", { status: 404 });
+      })
+    );
+
+    const fakeJpg = { type: "image/jpeg", size: 1024, name: "pic.jpg" } as unknown as File;
+    await expect(uploadPhoto(accountSession, fakeJpg, "spot", "IN-HP")).rejects.toThrow(
+      CONSUMER_MESSAGES.uploadFailed
+    );
+
+    const remoteStatus = await fetchRemoteProfileStatus(accountSession);
+    expect(remoteStatus.exists).toBe(true);
+    expect(remoteStatus.profile.displayName).toBe("Existing Cloud User");
+    expect(remoteStatus.profile.role).toBe("parent");
   });
 });

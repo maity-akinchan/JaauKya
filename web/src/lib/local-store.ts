@@ -3,6 +3,7 @@ import {
   createTripFromRegionTemplate,
   MAX_IMAGE_UPLOAD_BYTES,
   moderateTextLocally,
+  PREFERRED_LANGUAGES,
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
   type CircleConnection,
@@ -40,15 +41,40 @@ function defaultStorage(): LocalStorageAdapter | null {
   return window.localStorage;
 }
 
-function readJson<T>(key: string, fallback: T, storage = defaultStorage()): T {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readJson<T>(
+  key: string,
+  fallback: T,
+  guard?: (val: unknown) => val is T,
+  storage = defaultStorage()
+): T {
   if (!storage) return fallback;
   const raw = storage.getItem(key);
   if (!raw) return fallback;
   try {
-    return JSON.parse(raw) as T;
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || parsed === undefined) return fallback;
+    if (guard && !guard(parsed)) return fallback;
+    return parsed as T;
   } catch {
     return fallback;
   }
+}
+
+function readArray<T>(key: string, storage = defaultStorage()): T[] {
+  return readJson<T[]>(key, [], Array.isArray, storage);
+}
+
+function readObjectMap<T>(key: string, storage = defaultStorage()): Record<string, T> {
+  return readJson<Record<string, T>>(
+    key,
+    {},
+    (val): val is Record<string, T> => isPlainObject(val),
+    storage
+  );
 }
 
 function writeJson<T>(key: string, value: T, storage = defaultStorage()): void {
@@ -76,7 +102,36 @@ export function createDefaultProfile(overrides: Partial<UserProfile> = {}): User
 }
 
 export function loadLocalProfile(storage = defaultStorage()): UserProfile {
-  return readJson<UserProfile>(KEYS.profile, createDefaultProfile(), storage);
+  const defaults = createDefaultProfile();
+  const raw = readJson<Record<string, unknown>>(KEYS.profile, {}, isPlainObject, storage);
+  const role: UserRole = raw.role === "parent" ? "parent" : "traveler";
+  const preferredLanguage: PreferredLanguage =
+    typeof raw.preferredLanguage === "string" &&
+    (PREFERRED_LANGUAGES as readonly string[]).includes(raw.preferredLanguage)
+      ? (raw.preferredLanguage as PreferredLanguage)
+      : defaults.preferredLanguage;
+
+  return {
+    userSub: typeof raw.userSub === "string" && raw.userSub.trim() ? raw.userSub : defaults.userSub,
+    displayName:
+      typeof raw.displayName === "string" && raw.displayName.trim()
+        ? raw.displayName
+        : defaults.displayName,
+    email: typeof raw.email === "string" ? raw.email : defaults.email,
+    role,
+    homeCity: typeof raw.homeCity === "string" ? raw.homeCity : defaults.homeCity,
+    homeRegionCode:
+      typeof raw.homeRegionCode === "string" && raw.homeRegionCode.trim()
+        ? raw.homeRegionCode
+        : defaults.homeRegionCode,
+    preferredLanguage,
+    onboardingCompleted:
+      typeof raw.onboardingCompleted === "boolean"
+        ? raw.onboardingCompleted
+        : defaults.onboardingCompleted,
+    avatarUrl: typeof raw.avatarUrl === "string" ? raw.avatarUrl : undefined,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : defaults.updatedAt,
+  };
 }
 
 export function saveLocalProfile(
@@ -94,7 +149,9 @@ export function saveLocalProfile(
 }
 
 export function loadLocalCircle(storage = defaultStorage()): CircleConnection[] {
-  return readJson<CircleConnection[]>(KEYS.circle, [], storage);
+  return readArray<CircleConnection>(KEYS.circle, storage).filter(
+    (c) => isPlainObject(c) && typeof c.connectionId === "string" && typeof c.displayName === "string"
+  );
 }
 
 export function saveLocalCircle(
@@ -114,13 +171,34 @@ export function addLocalCircleContact(
   },
   storage = defaultStorage()
 ): CircleConnection {
+  const trimmedName = input.displayName.trim();
+  if (!trimmedName || trimmedName.length > 80) {
+    throw new Error("Please enter a valid contact name.");
+  }
+
+  const normalizedEmail = input.email?.trim() ? input.email.trim().toLowerCase() : undefined;
   const current = loadLocalCircle(storage);
+
+  // Deduplicate by email (when provided) or case-insensitive displayName + relation
+  const existing = current.find((c) => {
+    if (normalizedEmail && c.email) {
+      return c.email.toLowerCase() === normalizedEmail;
+    }
+    return (
+      c.displayName.trim().toLowerCase() === trimmedName.toLowerCase() &&
+      c.relation === input.relation
+    );
+  });
+  if (existing) {
+    return existing;
+  }
+
   const profile = loadLocalProfile(storage);
   const conn: CircleConnection = {
     connectionId: `conn-local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     ownerSub: profile.userSub,
-    displayName: input.displayName.trim(),
-    email: input.email?.trim() ? input.email.trim().toLowerCase() : undefined,
+    displayName: trimmedName,
+    email: normalizedEmail,
     relation: input.relation,
     role: input.role,
     status: "active",
@@ -140,7 +218,9 @@ export function removeLocalCircleContact(
 }
 
 export function loadLocalTrips(storage = defaultStorage()): Trip[] {
-  return readJson<Trip[]>(KEYS.trips, [], storage);
+  return readArray<Trip>(KEYS.trips, storage).filter(
+    (t) => isPlainObject(t) && typeof t.id === "string" && Array.isArray(t.options)
+  );
 }
 
 export function saveLocalTrips(trips: Trip[], storage = defaultStorage()): Trip[] {
@@ -282,7 +362,7 @@ interface LocalSpotStats {
 }
 
 function loadSpotStatsMap(storage = defaultStorage()): Record<string, LocalSpotStats> {
-  return readJson<Record<string, LocalSpotStats>>(KEYS.spotStats, {}, storage);
+  return readObjectMap<LocalSpotStats>(KEYS.spotStats, storage);
 }
 
 export function listLocalRegionSpots(
@@ -291,8 +371,8 @@ export function listLocalRegionSpots(
   storage = defaultStorage()
 ): Spot[] {
   const normalized = regionCode.toUpperCase();
-  const custom = readJson<Spot[]>(KEYS.spots, [], storage).filter(
-    (s) => s.regionCode === normalized
+  const custom = readArray<Spot>(KEYS.spots, storage).filter(
+    (s) => isPlainObject(s) && typeof s.id === "string" && s.regionCode === normalized
   );
   const seeded = SEEDED_SPOTS.filter((s) => s.regionCode === normalized);
   const statsMap = loadSpotStatsMap(storage);
@@ -300,16 +380,18 @@ export function listLocalRegionSpots(
   const merged = [...custom, ...seeded].filter((s) => !category || s.category === category);
   return merged.map((spot) => {
     const stat = statsMap[spot.id];
-    if (!stat) return spot;
-    const avg =
-      stat.ratingCount > 0 ? Math.round((stat.ratingSum / stat.ratingCount) * 10) / 10 : 0;
+    if (!stat || !isPlainObject(stat)) return spot;
+    const ratingSum = typeof stat.ratingSum === "number" ? stat.ratingSum : spot.ratingSum;
+    const ratingCount = typeof stat.ratingCount === "number" ? stat.ratingCount : spot.ratingCount;
+    const avg = ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 10) / 10 : 0;
     return {
       ...spot,
-      ratingSum: stat.ratingSum,
-      ratingCount: stat.ratingCount,
+      ratingSum,
+      ratingCount,
       averageRating: avg,
-      highlightCount: stat.highlightCount,
-      highlightedByUser: stat.highlightedByUser,
+      highlightCount:
+        typeof stat.highlightCount === "number" ? stat.highlightCount : spot.highlightCount,
+      highlightedByUser: Boolean(stat.highlightedByUser),
     };
   });
 }
@@ -356,7 +438,7 @@ export function createLocalSpot(
     isCuratedStarter: false,
     createdAt: new Date().toISOString(),
   };
-  const current = readJson<Spot[]>(KEYS.spots, [], storage);
+  const current = readArray<Spot>(KEYS.spots, storage);
   writeJson(KEYS.spots, [spot, ...current], storage);
   return spot;
 }
@@ -368,12 +450,14 @@ export function rateLocalSpot(
 ): Spot {
   const safeRating = Math.max(1, Math.min(5, Math.round(rating)));
   const statsMap = loadSpotStatsMap(storage);
-  const prev = statsMap[spot.id] ?? {
-    ratingSum: spot.ratingSum || Math.round(spot.averageRating * spot.ratingCount),
-    ratingCount: spot.ratingCount,
-    highlightCount: spot.highlightCount,
-    highlightedByUser: Boolean(spot.highlightedByUser),
-  };
+  const prev = isPlainObject(statsMap[spot.id])
+    ? statsMap[spot.id]
+    : {
+        ratingSum: spot.ratingSum || Math.round(spot.averageRating * spot.ratingCount),
+        ratingCount: spot.ratingCount,
+        highlightCount: spot.highlightCount,
+        highlightedByUser: Boolean(spot.highlightedByUser),
+      };
 
   const nextSum =
     prev.userRating !== undefined
@@ -401,12 +485,14 @@ export function toggleLocalSpotHighlight(
   storage = defaultStorage()
 ): { spot: Spot; highlighted: boolean } {
   const statsMap = loadSpotStatsMap(storage);
-  const prev = statsMap[spot.id] ?? {
-    ratingSum: spot.ratingSum || Math.round(spot.averageRating * spot.ratingCount),
-    ratingCount: spot.ratingCount,
-    highlightCount: spot.highlightCount,
-    highlightedByUser: Boolean(spot.highlightedByUser),
-  };
+  const prev = isPlainObject(statsMap[spot.id])
+    ? statsMap[spot.id]
+    : {
+        ratingSum: spot.ratingSum || Math.round(spot.averageRating * spot.ratingCount),
+        ratingCount: spot.ratingCount,
+        highlightCount: spot.highlightCount,
+        highlightedByUser: Boolean(spot.highlightedByUser),
+      };
   const nextHighlighted = !prev.highlightedByUser;
   const nextHighlightCount = Math.max(0, prev.highlightCount + (nextHighlighted ? 1 : -1));
   statsMap[spot.id] = {
@@ -430,16 +516,19 @@ export function listLocalRegionThreads(
   storage = defaultStorage()
 ): CommunityThread[] {
   const normalized = regionCode.toUpperCase();
-  const custom = readJson<CommunityThread[]>(KEYS.threads, [], storage).filter(
-    (t) => t.regionCode === normalized
+  const custom = readArray<CommunityThread>(KEYS.threads, storage).filter(
+    (t) => isPlainObject(t) && typeof t.id === "string" && t.regionCode === normalized
   );
   const seeded = SEEDED_COMMUNITY_THREADS.filter((t) => t.regionCode === normalized);
-  const commentsByThread = readJson<Record<string, CommunityComment[]>>(KEYS.comments, {}, storage);
+  const commentsByThread = readObjectMap<CommunityComment[]>(KEYS.comments, storage);
   return [...custom, ...seeded]
-    .map((t) => ({
-      ...t,
-      commentCount: t.commentCount + (commentsByThread[t.id]?.length ?? 0),
-    }))
+    .map((t) => {
+      const extra = Array.isArray(commentsByThread[t.id]) ? commentsByThread[t.id].length : 0;
+      return {
+        ...t,
+        commentCount: t.commentCount + extra,
+      };
+    })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -480,7 +569,7 @@ export function createLocalThread(
     commentCount: 0,
     createdAt: new Date().toISOString(),
   };
-  const current = readJson<CommunityThread[]>(KEYS.threads, [], storage);
+  const current = readArray<CommunityThread>(KEYS.threads, storage);
   writeJson(KEYS.threads, [thread, ...current], storage);
   return thread;
 }
@@ -489,8 +578,9 @@ export function listLocalThreadComments(
   threadId: string,
   storage = defaultStorage()
 ): CommunityComment[] {
-  const map = readJson<Record<string, CommunityComment[]>>(KEYS.comments, {}, storage);
-  return map[threadId] ?? [];
+  const map = readObjectMap<CommunityComment[]>(KEYS.comments, storage);
+  const list = map[threadId];
+  return Array.isArray(list) ? list : [];
 }
 
 export function createLocalComment(
@@ -517,9 +607,9 @@ export function createLocalComment(
     isCuratedStarter: false,
     createdAt: new Date().toISOString(),
   };
-  const map = readJson<Record<string, CommunityComment[]>>(KEYS.comments, {}, storage);
-  const nextList = [...(map[threadId] ?? []), comment];
-  map[threadId] = nextList;
+  const map = readObjectMap<CommunityComment[]>(KEYS.comments, storage);
+  const existing = Array.isArray(map[threadId]) ? map[threadId] : [];
+  map[threadId] = [...existing, comment];
   writeJson(KEYS.comments, map, storage);
   return comment;
 }
@@ -548,8 +638,7 @@ export const MAX_LOCAL_PREVIEW_DATA_URL_BYTES = 180_000;
 
 /**
  * Validates a picked image file and produces a safe bounded local preview URL for guest mode.
- * If a FileReader data URL exceeds `MAX_LOCAL_PREVIEW_DATA_URL_BYTES`, falls back to `URL.createObjectURL`
- * or truncates/avoids bloating localStorage.
+ * If a FileReader data URL exceeds `MAX_LOCAL_PREVIEW_DATA_URL_BYTES`, falls back to `URL.createObjectURL`.
  */
 export async function readImageFileAsPreview(file: File): Promise<string> {
   const validation = validateImageFile(file);

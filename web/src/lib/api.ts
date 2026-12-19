@@ -78,10 +78,23 @@ export interface ProposalDetailResponse {
   updates: Array<{ id: string; authorName: string; kind: string; message: string; createdAt: string }>;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "";
+function getApiBase(): string {
+  return process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "";
+}
 
 function hasRemoteApi(session: AuthSession | null | undefined): boolean {
-  return Boolean(API_BASE && session && !isGuestSession(session));
+  return Boolean(getApiBase() && session && !isGuestSession(session));
+}
+
+async function safeResponseJson<T>(
+  res: Response,
+  fallbackError: string = CONSUMER_MESSAGES.fetchFailed
+): Promise<T> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new Error(fallbackError);
+  }
 }
 
 async function apiFetch(
@@ -92,7 +105,7 @@ async function apiFetch(
 ): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${getApiBase()}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${session.idToken}`,
@@ -320,22 +333,29 @@ export async function askConcern(
   tripId: string,
   version: Version,
   question: string,
-  language: PreferredLanguage
+  language: PreferredLanguage,
+  opts: { isPreview?: boolean } = {}
 ): Promise<ConcernAnalysis> {
   if (!hasRemoteApi(session)) {
     return matchConcernLocally(version.trip, question, language);
   }
+  const payload = opts.isPreview
+    ? { question, language }
+    : { question, language, versionNumber: version.number };
   const res = await apiFetch(
     session,
     `/v1/trips/${encodeURIComponent(tripId)}/ask`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, language, versionNumber: version.number }),
+      body: JSON.stringify(payload),
     },
     CONSUMER_MESSAGES.checkPlanFailed
   );
-  const data = (await res.json()) as { analysis: ConcernAnalysis };
+  const data = await safeResponseJson<{ analysis: ConcernAnalysis }>(
+    res,
+    CONSUMER_MESSAGES.checkPlanFailed
+  );
   return data.analysis;
 }
 
@@ -389,16 +409,47 @@ export const requestTranscribePresignedUrl = requestVoicePresignedUrl;
 // Profile & Family/Friends Circle Endpoints
 // ============================================================================
 
-export async function fetchProfile(session: AuthSession): Promise<UserProfile> {
+export async function fetchRemoteProfileStatus(session: AuthSession): Promise<{
+  profile: UserProfile;
+  exists: boolean;
+}> {
   const local = loadLocalProfile();
   if (!hasRemoteApi(session)) {
-    return local;
+    return { profile: local, exists: false };
   }
   const res = await apiFetch(session, "/v1/profile", {}, CONSUMER_MESSAGES.fetchFailed);
-  const data = (await res.json()) as { profile: UserProfile; exists?: boolean };
-  const merged = data.exists ? data.profile : { ...data.profile, ...local, userSub: data.profile.userSub };
+  const data = await safeResponseJson<{ profile: UserProfile; exists?: boolean }>(
+    res,
+    CONSUMER_MESSAGES.fetchFailed
+  );
+  const exists = Boolean(data.exists);
+  const merged = exists ? data.profile : { ...data.profile, ...local, userSub: data.profile.userSub };
   saveLocalProfile(merged);
-  return merged;
+  return { profile: merged, exists };
+}
+
+export async function fetchProfile(session: AuthSession): Promise<UserProfile> {
+  const { profile } = await fetchRemoteProfileStatus(session);
+  return profile;
+}
+
+export async function loadDashboardData(session: AuthSession): Promise<{
+  profile: UserProfile;
+  proposals: InboxProposal[];
+  trips: Trip[];
+  circle: CircleConnection[];
+}> {
+  const resolvedProfile = !isGuestSession(session)
+    ? await fetchProfile(session)
+    : loadLocalProfile();
+
+  const [proposals, trips, circle] = await Promise.all([
+    fetchInbox(session),
+    resolvedProfile.role === "traveler" ? fetchTravelerTrips(session) : Promise.resolve([]),
+    fetchCircle(session),
+  ]);
+
+  return { profile: resolvedProfile, proposals, trips, circle };
 }
 
 export async function saveProfile(
@@ -536,7 +587,7 @@ export async function fetchRegionSpots(
   const category = opts.category && opts.category !== "all" ? opts.category : undefined;
   if (!hasRemoteApi(session)) {
     const base = listLocalRegionSpots(regionCode, category);
-    if (opts.query?.trim()) {
+    if (!opts.discover && opts.query?.trim()) {
       const q = opts.query.trim().toLowerCase();
       return base.filter(
         (s) =>
@@ -679,7 +730,13 @@ export async function uploadPhoto(
     CONSUMER_MESSAGES.uploadFailed
   );
 
-  const presigned = (await presignRes.json()) as PresignMediaResponse;
+  const presigned = await safeResponseJson<PresignMediaResponse>(
+    presignRes,
+    CONSUMER_MESSAGES.uploadFailed
+  );
+  if (!presigned?.uploadUrl || !presigned?.mediaId) {
+    throw new Error(CONSUMER_MESSAGES.uploadFailed);
+  }
   let putRes: Response;
   try {
     putRes = await fetch(presigned.uploadUrl, {

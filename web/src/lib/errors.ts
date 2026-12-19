@@ -21,7 +21,7 @@ export const CONSUMER_MESSAGES = {
 } as const;
 
 const TECHNICAL_PATTERN =
-  /\b(aws|amazon|cognito|bedrock|transcribe|comprehend|dynamodb|eventbridge|lambda|s3|http\s*\d{3}|status\s*\d{3}|typeerror|syntaxerror|networkerror|failed to fetch|econnrefused|stack)\b/i;
+  /\b(aws|amazon|cognito|bedrock|transcribe|comprehend|dynamodb|eventbridge|lambda|s3|location service|http\s*\d{3}|status\s*\d{3}|typeerror|syntaxerror|networkerror|aborterror|failed to fetch|fetch failed|load failed|network request failed|unexpected token|is not valid json|etimedout|enotfound|econnreset|econnrefused|stack)\b/i;
 
 export function sanitizeConsumerMessage(candidate: unknown, fallback: string): string {
   if (typeof candidate !== "string") return fallback;
@@ -114,7 +114,13 @@ export function toConsumerErrorMessage(
   if (err instanceof ApiClientError) {
     return err.consumerMessage;
   }
+  if (err instanceof SyntaxError || err instanceof TypeError) {
+    return fallback;
+  }
   if (err instanceof Error) {
+    if (err.name === "AbortError") {
+      return fallback;
+    }
     return sanitizeConsumerMessage(err.message, fallback);
   }
   return fallback;

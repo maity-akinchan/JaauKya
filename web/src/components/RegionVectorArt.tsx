@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { IndiaRegion } from "@jaaukya/shared";
 
 interface RegionVectorArtProps {
@@ -141,6 +141,10 @@ export function RegionVectorArt({
 }: RegionVectorArtProps) {
   const [overrideFailed, setOverrideFailed] = useState(false);
 
+  useEffect(() => {
+    setOverrideFailed(false);
+  }, [region.slug, customArtUrl]);
+
   const shapeClass =
     variant === "circle"
       ? "rounded-full border-4 border-white shadow-sm aspect-square"
@@ -148,7 +152,7 @@ export function RegionVectorArt({
         ? "rounded-t-full rounded-b-3xl border-4 border-white shadow-sm aspect-[4/5]"
         : "rounded-[28px] border-2 border-white shadow-sm aspect-[16/9]";
 
-  const overrideSrc = customArtUrl ?? `/regions/${region.slug}.webp`;
+  const overrideSrc = customArtUrl;
 
   return (
     <div

@@ -26,14 +26,11 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { OnboardingModal } from "@/components/OnboardingModal";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
-import { isGuestSession, loadSession, signInDemo, type AuthSession } from "@/lib/auth";
+import { loadSession, signInDemo, type AuthSession } from "@/lib/auth";
 import {
   createCustomTrip,
   createTripFromRegion,
-  fetchCircle,
-  fetchInbox,
-  fetchProfile,
-  fetchTravelerTrips,
+  loadDashboardData,
   type InboxProposal,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
@@ -81,21 +78,12 @@ export default function HomePage() {
 
     async function loadDashboard(active: AuthSession) {
       try {
-        const resolvedProfile = !isGuestSession(active)
-          ? await fetchProfile(active)
-          : loadLocalProfile();
+        const data = await loadDashboardData(active);
         if (cancelled) return;
-        setProfile(resolvedProfile);
-
-        const [inboxData, travelerTrips, circleData] = await Promise.all([
-          fetchInbox(active),
-          fetchTravelerTrips(active),
-          fetchCircle(active),
-        ]);
-        if (cancelled) return;
-        setProposals(inboxData);
-        setTrips(travelerTrips);
-        setCircle(circleData);
+        setProfile(data.profile);
+        setProposals(data.proposals);
+        setTrips(data.trips);
+        setCircle(data.circle);
       } catch (err) {
         if (!cancelled) {
           setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));

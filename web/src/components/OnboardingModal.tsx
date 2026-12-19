@@ -20,7 +20,7 @@ import {
   signUpCognito,
   type AuthSession,
 } from "@/lib/auth";
-import { addCircleContact, saveProfile } from "@/lib/api";
+import { addCircleContact, fetchRemoteProfileStatus, saveProfile } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
 interface OnboardingModalProps {
@@ -58,6 +58,7 @@ export function OnboardingModal({
   const [preferredLanguage, setPreferredLanguage] = useState<PreferredLanguage>(
     initialProfile.preferredLanguage ?? "en-IN"
   );
+  const [hasEditedSetup, setHasEditedSetup] = useState(false);
 
   // Optional initial Family & Friends circle contact
   const [contactName, setContactName] = useState("");
@@ -79,11 +80,21 @@ export function OnboardingModal({
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    setRole(initialProfile.role ?? "traveler");
+    setDisplayName(initialProfile.displayName === "Traveler" ? "" : initialProfile.displayName);
+    setHomeCity(initialProfile.homeCity ?? "");
+    setHomeRegionCode(initialProfile.homeRegionCode ?? "IN-DL");
+    setPreferredLanguage(initialProfile.preferredLanguage ?? "en-IN");
+    setHasEditedSetup(false);
+  }, [initialProfile, open]);
+
+  useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
       setError("");
       setNotice("");
+      setStarterContacts([]);
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
@@ -105,17 +116,31 @@ export function OnboardingModal({
     setContactEmail("");
   }
 
-  async function finalizeProfileAndContacts(session: AuthSession) {
-    const finalName = displayName.trim() || session.name || (role === "parent" ? "Mum" : "Traveler");
-    const savedProfile = await saveProfile(session, {
-      displayName: finalName,
-      email: session.email,
-      role,
-      homeCity: homeCity.trim(),
-      homeRegionCode,
-      preferredLanguage,
-      onboardingCompleted: true,
-    });
+  async function finalizeProfileAndContacts(session: AuthSession, checkExistingCloud = false) {
+    let savedProfile: UserProfile | null = null;
+    if (checkExistingCloud) {
+      try {
+        const remote = await fetchRemoteProfileStatus(session);
+        if (remote.exists && remote.profile.onboardingCompleted && !hasEditedSetup) {
+          savedProfile = remote.profile;
+        }
+      } catch {
+        // Fall through to saveProfile if profile fetch failed
+      }
+    }
+
+    if (!savedProfile) {
+      const finalName = displayName.trim() || session.name || (role === "parent" ? "Mum" : "Traveler");
+      savedProfile = await saveProfile(session, {
+        displayName: finalName,
+        email: session.email,
+        role,
+        homeCity: homeCity.trim(),
+        homeRegionCode,
+        preferredLanguage,
+        onboardingCompleted: true,
+      });
+    }
 
     for (const c of starterContacts) {
       try {
@@ -125,7 +150,10 @@ export function OnboardingModal({
       }
     }
 
-    onComplete({ session: { ...session, name: finalName, role }, profile: savedProfile });
+    onComplete({
+      session: { ...session, name: savedProfile.displayName, role: savedProfile.role },
+      profile: savedProfile,
+    });
   }
 
   async function handleContinueGuest() {
@@ -134,7 +162,7 @@ export function OnboardingModal({
     try {
       const name = displayName.trim() || (role === "parent" ? "Mum" : "Traveler");
       const guestSession = signInDemo(name, role);
-      await finalizeProfileAndContacts(guestSession);
+      await finalizeProfileAndContacts(guestSession, false);
     } catch (err) {
       setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
     } finally {
@@ -149,7 +177,7 @@ export function OnboardingModal({
     setBusy(true);
     try {
       const session = await signInCognito(email, password);
-      await finalizeProfileAndContacts(session);
+      await finalizeProfileAndContacts(session, true);
     } catch (err) {
       const msg = toConsumerErrorMessage(err, CONSUMER_MESSAGES.signInFailed);
       setError(msg);
@@ -174,7 +202,7 @@ export function OnboardingModal({
       });
       if (res.userConfirmed) {
         const session = await signInCognito(email, password);
-        await finalizeProfileAndContacts(session);
+        await finalizeProfileAndContacts(session, true);
       } else {
         setDeliveryHint(res.deliveryHint ?? email);
         setNotice("We sent a 6-digit verification code to your email.");
@@ -195,7 +223,7 @@ export function OnboardingModal({
     try {
       await confirmSignUpCognito(email, confirmCode);
       const session = await signInCognito(email, password);
-      await finalizeProfileAndContacts(session);
+      await finalizeProfileAndContacts(session, true);
     } catch (err) {
       setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.confirmFailed));
     } finally {
@@ -306,7 +334,10 @@ export function OnboardingModal({
                         name="onboarding-role"
                         value={item.value}
                         checked={selected}
-                        onChange={() => setRole(item.value)}
+                        onChange={() => {
+                          setRole(item.value);
+                          setHasEditedSetup(true);
+                        }}
                         className="sr-only"
                       />
                       <span className="flex items-center justify-between text-sm font-extrabold">
@@ -331,7 +362,10 @@ export function OnboardingModal({
                   type="text"
                   autoComplete="name"
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    setDisplayName(e.target.value);
+                    setHasEditedSetup(true);
+                  }}
                   placeholder={role === "parent" ? "e.g. Mum" : "e.g. Aanya"}
                   className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
                 />
@@ -346,7 +380,10 @@ export function OnboardingModal({
                   name="homeCity"
                   type="text"
                   value={homeCity}
-                  onChange={(e) => setHomeCity(e.target.value)}
+                  onChange={(e) => {
+                    setHomeCity(e.target.value);
+                    setHasEditedSetup(true);
+                  }}
                   placeholder="e.g. Bengaluru"
                   className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
                 />
@@ -361,7 +398,10 @@ export function OnboardingModal({
                 <select
                   id="onb-region"
                   value={homeRegionCode}
-                  onChange={(e) => setHomeRegionCode(e.target.value)}
+                  onChange={(e) => {
+                    setHomeRegionCode(e.target.value);
+                    setHasEditedSetup(true);
+                  }}
                   className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
                 >
                   {INDIA_REGIONS.map((r) => (
@@ -379,7 +419,10 @@ export function OnboardingModal({
                 <select
                   id="onb-lang"
                   value={preferredLanguage}
-                  onChange={(e) => setPreferredLanguage(e.target.value as PreferredLanguage)}
+                  onChange={(e) => {
+                    setPreferredLanguage(e.target.value as PreferredLanguage);
+                    setHasEditedSetup(true);
+                  }}
                   className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
                 >
                   {PREFERRED_LANGUAGES.map((code) => (
