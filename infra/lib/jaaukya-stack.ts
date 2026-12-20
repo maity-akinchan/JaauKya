@@ -63,6 +63,7 @@ export class JaauKyaStack extends cdk.Stack {
       BEDROCK_MODEL_ID: bedrockModelId,
       GEMINI_API_KEY: geminiApiKey,
       GEMINI_MODEL_ID: geminiModelId,
+      GEMINI_LIVE_MODEL_ID: process.env.GEMINI_LIVE_MODEL_ID ?? "gemini-live-1",
       AI_PRIMARY_PROVIDER: aiPrimaryProvider,
       AI_ENABLED: "true",
     };
@@ -668,6 +669,8 @@ export class JaauKyaStack extends cdk.Stack {
       integration: familyIntegration,
     });
 
+    httpApi.addRoutes({ path: "/v1/voice/live", methods: [apigwv2.HttpMethod.POST], integration: assistantIntegration });
+
     // Multilingual Voice (Transcribe Streaming) & Bedrock Q&A routes (v1)
     httpApi.addRoutes({
       path: "/v1/voice/presign",
@@ -686,6 +689,10 @@ export class JaauKyaStack extends cdk.Stack {
       methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
       integration: updatesIntegration,
     });
+
+    for (const path of ["/v1/circle/invites", "/v1/circle/invites/redeem"]) {
+      httpApi.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: profileIntegration });
+    }
 
     // Profile & Family/Friends Circle routes (v2)
     httpApi.addRoutes({

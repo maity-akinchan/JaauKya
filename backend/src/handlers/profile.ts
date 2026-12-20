@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { z } from "zod";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import {
   AdminAddUserToGroupCommand,
@@ -168,6 +169,36 @@ export function createProfileHandler(
           onboardingCompleted: saved.onboardingCompleted,
         });
         return jsonResponse(200, { profile: saved });
+      }
+
+      // Single-use invitations link verified accounts, never grant trip access.
+      if (method === "POST" && path === "/v1/circle/invites") {
+        const current = await repo.getProfile(auth.sub);
+        if (!isVerifiedContact(current, verifiedIdentityEmail(event))) throw new HttpError(403, "ACCESS_DENIED", "Verified profile required.");
+        if (!repo.createCircleInvite) throw new HttpError(503, "UNAVAILABLE", "Invites unavailable.");
+        const code = crypto.randomBytes(18).toString("base64url");
+        const expiresAt = Math.floor(Date.now() / 1000) + 7 * 86400;
+        await repo.createCircleInvite(crypto.createHash("sha256").update(code).digest("hex"), { ownerSub: auth.sub, expiresAt });
+        return jsonResponse(201, { code, expiresAt });
+      }
+      if (method === "POST" && path === "/v1/circle/invites/redeem") {
+        const { code } = parseJsonBody(event, z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{24}$/) }));
+        if (!repo.getCircleInvite || !repo.redeemCircleInvite) throw new HttpError(503, "UNAVAILABLE", "Invites unavailable.");
+        const digest = crypto.createHash("sha256").update(code).digest("hex");
+        const invite = await repo.getCircleInvite(digest);
+        const invalid = () => new HttpError(400, "INVALID_INVITE", "Invite unavailable.", undefined, "This invite is expired, already used or invalid.");
+        if (!invite || invite.expiresAt <= Date.now() / 1000 || invite.ownerSub === auth.sub) throw invalid();
+        const [owner, recipient] = await Promise.all([repo.getProfile(invite.ownerSub), repo.getProfile(auth.sub)]);
+        if (!isVerifiedContact(owner, owner?.email) || !isVerifiedContact(recipient, verifiedIdentityEmail(event))) throw invalid();
+        const make = (from: UserProfile, to: UserProfile): CircleConnection => ({
+          connectionId: "conn-" + crypto.createHash("sha256").update(to.userSub).digest("hex").slice(0, 32),
+          ownerSub: from.userSub, contactSub: to.userSub, displayName: to.displayName, email: to.email,
+          relation: to.role === "parent" ? "guardian" : "friend", role: to.role === "parent" ? "parent" : "traveler",
+          status: "active", createdAt: new Date().toISOString(),
+        });
+        const connection = make(recipient, owner);
+        if (!await repo.redeemCircleInvite(digest, invite, make(owner, recipient), connection)) throw invalid();
+        return jsonResponse(200, { connection });
       }
 
       // GET /v1/circle

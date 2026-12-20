@@ -33,6 +33,8 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onOpenPhotos: () -> Unit,
     modifier: Modifier = Modifier,
+    onInvite: (() -> Unit)? = null,
+    onRedeem: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var editingProfile by rememberSaveable { mutableStateOf(false) }
@@ -43,6 +45,7 @@ fun ProfileScreen(
     var language by rememberSaveable(profile.preferredLanguage) { mutableStateOf(profile.preferredLanguage) }
     var showRegionMenu by remember { mutableStateOf(false) }
 
+    var inviteCode by rememberSaveable { mutableStateOf("") }
     var showAddContact by rememberSaveable { mutableStateOf(false) }
     var newContactName by rememberSaveable { mutableStateOf("") }
     var newContactEmail by rememberSaveable { mutableStateOf("") }
@@ -183,6 +186,18 @@ fun ProfileScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
+            if (onInvite != null && onRedeem != null) {
+                CoralPillButton("Share invitation", onInvite, Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = inviteCode, onValueChange = { inviteCode = it },
+                    label = { Text("Invite link or code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { onRedeem(inviteCode.trim().substringAfter("#invite=")); inviteCode = "" }, enabled = inviteCode.isNotBlank()) {
+                    Text("Accept invitation")
+                }
+                Text("One person can accept each invitation within seven days. No trip details are shared.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                Spacer(Modifier.height(10.dp))
+            }
             if (circle.isEmpty()) {
                 Text("Add family or travel friends to keep them updated.", fontSize = 13.sp, color = JaauKyaColors.Muted)
             } else {

@@ -169,6 +169,7 @@ fun ParentCompanionChat(
                     Text(if (voiceReplyEnabled) "Voice on" else "Muted", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            LiveVoiceButton(aws, language, trip.id, versionNumber) { if (handsFree) voice.toggleHandsFree() else voice.interruptNow(false) }
             Surface(
                 onClick = { voice.toggleHandsFree() },
                 shape = CircleShape,
@@ -186,7 +187,7 @@ fun ParentCompanionChat(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        if (handsFree) "End live" else "Live voice",
+                        if (handsFree) "End hands-free" else "Hands-free",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,

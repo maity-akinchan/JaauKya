@@ -54,6 +54,7 @@ import {
   type InboxProposal,
 } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
+import { LiveVoice } from "@/components/LiveVoice";
 import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 
 type Kind = "direct" | "group" | "invite";
@@ -847,6 +848,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
               >
                 {guideVoice.voiceEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
               </button>
+          <LiveVoice session={session} language={guideLang} tripId={taggedTrip?.id} versionNumber={taggedTrip?.versionNumber} onStart={() => { if (guideVoice.handsFree) guideVoice.toggleHandsFree(); else guideVoice.interruptNow(false); }} />
               <button
                 type="button"
                 onClick={guideVoice.toggleHandsFree}
@@ -857,7 +859,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                 }`}
               >
                 {guideVoice.handsFree ? <PhoneOff size={13} /> : <PhoneCall size={13} />}
-                {guideVoice.handsFree ? "End live" : "Live voice"}
+                {guideVoice.handsFree ? "End hands-free" : "Hands-free"}
               </button>
             </div>
           </div>

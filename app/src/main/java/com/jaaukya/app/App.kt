@@ -675,7 +675,28 @@ fun JaauKya(
                                             session = activeSession,
                                             statusNotice = syncNotice,
                                             onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
-                                            onSaveProfile = ::saveUserProfile,
+                                            onInvite = {
+                                                scope.launch {
+                                                    aws.createCircleInvite().onSuccess { code ->
+                                                        val base = BuildConfig.WEB_APP_URL.trimEnd('/')
+                                                        val invitation = if (base.startsWith("https://")) "$base/profile/#invite=$code" else code
+                                                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(android.content.Intent.EXTRA_TEXT, "Join my travel circle on Jaau Kya? $invitation")
+                                                        }
+                                                        context.startActivity(android.content.Intent.createChooser(intent, "Share invitation"))
+                                                    }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t create invite.") }
+                                                }
+                                            },
+                                            onRedeem = { code ->
+                                                scope.launch {
+                                                    aws.redeemCircleInvite(code).onSuccess {
+                                                        aws.fetchCircle().onSuccess { remote -> circle = remote }
+                                                        syncNotice = "You are now connected."
+                                                    }.onFailure { syncNotice = handleApiFailure(it, "This invitation is invalid or expired.") }
+                                                }
+                                            },
+                                                                                        onSaveProfile = ::saveUserProfile,
                                             onAddCircleContact = { name, email, phone, relation, role ->
                                                 scope.launch {
                                                     aws.addCircleContact(name, email, phone, relation, role)
@@ -708,7 +729,28 @@ fun JaauKya(
                                         session = activeSession,
                                         statusNotice = syncNotice,
                                         onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
-                                        onSaveProfile = ::saveUserProfile,
+                                            onInvite = {
+                                                scope.launch {
+                                                    aws.createCircleInvite().onSuccess { code ->
+                                                        val base = BuildConfig.WEB_APP_URL.trimEnd('/')
+                                                        val invitation = if (base.startsWith("https://")) "$base/profile/#invite=$code" else code
+                                                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(android.content.Intent.EXTRA_TEXT, "Join my travel circle on Jaau Kya? $invitation")
+                                                        }
+                                                        context.startActivity(android.content.Intent.createChooser(intent, "Share invitation"))
+                                                    }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t create invite.") }
+                                                }
+                                            },
+                                            onRedeem = { code ->
+                                                scope.launch {
+                                                    aws.redeemCircleInvite(code).onSuccess {
+                                                        aws.fetchCircle().onSuccess { remote -> circle = remote }
+                                                        syncNotice = "You are now connected."
+                                                    }.onFailure { syncNotice = handleApiFailure(it, "This invitation is invalid or expired.") }
+                                                }
+                                            },
+                                                                                    onSaveProfile = ::saveUserProfile,
                                         onAddCircleContact = { name, email, phone, relation, role ->
                                             scope.launch {
                                                 aws.addCircleContact(name, email, phone, relation, role)

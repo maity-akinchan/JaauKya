@@ -515,6 +515,21 @@ class AwsGatewayClient(
         }
     }
 
+    internal suspend fun createCircleInvite() = runSafeCall("Couldn’t create invite.") {
+        org.json.JSONObject(authenticatedRequest("circle/invites", "{}")).getString("code")
+    }
+
+    internal suspend fun redeemCircleInvite(code: String) = runSafeCall("This invite is invalid, expired or already used.") {
+        json.decodeFromString<SingleCircleEnvelope>(authenticatedRequest("circle/invites/redeem", org.json.JSONObject().put("code", code).toString())).connection
+    }
+
+    internal suspend fun liveVoiceTicket(language: String, tripId: String?, versionNumber: Int?) = runSafeCall("Live voice is unavailable.") {
+        val request = org.json.JSONObject().put("language", language)
+        if (tripId != null) request.put("tripId", tripId)
+        if (versionNumber != null) request.put("versionNumber", versionNumber)
+        org.json.JSONObject(authenticatedRequest("voice/live", request.toString()))
+    }
+
     internal suspend fun socialRooms() = runSafeCall("Couldn’t load chats.") {
         json.decodeFromString<SocialInbox>(authenticatedRequest("social")).rooms
     }

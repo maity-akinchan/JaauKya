@@ -519,6 +519,7 @@ internal fun SocialScreen(
                             )
                         }
                     }
+                    LiveVoiceButton(aws, guideLang, taggedTrip?.id) { if (guideHandsFree) guideVoice.toggleHandsFree() else guideVoice.interruptNow(false) }
                     Surface(
                         onClick = { guideVoice.toggleHandsFree() },
                         shape = CircleShape,
@@ -536,7 +537,7 @@ internal fun SocialScreen(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                if (guideHandsFree) "End live" else "Live voice",
+                                if (guideHandsFree) "End hands-free" else "Hands-free",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,

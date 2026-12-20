@@ -194,3 +194,12 @@ Deploy the API, database permissions and functions together before updating clie
 3. Share a family copy with names and costs disabled. Verify the recipient can read that copy and send feedback but cannot access chat, trip media or raw updates. Confirm the friend cannot see the family discussion.
 4. Remove the friend, revoke the family copy and repeat reads from both devices. Previously viewed data and already issued temporary media links may remain accessible until cleared or expired.
 5. Check the planner counter with test data in a separate environment. The response should be null for 99 unique creators, 100 for 100 through 199, and unchanged for repeat trips by the same account. Markers persist after deletion to preserve historical totals.
+
+
+## Live voice and Android invitation links
+
+- Set `GEMINI_API_KEY` when deploying the API. Optional `GEMINI_LIVE_MODEL_ID` defaults to `gemini-live-1`; use a Live API audio model enabled for your project. This is independent of the text model/provider. Voice is a short-lived, read-only conversation; if unavailable the original hands-free/text controls remain available.
+- Test on HTTPS and a real Android device with microphone permission. Speak while the assistant is responding, switch language, leave the screen, background the app and deny permission. Check that audio ends. Test a redacted family snapshot and revoked proposal.
+- Build a configured APK with `JAAUKYA_WEB_APP_URL=https://your-amplify-domain` in local.properties or the build environment, alongside the API and Cognito configuration. Sign the release APK with your own signing key; do not distribute the unconfigured debug build.
+- Upload that signed APK to a dedicated public download object or static hosting asset, then set `NEXT_PUBLIC_ANDROID_APK_URL` to its HTTPS URL in Amplify and rebuild the web app. The download button appears before login. Do not make the private media bucket public.
+- Share an invitation from Profile on either platform. Recipients can open the link, sign up/sign in, and explicitly accept it; or paste the code in the Android Profile screen. Each code expires in seven days and can be redeemed once. Acceptance connects accounts, but never grants access to a trip.

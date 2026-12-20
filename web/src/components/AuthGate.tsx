@@ -334,6 +334,10 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
             </div>
           </div>
 
+          {process.env.NEXT_PUBLIC_ANDROID_APK_URL?.startsWith("https://") && (
+            <a href={process.env.NEXT_PUBLIC_ANDROID_APK_URL} className="mt-4 inline-flex rounded-full bg-[#EAF4F4] px-4 py-2 text-xs font-bold text-[#123F42]">Download Android app</a>
+          )}
+
           {authTab === "confirm" ? (
             <div className="mt-6 flex items-center justify-between">
               <h2 className="text-sm font-extrabold text-[#141923]">Verify your email</h2>
