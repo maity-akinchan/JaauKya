@@ -1750,6 +1750,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
       new GetCommand({
         TableName: this.tableName,
         Key: { PK: `MEDIA#${mediaId}`, SK: "META" },
+        ConsistentRead: true,
       })
     );
     return (res.Item?.record as StoredMediaRecord | undefined) ?? null;

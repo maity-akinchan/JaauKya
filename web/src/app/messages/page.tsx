@@ -169,14 +169,14 @@ export default function MessagesPage() {
     <AuthGate>
       {({ session, profile, signOut }) => (
         <AppShell session={session} profile={profile} onSignOut={signOut}>
-          <Inbox key={session.sub} session={session} isTraveler={profile.role === "traveler"} />
+          <Inbox key={session.sub} session={session} isTraveler={profile.role === "traveler"} language={profile.preferredLanguage} />
         </AppShell>
       )}
     </AuthGate>
   );
 }
 
-function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: boolean }) {
+function Inbox({ session, isTraveler, language }: { session: AuthSession; isTraveler: boolean; language: VoiceLang }) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [friends, setFriends] = useState<CircleConnection[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -209,9 +209,11 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
 
   // SafarSaathi 1-on-1 full-duplex voice & chat DM state with hands-free trip querying
   const [taggedTrip, setTaggedTrip] = useState<TaggedTrip | null>(null);
-  const [guideLang, setGuideLang] = useState<VoiceLang>("en-IN");
+  const [guideLang, setGuideLang] = useState<VoiceLang>(language);
+  const pendingTripQuestion = useRef("");
   const [guideDraft, setGuideDraft] = useState("");
   const [guideBusy, setGuideBusy] = useState(false);
+  const [tripSearch, setTripSearch] = useState("");
   const [guideNotice, setGuideNotice] = useState("");
   const [guideTurns, setGuideTurns] = useState<GuideTurn[]>([
     {
@@ -253,6 +255,9 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
     ],
     [trips, proposals]
   );
+
+  const matchingTrips = availableTrips.filter(t =>
+    `${t.title} ${t.destination}`.toLowerCase().includes(tripSearch.trim().toLowerCase()));
 
   // Count pending requests & incoming invites for the top-right badge
   const inviteRooms = useMemo(() => rooms.filter((r) => r.kind === "invite"), [rooms]);
@@ -356,8 +361,8 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
     setGuideNotice("");
   }
 
-  async function post(body: object, form?: HTMLFormElement) {
-    if (busy) return;
+  async function post(body: { action?: string; text?: string; [key: string]: unknown }, form?: HTMLFormElement) {
+    if (busy) return false;
     setBusy(true);
     setError("");
     try {
@@ -367,13 +372,19 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
         body: JSON.stringify(body),
       });
       const data = await result.json();
+      if (data.message) {
+        setMessages(prev => [...prev.filter(m => m.id !== data.message.id), data.message]);
+      }
+      if (body.action === "message" && body.text) setDmDraft(current => current.trim() === body.text ? "" : current);
       if (data.room) {
         setRooms((prev) => [data.room, ...prev.filter((r) => r.id !== data.room.id)]);
         open(data.room.id);
       }
       form?.reset();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t send. Try again.");
+      return false;
     } finally {
       setBusy(false);
       setRefresh((v) => v + 1);
@@ -382,6 +393,11 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
 
   function selectGuideTrip(trip: TaggedTrip, announce = true) {
     setTaggedTrip(trip);
+    if (announce && pendingTripQuestion.current) {
+      setGuideDraft(pendingTripQuestion.current);
+      pendingTripQuestion.current = "";
+      return;
+    }
     if (announce) {
       const reply = `Got it — we're talking about ${trip.title}. What would you like to check?`;
       setGuideTurns((prev) => [...prev, { id: `ctx-${Date.now()}`, role: "assistant", text: reply }]);
@@ -442,6 +458,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
     }
 
     if (!activeTrip) {
+      pendingTripQuestion.current = questionToAsk;
       const names = availableTrips.slice(0, 3).map((t) => t.title).join(", ");
       const reply = availableTrips.length
         ? `Which trip should I check? You can say or tap ${names}.`
@@ -466,7 +483,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
         questionToAsk,
         guideLang,
         activeTrip.versionNumber,
-        { signal: controller.signal }
+        { signal: controller.signal, allowTripEdits: activeTrip.versionNumber === undefined }
       );
       if (controller.signal.aborted) return;
       const prefix = matched.intent === "select_trip" && taggedTrip?.id !== activeTrip.id
@@ -940,12 +957,14 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
           {showInlinePicker && availableTrips.length > 0 && (
             <div className="flex flex-wrap gap-2 rounded-2xl bg-[#FAF8F5] p-3">
               <span className="w-full text-xs font-bold text-[#485565]">Select a trip to tag:</span>
-              {availableTrips.map((trip) => (
+              <input className="w-full rounded-xl bg-white px-3 py-2 text-sm" placeholder="Search trips"
+                aria-label="Search trips" value={tripSearch} onChange={event => setTripSearch(event.target.value)} />
+              {matchingTrips.map((trip) => (
                 <button
                   key={trip.id}
                   type="button"
                   onClick={() => {
-                    setGuideDraft("");
+                    setTripSearch("");
                     selectGuideTrip(trip);
                   }}
                   className="rounded-full bg-[#123f42] px-3 py-1 text-xs font-bold text-white"
@@ -1223,7 +1242,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                     try {
                       const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "social", room.id);
                       const tags = extractChatTags(dmDraft);
-                      await post({
+                      const sent = await post({
                         action: "message",
                         text: dmDraft.trim(),
                         tags: tags.length ? tags : undefined,
@@ -1231,8 +1250,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                         mediaType: uploaded.mediaType,
                         viewOnce: dmViewOnce || undefined,
                       });
-                      setDmDraft("");
-                      setDmViewOnce(false);
+                      if (sent) setDmViewOnce(false);
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Couldn’t upload attachment.");
                     } finally {
@@ -1241,6 +1259,11 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                     }
                   }}
                 />
+                {room.kind === "group" && <button type="button"
+                  className="rounded-full bg-[#EAF4F4] px-3 py-1 text-xs font-bold text-[#123f42]"
+                  onClick={() => setDmDraft(value => value.includes("@Safar Saathi") ? value : ("@Safar Saathi " + value).slice(0, 1000))}>
+                  @Safar Saathi
+                </button>}
                 <form
                   className="flex items-center gap-2"
                   onSubmit={(e) => {
@@ -1249,7 +1272,6 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                     if (!text) return;
                     const tags = extractChatTags(text);
                     void post({ action: "message", text, tags: tags.length ? tags : undefined });
-                    setDmDraft("");
                   }}
                 >
                   <button

@@ -406,7 +406,7 @@ export function createAssistantHandler(
         ].join("\n");
         const model = process.env.GEMINI_LIVE_MODEL_ID || "gemini-live-1";
         const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
-        const token = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+        const token = await fetch("https://generativelanguage.googleapis.com/v1alpha/auth_tokens", {
           method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
           signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
@@ -472,6 +472,40 @@ export function createAssistantHandler(
         }
 
         await enforceUserQuota(repo, auth.sub, "assistant");
+
+        // Only an explicit command in the organiser’s private assistant can
+        // mutate the working draft. Model output never authorizes a write.
+        if (body.allowTripEdits && proposalNumber === undefined && memberGrant?.role === "OWNER") {
+          const command = body.question.trim().match(
+            /^(?:please\s+)?(?:set|change|update)\s+(?:the\s+)?(trip name|destination|origin|dates|backup plan|stay|hotel|return time|return service)\s+to\s+(.+)$/i
+          );
+          if (command) {
+            const value = command[2].trim();
+            if (!value || value.length > 120) {
+              throw new HttpError(400, "INVALID_EDIT", "Use a value of up to 120 characters.");
+            }
+            const field = command[1].toLowerCase();
+            const current = authorizedTrip;
+            const planFields: Record<string, "backup" | "stay" | "departure" | "bus"> = {
+              "backup plan": "backup", stay: "stay", hotel: "stay",
+              "return time": "departure", "return service": "bus",
+            };
+            const planField = planFields[field];
+            if (planField === "departure" && !/^(?:[01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(value)) {
+              throw new HttpError(400, "INVALID_EDIT", "Enter the return time in 24-hour format, such as 18:30.");
+            }
+            const edited: Trip = planField
+              ? { ...current, options: current.options.map((option, index) =>
+                  index === current.selected ? { ...option, [planField]: value } : option) }
+              : { ...current, [field === "trip name" ? "title" : field]: value };
+            const saved = await repo.saveTripOptimistic(edited, current.revision);
+            return jsonResponse(200, { analysis: {
+              language: body.language, groundingStatus: "RECORDED", citations: [],
+              answerSummary: `Updated ${field} to “${value}” in ${saved.title}.`,
+              modelSource: "deterministic-fallback",
+            } });
+          }
+        }
 
         // Even the organiser can switch between a private plan and a
         // redacted snapshot. Never recall a different view's conversation.

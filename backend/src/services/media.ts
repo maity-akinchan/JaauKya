@@ -106,26 +106,27 @@ export async function createPresignedUpload(input: {
   storage: MediaStoragePort;
 }): Promise<PresignMediaResponse> {
   const mimeCheck = AllowedMediaMimeSchema.safeParse(input.contentType);
-  const allowedTypes = input.scope === "social" ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  const richMedia = input.scope === "social" || input.scope === "trip";
+  const allowedTypes = richMedia ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
   if (!mimeCheck.success || !allowedTypes.some((type) => type === input.contentType)) {
     throw new HttpError(
       400,
       "INVALID_MEDIA_TYPE",
       `Unsupported content type: ${input.contentType}`,
       { allowed: allowedTypes },
-      input.scope === "social"
+      richMedia
         ? "Choose an image, MP4 video, or supported audio recording."
         : "Please choose a JPG, PNG, or WebP photo."
     );
   }
-  const maxBytes = input.scope === "social" ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  const maxBytes = richMedia ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
   if (!Number.isInteger(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > maxBytes) {
     throw new HttpError(
       400,
       "FILE_TOO_LARGE",
       `File size ${input.fileSizeBytes} exceeds ${maxBytes} bytes.`,
       { maxBytes },
-      input.scope === "social"
+      richMedia
         ? "Choose a file smaller than 25 MB."
         : "Please choose a photo smaller than 5 MB."
     );

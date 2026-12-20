@@ -38,7 +38,7 @@ private class LiveCall(private val ticket: JSONObject, private val onState: (Str
     private val connected = AtomicBoolean(false)
     private fun state(s: String) { handler.post { onState(s) } }
     fun start() {
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" +
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=" +
             android.net.Uri.encode(ticket.getString("token"))
         socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {

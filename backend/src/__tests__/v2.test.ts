@@ -1448,6 +1448,17 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     });
     expect(video.objectKey).toContain("/social/");
     expect(video.objectKey).toMatch(/\.mp4$/);
+    const tripVideo = await createPresignedUpload({
+      ownerSub: "user-media-1",
+      scope: "trip",
+      targetId: "room-1",
+      contentType: "video/mp4",
+      fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES + 1,
+      repo,
+      storage: configured,
+    });
+    expect(tripVideo.objectKey).toContain("/trip/");
+    expect(tripVideo.objectKey).toMatch(/\.mp4$/);
     await expect(
       createPresignedUpload({
         ownerSub: "user-media-1",

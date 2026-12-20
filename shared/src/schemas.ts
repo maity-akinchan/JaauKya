@@ -363,6 +363,7 @@ export const AskConcernRequestSchema = z.object({
   language: z.enum(["hi-IN", "en-IN", "bn-IN", "hinglish"]).default("en-IN"),
   versionNumber: z.number().int().positive().optional(),
   resetConversation: z.boolean().optional(),
+  allowTripEdits: z.boolean().optional(),
 });
 export type AskConcernRequest = z.infer<typeof AskConcernRequestSchema>;
 

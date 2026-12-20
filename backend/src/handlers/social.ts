@@ -57,7 +57,8 @@ const denied = () => new HttpError(403, "ACCESS_DENIED", "This conversation isn'
 const conflict = () => new HttpError(409, "ROOM_CHANGED", "Refresh the conversation and try again.");
 
 export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, repo: Repo,
-  db = client, TableName = process.env.TABLE_NAME ?? "JaauKyaTable") {
+  db = client, TableName = process.env.TABLE_NAME ?? "JaauKyaTable",
+  answerMention?: (question: string) => Promise<string>) {
   if (!auth.isTraveler) throw denied();
   const sub = auth.sub;
   const id = event.pathParameters?.roomId;
@@ -171,6 +172,24 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       createdAt: new Date().toISOString(),
     };
     await db.send(new PutCommand({ TableName, Item: { PK: key(id).PK, SK: "MSG#" + message.createdAt + "#" + message.id, message } }));
+    if (room.kind === "group" && /@safar\s*saathi\b/i.test(message.text)) {
+      const question = message.text.replace(/@safar\s*saathi\b/gi, "").trim();
+      let text = "Ask me a travel planning question. To work on a saved trip, DM me and type #trip.";
+      if (question && answerMention) {
+        try {
+          await enforceUserQuota(repo, sub, "trip_assistant");
+          text = await answerMention(question);
+        } catch {
+          text = "I couldn’t answer right now. Try mentioning me again in a moment.";
+        }
+      }
+      const reply = { id: randomUUID(), text: text.slice(0, 1600), authorSub: "assistant:safarsaathi",
+        authorName: "Safar Saathi", createdAt: new Date(Math.max(Date.now(), Date.parse(message.createdAt) + 1)).toISOString() };
+      await db.send(new PutCommand({ TableName, Item: {
+        PK: key(id).PK, SK: "MSG#" + reply.createdAt + "#" + reply.id, message: reply,
+      } })).catch(() => {});
+      return jsonResponse(201, { ok: true, message });
+    }
     return jsonResponse(201, { ok: true, message });
   }
   if (input.action === "react") {

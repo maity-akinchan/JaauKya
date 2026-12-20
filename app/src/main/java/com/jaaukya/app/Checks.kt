@@ -1,5 +1,6 @@
 package com.jaaukya.app
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +25,7 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
     var filter by rememberSaveable(t.id) { mutableStateOf("All") }
     var adding by rememberSaveable(t.id) { mutableStateOf(false) }
     var activeId by rememberSaveable(t.id) { mutableStateOf<String?>(null) }
+    var editingId by rememberSaveable(t.id) { mutableStateOf<String?>(null) }
     val answered = t.tasks.size - t.open.size
     val recheckCount = t.tasks.count { t.status(it) == "Check again" }
 
@@ -103,14 +105,19 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
             else -> JaauKyaColors.PastelBlush to JaauKyaColors.StatusAmber
         }
         val isExpanded = activeId == task.id
-        Panel(onClick = { activeId = if (isExpanded) null else task.id }) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier.fillMaxWidth().combinedClickable(
+                    onClick = { activeId = if (isExpanded) null else task.id },
+                    onLongClickLabel = "Edit check",
+                    onLongClick = { editingId = task.id },
+                ).padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(badgeBg),
                     contentAlignment = Alignment.Center,
@@ -118,7 +125,7 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
                     when (status) {
                         "Answered" -> Icon(Icons.Rounded.Check, null, Modifier.size(19.dp), tint = badgeFg)
                         "Check again" -> Icon(Icons.Rounded.Refresh, null, Modifier.size(19.dp), tint = badgeFg)
-                        else -> Text("?", color = badgeFg, fontWeight = FontWeight.ExtraBold)
+                        else -> Icon(Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(18.dp), tint = badgeFg)
                     }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -163,9 +170,16 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 InlineCheckAnswerEditor(t = t, task = task, update = update, onDone = { activeId = null })
             }
+            HorizontalDivider()
         }
     }
 
+    t.tasks.find { it.id == editingId }?.let { original ->
+        CheckQuestionEditor(original, close = { editingId = null }) { edited ->
+            update(t.copy(tasks = t.tasks.map { if (it.id == edited.id) edited else it }))
+            editingId = null
+        }
+    }
     if (adding) {
         CheckQuestionEditor(null, close = { adding = false }) { task ->
             update(t.copy(tasks = t.tasks + task))

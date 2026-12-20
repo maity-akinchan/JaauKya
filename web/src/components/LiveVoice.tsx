@@ -62,7 +62,7 @@ export function LiveVoice({ session, language, tripId, versionNumber, onStart }:
       const ticket = await response.json() as Ticket;
       if (closed) return;
       if (!ticket.token || !ticket.model) throw new Error("Unavailable");
-      socket = new WebSocket("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(ticket.token));
+      socket = new WebSocket("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=" + encodeURIComponent(ticket.token));
       socket.binaryType = "arraybuffer";
       const audio = context;
       const mic = audio.createMediaStreamSource(stream);

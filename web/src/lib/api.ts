@@ -311,14 +311,15 @@ export async function askConcern(
   question: string,
   language: VoiceLanguageCode | "hinglish",
   versionNumber?: number,
-  options?: { resetConversation?: boolean; signal?: AbortSignal }
+  options?: { resetConversation?: boolean; signal?: AbortSignal; allowTripEdits?: boolean }
 ): Promise<ConcernAnalysis> {
   const payload: {
     question: string;
     language: VoiceLanguageCode | "hinglish";
     versionNumber?: number;
     resetConversation?: boolean;
-  } = { question, language };
+    allowTripEdits?: boolean;
+  } = { question, language, allowTripEdits: options?.allowTripEdits };
   if (versionNumber !== undefined) {
     payload.versionNumber = versionNumber;
   }

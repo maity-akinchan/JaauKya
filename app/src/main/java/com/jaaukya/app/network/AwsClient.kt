@@ -115,6 +115,7 @@ private data class UpdateTripPayload(val expectedRevision: Int, val trip: Trip)
 
 @Serializable
 private data class AskRequestPayload(
+    val allowTripEdits: Boolean = false,
     val question: String,
     val language: String,
     val versionNumber: Int? = null,
@@ -853,13 +854,14 @@ class AwsGatewayClient(
         language: String = "en-IN",
         versionNumber: Int? = null,
         resetConversation: Boolean = false,
+        allowTripEdits: Boolean = false,
     ): Result<ConcernAnalysis> = runSafeCall("Unable to check right now, try again later") {
         val token = requireConfiguredToken()
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/trips/${trip.id}/ask")
             .addHeader("Authorization", "Bearer $token")
             .post(
-                json.encodeToString(AskRequestPayload(question, language, versionNumber, resetConversation))
+                json.encodeToString(AskRequestPayload(allowTripEdits, question, language, versionNumber, resetConversation))
                     .toRequestBody(jsonMedia),
             )
             .build()

@@ -86,6 +86,9 @@ internal fun SocialScreen(
     }
     var guideOpen by remember { mutableStateOf(false) }
     var taggedTrip by remember { mutableStateOf<Trip?>(null) }
+    var showTripPicker by rememberSaveable { mutableStateOf(false) }
+    var tripSearch by rememberSaveable { mutableStateOf("") }
+    var pendingTripQuestion by rememberSaveable { mutableStateOf("") }
     var guideLang by rememberSaveable { mutableStateOf(language.ifBlank { "en-IN" }) }
     var guideDraft by remember { mutableStateOf("") }
     var guideBusy by remember { mutableStateOf(false) }
@@ -428,6 +431,7 @@ internal fun SocialScreen(
 
                     when (matched) {
                         is TripMatchResult.ListTrips -> {
+                            showTripPicker = true
                             val names = trips.take(4).joinToString(", ") { it.title }
                             val reply = if (trips.isNotEmpty()) {
                                 "You have ${trips.size} trip${if (trips.size == 1) "" else "s"}: $names. Which one would you like to talk about?"
@@ -439,6 +443,7 @@ internal fun SocialScreen(
                             return
                         }
                         is TripMatchResult.Ambiguous -> {
+                            showTripPicker = true
                             val names = matched.matches.joinToString(" or ") { it.title }
                             val reply = "I found more than one match: $names. Which trip did you mean?"
                             guideTurns.add(Triple("amb-${newId()}", false, reply))
@@ -463,6 +468,8 @@ internal fun SocialScreen(
 
                     val targetTrip = activeTrip
                     if (targetTrip == null) {
+                        pendingTripQuestion = questionToAsk
+                        showTripPicker = true
                         val names = trips.take(3).joinToString(", ") { it.title }
                         val reply = if (trips.isNotEmpty()) {
                             "Which trip should I check? Say or tap $names."
@@ -477,7 +484,7 @@ internal fun SocialScreen(
                     val autoSelectedPrefix = if (matched is TripMatchResult.SelectTrip) "Checking ${targetTrip.title} — " else ""
                     guideBusy = true
                     guideJob = scope.launch {
-                        aws.askConcern(targetTrip, questionToAsk, guideLang)
+                        aws.askConcern(targetTrip, questionToAsk, guideLang, allowTripEdits = true)
                             .onSuccess { ans ->
                                 val reply = "$autoSelectedPrefix${ans.answerSummary}"
                                 guideTurns.add(Triple(newId(), false, reply))
@@ -590,16 +597,39 @@ internal fun SocialScreen(
                     } else {
                         DarkFilterPill("#trip · Select trip", false, { sendGuide("#trip") })
                     }
-                    trips.forEach { t ->
-                        if (t.id != currentTag?.id) {
-                            DarkFilterPill("#${t.title}", false, {
-                                taggedTrip = t
-                                val reply = "Got it — we're talking about ${t.title}. What would you like to check?"
-                                guideTurns.add(Triple(newId(), false, reply))
-                                guideVoice.speak(reply, guideLang)
-                            })
-                        }
+                    if (currentTag != null) {
+                        DarkFilterPill("Change trip", false, { showTripPicker = true })
                     }
+                }
+                if (showTripPicker) {
+                    AlertDialog(
+                        onDismissRequest = { showTripPicker = false },
+                        title = { Text("Choose a trip") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(tripSearch, { tripSearch = it }, singleLine = true,
+                                    label = { Text("Search trips") })
+                                Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                                    trips.filter { "${it.title} ${it.destination}".contains(tripSearch.trim(), ignoreCase = true) }
+                                        .forEach { trip ->
+                                            TextButton(onClick = {
+                                                taggedTrip = trip
+                                                showTripPicker = false
+                                                tripSearch = ""
+                                                guideDraft = pendingTripQuestion
+                                                pendingTripQuestion = ""
+                                                val reply = "Selected ${trip.title}."
+                                                guideTurns.add(Triple(newId(), false, reply))
+                                                guideVoice.speak(reply, guideLang)
+                                            }) { Text(trip.title.ifBlank { trip.destination }) }
+                                        }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showTripPicker = false }) { Text("Close") }
+                        },
+                    )
                 }
                 if (guideBusy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
                 LazyColumn(
@@ -923,6 +953,13 @@ internal fun SocialScreen(
                         existingTags = dmExistingTags,
                         onPickTag = { draft = it.take(1000) },
                     )
+                    if (room.kind == "group") {
+                        TextButton(onClick = {
+                            if (!draft.contains("@Safar Saathi", ignoreCase = true)) {
+                                draft = ("@Safar Saathi " + draft).take(1000)
+                            }
+                        }) { Text("@Safar Saathi") }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = {

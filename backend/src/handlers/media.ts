@@ -62,7 +62,7 @@ export function createMediaHandler(
         if (body.scope === "social" && !(await repo.canReadSocialRoom?.(body.targetId, auth.sub))) {
           throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Conversation access required.");
         }
-        const contentType = AllowedMediaMimeSchema.safeParse(body.contentType);
+        const contentType = AllowedMediaMimeSchema.safeParse(body.contentType.split(";")[0].trim().toLowerCase());
         if (!contentType.success) {
           throw new HttpError(
             400,

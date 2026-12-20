@@ -178,6 +178,29 @@ describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters &
     expect(turns[1].role).toBe("assistant");
   });
 
+  it("applies a private organiser command and keeps a parent proposal unchanged", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "owner", role: "OWNER" });
+    const { version } = projectFamilyVersion(trip, { recipientSub: "mum" });
+    await repo.putFamilyVersion(trip.id, version, {
+      tripId: trip.id, parentSub: "mum", recipientLabel: "Mum", latestVersion: version.number,
+      revoked: false, updatedAt: new Date().toISOString(),
+    });
+    const handler = createAssistantHandler(repo, {
+      askGrounded: async ({trip, question, language}) => matchConcernLocally(trip, question, language),
+    });
+    const ask = (sub: string, question: string) => handler(makeEvent({
+      method: "POST", path: `/v1/trips/${trip.id}/ask`, sub, pathParameters: { tripId: trip.id },
+      body: { question, allowTripEdits: true },
+    }));
+    expect(await ask("mum", "Set destination to Pune")).toMatchObject({ statusCode: 200 });
+    expect((await repo.getTrip(trip.id))?.destination).toBe(trip.destination);
+    expect(await ask("owner", "Set destination to Shimla")).toMatchObject({ statusCode: 200 });
+    expect((await repo.getTrip(trip.id))?.destination).toBe("Shimla");
+    expect((await repo.getFamilyVersion(trip.id, version.number))?.trip.destination).toBe(trip.destination);
+  });
+
   it("isolates proposal history, resets it and denies revoked snapshots before generation", async () => {
     const repo = new InMemoryJaauKyaRepository();
     const trip = createSampleManaliTrip();
