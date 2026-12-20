@@ -99,6 +99,7 @@ export function mapGeoPlaceItemToSpot(
     address: address.slice(0, 240),
     summary: summary.slice(0, 600),
     source: "amazon-location",
+    moderationStatus: "active",
     externalPlaceId: placeId,
     coordinates,
     averageRating: 0,

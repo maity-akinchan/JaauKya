@@ -3,10 +3,13 @@ import {
   askConcern,
   createAdminCuratedSpot,
   fetchAdminOverview,
+  fetchProposalHistory,
   fetchRegionSpots,
   fetchRemoteProfileStatus,
   loadDashboardData,
+  publishProposal,
   resolveAdminReport,
+  revokeProposal,
   submitContentReport,
   updateAdminUser,
   uploadPhoto,
@@ -357,6 +360,49 @@ describe("Strict Auth, No-Backend Fail-Closed, RBAC & Admin Client", () => {
       tags: ["heritage"],
     });
     expect(curated.spot.ratingCount).toBe(0);
+  });
+
+  it("publishes for a resolved recipient, loads version feedback, and revokes a specific version", async () => {
+    const session = {
+      idToken: "token",
+      accessToken: "access",
+      sub: "traveler",
+      email: "traveler@example.com",
+      name: "Traveler",
+      groups: ["traveler"],
+      role: "traveler",
+      expiresAt: 0,
+    } satisfies AuthSession;
+    const input = {
+      expectedRevision: 4,
+      recipient: "Mum",
+      recipientSub: "parent-1",
+      note: "",
+      promise: "",
+      names: false,
+      costs: false,
+    };
+    const version = { number: 2, recipient: input.recipient, feedback: [] };
+    const versionWithFeedback = { ...version, feedback: [{ text: "Looks good" }] };
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ version }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ versions: [versionWithFeedback] }))
+      .mockResolvedValueOnce(Response.json({ revoked: true, versionNumber: 2 }));
+    vi.stubGlobal("fetch", mockFetch);
+
+    await expect(publishProposal(session, "trip/1", input)).resolves.toEqual(version);
+    await expect(fetchProposalHistory(session, "trip/1")).resolves.toEqual([versionWithFeedback]);
+    await expect(revokeProposal(session, "trip/1", 2)).resolves.toBeUndefined();
+
+    const url = "https://api.example.com/v1/trips/trip%2F1/versions";
+    expect(mockFetch).toHaveBeenNthCalledWith(1, url, expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify(input),
+    }));
+    expect(mockFetch).toHaveBeenNthCalledWith(2, url, {
+      headers: { Authorization: "Bearer token" },
+    });
+    expect(mockFetch).toHaveBeenNthCalledWith(3, `${url}/2`, expect.objectContaining({ method: "DELETE" }));
   });
 
   it("validates image type/size before upload and omits versionNumber on preview ask", async () => {

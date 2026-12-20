@@ -496,7 +496,7 @@ export class JaauKyaStack extends cdk.Stack {
     });
     httpApi.addRoutes({
       path: "/v1/trips/{tripId}/versions",
-      methods: [apigwv2.HttpMethod.POST],
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
       integration: familyIntegration,
     });
     httpApi.addRoutes({

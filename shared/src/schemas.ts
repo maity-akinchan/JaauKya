@@ -53,7 +53,7 @@ export type Stop = z.infer<typeof StopSchema>;
 
 export const PriceSchema = z.object({
   label: z.string().min(1).max(120),
-  amount: z.number().int().nonnegative().nullable(),
+  amount: z.number().int().nonnegative().nullable().default(null),
   unit: z.enum(PRICE_UNITS).default("Per person"),
   date: z.string().default(""),
   link: z.string().default(""),
@@ -265,9 +265,10 @@ export const QuickUpdateRequestSchema = z.object({
 export type QuickUpdateRequest = z.infer<typeof QuickUpdateRequestSchema>;
 
 export const PublishVersionRequestSchema = z.object({
+  expectedRevision: z.number().int().positive(),
   recipient: z.string().min(1).max(80).default("Mum"),
   recipientEmail: z.string().email().optional(),
-  recipientSub: z.string().optional(),
+  recipientSub: z.string().min(1),
   note: z.string().max(400).default(""),
   promise: z.string().max(200).default(""),
   names: z.boolean().default(true),

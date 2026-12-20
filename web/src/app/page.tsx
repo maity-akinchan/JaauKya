@@ -186,7 +186,7 @@ function HomePageContent({
       )}
 
       {/* Role-aware primary section */}
-      {isParent ? (
+      {(isParent || proposals.length > 0) && (
         <section id="family-proposals" className="mt-6 scroll-mt-4">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-extrabold text-[#141923]">Shared with you</h2>
@@ -254,7 +254,8 @@ function HomePageContent({
             </div>
           )}
         </section>
-      ) : (
+      )}
+      {!isParent && (
         <section id="my-trips" className="mt-6 scroll-mt-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-extrabold text-[#141923]">My Trips</h2>

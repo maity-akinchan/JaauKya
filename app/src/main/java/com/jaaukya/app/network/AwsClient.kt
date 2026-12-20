@@ -61,6 +61,24 @@ private data class TripEnvelope(val trip: Trip)
 private data class ProposalsEnvelope(val proposals: List<InboxProposal> = emptyList())
 
 @Serializable
+private data class VersionsEnvelope(val versions: List<Version>)
+
+@Serializable
+private data class FeedbackEnvelope(val feedback: Feedback)
+
+@Serializable
+private data class PublishPayload(
+    val expectedRevision: Int,
+    val recipient: String,
+    val recipientSub: String,
+    val recipientEmail: String?,
+    val note: String,
+    val promise: String,
+    val names: Boolean,
+    val costs: Boolean,
+)
+
+@Serializable
 private data class UpdateTripPayload(val expectedRevision: Int, val trip: Trip)
 
 @Serializable
@@ -421,6 +439,60 @@ class AwsGatewayClient(
             json.decodeFromString<TripsEnvelope>(body).trips
         }
     }
+
+    private fun tripRequest(path: String, payload: String? = null, delete: Boolean = false): String {
+        val builder = Request.Builder()
+            .url("$apiBaseUrl/v1/trips/$path")
+            .addHeader("Authorization", "Bearer ${requireConfiguredToken()}")
+        if (payload != null) builder.post(payload.toRequestBody(jsonMedia))
+        if (delete) builder.delete()
+        return http.newCall(builder.build()).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn’t complete this request. Please retry.")
+            body
+        }
+    }
+
+    suspend fun fetchTrip(id: String): Result<Trip> = runSafeCall("Couldn’t refresh the trip.") {
+        json.decodeFromString<TripEnvelope>(tripRequest(id)).trip
+    }
+
+    suspend fun fetchFamilyVersions(id: String): Result<List<Version>> = runSafeCall("Couldn’t load history.") {
+        json.decodeFromString<VersionsEnvelope>(tripRequest("$id/versions")).versions
+    }
+
+    suspend fun fetchFamilyVersion(id: String, number: Int): Result<FamilyReview> = runSafeCall("Couldn’t open this deck.") {
+        json.decodeFromString<FamilyReview>(tripRequest("$id/versions/$number"))
+    }
+
+    suspend fun publishFamilyVersion(
+        trip: Trip, contact: CircleContact, note: String, promise: String, names: Boolean, costs: Boolean,
+    ): Result<Version> = runSafeCall("Couldn’t publish this deck.") {
+        require(trip.id.isNotBlank() && trip.revision > 0)
+        require(contact.status == "active" && !contact.contactSub.isNullOrBlank())
+        val payload = PublishPayload(
+            trip.revision, contact.displayName, contact.contactSub, contact.email?.takeIf { it.isNotBlank() },
+            note.trim(), promise.trim(), names, costs,
+        )
+        val response = tripRequest("${trip.id}/versions", json.encodeToString(payload))
+        json.decodeFromString<FamilyReview>(response).version
+    }
+
+    suspend fun revokeFamilyVersion(id: String, number: Int): Result<Unit> = runSafeCall("Couldn’t revoke access.") {
+        tripRequest("$id/versions/$number", delete = true)
+        Unit
+    }
+
+    suspend fun submitFamilyFeedback(id: String, number: Int, feedback: Feedback): Result<Feedback> =
+        runSafeCall("Couldn’t send feedback.") {
+            val payload = buildJsonObject {
+                put("item", feedback.item)
+                put("text", feedback.text)
+                put("action", feedback.action)
+            }
+            val response = tripRequest("$id/versions/$number/feedback", payload.toString())
+            json.decodeFromString<FeedbackEnvelope>(response).feedback
+        }
 
     suspend fun fetchFamilyInbox(): Result<List<InboxProposal>> =
         runSafeCall("Unable to fetch, try again later") {

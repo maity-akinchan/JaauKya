@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createSampleManaliTrip, type Feedback, type Trip, type Version } from "@jaaukya/shared";
 import {
   createAssistantHandler,
@@ -7,6 +7,7 @@ import {
   verifyGroundedAnalysis,
   type BedrockClientPort,
 } from "../handlers/assistant.js";
+import { InMemoryJaauKyaRepository } from "./in-memory-repo.js";
 import { createFamilyHandler } from "../handlers/family.js";
 import { createTripsHandler } from "../handlers/trips.js";
 import { createReminderDispatcher, createUpdatesHandler } from "../handlers/updates.js";
@@ -202,7 +203,12 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
   });
 
   it("enforces privacy boundary and immediate revocation for parent versions", async () => {
-    const repo = new InMemoryTripRepo();
+    const repo = new InMemoryJaauKyaRepository();
+    await repo.putCircleConnection({
+      ownerSub: "aanya-1", contactSub: "mum-1", connectionId: "mum",
+      displayName: "Mum", relation: "parent", role: "parent", status: "active",
+      createdAt: new Date().toISOString(),
+    });
     const events: string[] = [];
     const familyHandler = createFamilyHandler(repo, {
       publishFamilyEvent: async (subject) => {
@@ -221,7 +227,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
         sub: "aanya-1",
         groups: ["traveler"],
         name: "Aanya",
-        body: { recipient: "Mum", recipientSub: "mum-1", names: false, costs: true },
+        body: { expectedRevision: 1, recipient: "Mum", recipientSub: "mum-1", names: false, costs: true },
       })
     )) as APIGatewayProxyStructuredResultV2;
     expect(pubRes.statusCode).toBe(201);
@@ -409,5 +415,136 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     });
     expect(skipped.dispatched).toBe(false);
     expect(skipped.reason).toBe("already_updated");
+  });
+});
+
+describe("Family proposal access", () => {
+  async function setup() {
+    const repo = new InMemoryJaauKyaRepository();
+    const trip = createSampleManaliTrip();
+    const tripId = trip.id;
+    await repo.createTrip(trip, { tripId, userSub: "owner", role: "OWNER" });
+    for (const contactSub of ["one", "two", "pending"]) {
+      await repo.putCircleConnection({
+        ownerSub: "owner", contactSub, connectionId: contactSub,
+        displayName: "Parent", relation: "parent", role: "parent",
+        status: contactSub === "pending" ? "invited" : "active",
+        createdAt: new Date().toISOString(),
+      });
+    }
+    const publishFamilyEvent = vi.fn(async () => {});
+    const family = createFamilyHandler(repo, { publishFamilyEvent });
+    const askGrounded = vi.fn<BedrockClientPort["askGrounded"]>().mockRejectedValue(new Error("offline"));
+    const assistant = createAssistantHandler(repo, { askGrounded });
+
+    async function request(sub: string, method: string, route: string, body?: unknown) {
+      const versionNumber = route.match(/^versions\/(\d+)/)?.[1];
+      const event = mockEvent({
+        sub, method, body,
+        groups: [sub === "owner" || sub === "nonmember" ? "traveler" : "parent"],
+        path: route === "inbox" ? "/v1/family/trips" : `/v1/trips/${tripId}/${route}`,
+        pathParameters: versionNumber ? { tripId, versionNumber } : { tripId },
+      });
+      const handler = route === "ask" ? assistant : family;
+      const result = await handler(event) as APIGatewayProxyStructuredResultV2;
+      return { status: result.statusCode, data: JSON.parse(result.body!) };
+    }
+
+    async function publish(recipientSub: string) {
+      const result = await request("owner", "POST", "versions", {
+        recipient: "Parent", recipientSub, expectedRevision: 1, costs: false, names: false,
+      });
+      expect(result.status).toBe(201);
+      return result.data.version as Version;
+    }
+    return { repo, trip, publishFamilyEvent, askGrounded, request, publish };
+  }
+
+  it("requires a reviewed revision and an active connection before granting access", async () => {
+    const { repo, trip, request, publishFamilyEvent } = await setup();
+    const post = (body: unknown) => request("owner", "POST", "versions", body);
+    expect((await post({ recipientSub: "one" })).status).toBe(400);
+    expect((await post({ expectedRevision: 1 })).status).toBe(400);
+    for (const recipientSub of ["unknown", "pending"]) {
+      expect((await post({ recipientSub, expectedRevision: 1 })).status).toBe(403);
+    }
+    await repo.saveTripOptimistic(trip, 1);
+    expect((await post({ recipientSub: "one", expectedRevision: 1 })).status).toBe(409);
+    expect(await repo.listFamilyVersions(trip.id)).toEqual([]);
+    expect(repo.parents.size).toBe(0);
+    expect(publishFamilyEvent).not.toHaveBeenCalled();
+  });
+
+  it("does not echo hidden prices, names or withdrawn checks through the comparison", async () => {
+    const { repo, trip, request } = await setup();
+    const old = await request("owner", "POST", "versions", {
+      recipientSub: "one", expectedRevision: 1, costs: true, names: true,
+    });
+    expect(old.status).toBe(201);
+    const updated = { ...trip, tasks: trip.tasks.slice(1), destination: "Shimla" };
+    await repo.saveTripOptimistic(updated, 1);
+    const next = await request("owner", "POST", "versions", {
+      recipientSub: "one", expectedRevision: 2, costs: false, names: false,
+    });
+    expect(next.status).toBe(201);
+    const { data } = await request("one", "GET", "versions/2");
+    const diff = JSON.stringify(data.diffSincePrevious);
+    expect(diff).toContain("Shimla");
+    expect(diff).not.toMatch(/Target|Known share|Missing prices|Cost breakdown|₹|Travelers/);
+    expect(diff).not.toContain(trip.tasks[0].question);
+  });
+
+  it("isolates reads, feedback, diffs and assistant facts even with identical recipient labels", async () => {
+    const { request, publish, askGrounded, repo, trip } = await setup();
+    const first = await publish("one");
+    await publish("two");
+    await publish("one");
+    expect((await request("one", "GET", "versions/2")).status).toBe(404);
+    expect((await request("one", "POST", "versions/2/feedback", { text: "Hello" })).status).toBe(404);
+    expect((await repo.getFamilyVersion(trip.id, 2))?.feedback).toEqual([]);
+    expect((await request("two", "GET", "versions/2")).data.previousVersionNumber).toBeNull();
+    expect((await request("one", "GET", "versions/3")).data.previousVersionNumber).toBe(1);
+
+    const question = "What does the hotel cost?";
+    expect((await request("one", "POST", "ask", { question, versionNumber: 2 })).status).toBe(404);
+    const grant = await repo.getParentGrant(trip.id, "two");
+    grant!.latestVersion = 3;
+    expect((await request("two", "GET", "inbox")).data.proposals).toEqual([]);
+    expect((await request("two", "POST", "ask", { question })).status).toBe(404);
+    expect(askGrounded).not.toHaveBeenCalled();
+    for (const sub of ["one", "owner"]) {
+      expect((await request(sub, "POST", "ask", { question, versionNumber: 1 })).status).toBe(200);
+      expect(askGrounded).toHaveBeenLastCalledWith(expect.objectContaining({ trip: first.trip }));
+    }
+  });
+
+  it("preserves committed shares and feedback when SNS fails", async () => {
+    const { request, publish, publishFamilyEvent, repo, trip } = await setup();
+    publishFamilyEvent.mockRejectedValue(new Error("SNS unavailable"));
+    await publish("one");
+    const response = await request("one", "POST", "versions/1/feedback", { text: "Private question" });
+    expect(response.status).toBe(201);
+    expect((await repo.getFamilyVersion(trip.id, 1))?.feedback).toEqual([response.data.feedback]);
+    expect(publishFamilyEvent).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(publishFamilyEvent.mock.calls)).not.toContain("Private question");
+  });
+
+  it("limits history to members and keeps each recipient's latest active proposal after revocation", async () => {
+    const { request, publish } = await setup();
+    await publish("one");
+    await publish("two");
+    await publish("one");
+    expect((await request("owner", "DELETE", "versions/3")).status).toBe(200);
+    for (const sub of ["one", "nonmember"]) {
+      expect((await request(sub, "GET", "versions")).status).toBe(403);
+    }
+    const history = await request("owner", "GET", "versions");
+    expect(history.status).toBe(200);
+    expect(history.data.versions).toMatchObject([
+      { number: 1, revoked: false }, { number: 2, revoked: false }, { number: 3, revoked: true },
+    ]);
+    expect((await request("one", "GET", "versions/3")).status).toBe(404);
+    expect((await request("one", "GET", "inbox")).data.proposals).toMatchObject([{ latestVersion: 1 }]);
+    expect((await request("two", "GET", "inbox")).data.proposals).toMatchObject([{ latestVersion: 2 }]);
   });
 });

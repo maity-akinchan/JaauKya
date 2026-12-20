@@ -4,7 +4,9 @@
 
 **Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 15 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
 
-> **Honest-by-design guarantee:** Jaau Kya? never fabricates bookings or fares, never shows misleading "safety scores," never makes unreliable weather forecasts, and surfaces calm, consumer-friendly error messages with zero technical jargon in user-facing UIs.
+Trip details come from travelers and their sources. Quotes can change. Review outstanding checks before making decisions about weather, access or bookings.
+
+[Family review workflow](docs/family-review.md) · [App icons](docs/brand/README.md) · [36 landmark illustrations](docs/region-art-gallery.jpg)
 
 ---
 

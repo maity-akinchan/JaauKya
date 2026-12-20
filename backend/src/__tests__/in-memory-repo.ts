@@ -119,7 +119,11 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     if (target) target.revoked = true;
     if (parentSub) {
       const grant = this.parents.get(`${tripId}#${parentSub}`);
-      if (grant) grant.revoked = true;
+      if (grant) {
+        const latest = list.filter((v) => !v.revoked && v.recipientSub === parentSub).at(-1);
+        grant.revoked = !latest;
+        if (latest) grant.latestVersion = latest.number;
+      }
     }
   }
 

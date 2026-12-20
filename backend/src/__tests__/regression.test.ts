@@ -530,6 +530,11 @@ describe("Jaau Kya? Backend Boundary & Regression Probes", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(createRes.statusCode).toBe(201);
 
+    await repo.putCircleConnection({
+      ownerSub: "trav-empty-jwt", contactSub: "parent-empty-jwt", connectionId: "mum",
+      displayName: "Mum", relation: "parent", role: "parent", status: "active",
+      createdAt: new Date().toISOString(),
+    });
     const pubRes = (await familyHandler(
       mockEvent({
         method: "POST",
@@ -540,6 +545,7 @@ describe("Jaau Kya? Backend Boundary & Regression Probes", () => {
         body: {
           recipient: "Mum",
           recipientSub: "parent-empty-jwt",
+          expectedRevision: 1,
           names: true,
           costs: false,
         },

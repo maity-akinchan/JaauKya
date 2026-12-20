@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
@@ -8,6 +9,7 @@ import {
   QueryCommand,
   ScanCommand,
   TransactWriteCommand,
+  TransactGetCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
@@ -196,6 +198,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
       new GetCommand({
         TableName: this.tableName,
         Key: { PK: `TRIP#${tripId}`, SK: "META" },
+        ConsistentRead: true,
       })
     );
     return (res.Item?.data as Trip | undefined) ?? null;
@@ -228,29 +231,32 @@ export class DynamoTripRepository implements FullRepositoryPort {
         },
       })
     );
-    return (res.Items ?? [])
-      .map((item) => item.grant as ParentGrant)
-      .filter((g) => g && !g.revoked);
+    const grants = await Promise.all((res.Items ?? []).map((item) =>
+      this.getParentGrant(String(item.tripId), parentSub)
+    ));
+    return grants.filter((grant): grant is ParentGrant => !!grant && !grant.revoked);
+  }
+
+  // A deleted trip may still have historical records. Never authorize access
+  // from a dangling membership or parent grant, even during index propagation.
+  private async readActiveGrant<T>(tripId: string, sk: string): Promise<T | null> {
+    const PK = `TRIP#${tripId}`;
+    const response = await this.doc.send(new TransactGetCommand({
+      TransactItems: [
+        { Get: { TableName: this.tableName, Key: { PK, SK: "META" }, ProjectionExpression: "revision" } },
+        { Get: { TableName: this.tableName, Key: { PK, SK: sk } } },
+      ],
+    }));
+    if (!response.Responses?.[0]?.Item?.revision) return null;
+    return (response.Responses[1]?.Item?.grant as T | undefined) ?? null;
   }
 
   async getMemberGrant(tripId: string, userSub: string): Promise<MemberGrant | null> {
-    const res = await this.doc.send(
-      new GetCommand({
-        TableName: this.tableName,
-        Key: { PK: `TRIP#${tripId}`, SK: `MEMBER#${userSub}` },
-      })
-    );
-    return (res.Item?.grant as MemberGrant | undefined) ?? null;
+    return this.readActiveGrant(tripId, `MEMBER#${userSub}`);
   }
 
   async getParentGrant(tripId: string, parentSub: string): Promise<ParentGrant | null> {
-    const res = await this.doc.send(
-      new GetCommand({
-        TableName: this.tableName,
-        Key: { PK: `TRIP#${tripId}`, SK: `PARENT#${parentSub}` },
-      })
-    );
-    return (res.Item?.grant as ParentGrant | undefined) ?? null;
+    return this.readActiveGrant(tripId, `PARENT#${parentSub}`);
   }
 
   async createTrip(trip: Trip, owner: MemberGrant): Promise<Trip> {
@@ -327,9 +333,10 @@ export class DynamoTripRepository implements FullRepositoryPort {
 
   async deleteTrip(tripId: string): Promise<void> {
     await this.doc.send(
-      new DeleteCommand({
+      // Reserve the ID so new trips cannot inherit old access grants.
+      new PutCommand({
         TableName: this.tableName,
-        Key: { PK: `TRIP#${tripId}`, SK: "META" },
+        Item: { PK: `TRIP#${tripId}`, SK: "META", entityType: "DELETED_TRIP" },
       })
     );
   }
@@ -357,6 +364,14 @@ export class DynamoTripRepository implements FullRepositoryPort {
     parentGrant?: ParentGrant
   ): Promise<void> {
     const items: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]> = [
+      {
+        ConditionCheck: {
+          TableName: this.tableName,
+          Key: { PK: `TRIP#${tripId}`, SK: "META" },
+          ConditionExpression: "revision = :reviewed",
+          ExpressionAttributeValues: { ":reviewed": version.trip.revision },
+        },
+      },
       {
         Put: {
           TableName: this.tableName,
@@ -387,7 +402,16 @@ export class DynamoTripRepository implements FullRepositoryPort {
         },
       });
     }
-    await this.doc.send(new TransactWriteCommand({ TransactItems: items }));
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: items }));
+    } catch (err) {
+      const failure = err as { name?: string; CancellationReasons?: Array<{ Code?: string }> };
+      if (failure.name === "TransactionCanceledException" &&
+          failure.CancellationReasons?.some((reason) => reason.Code === "ConditionalCheckFailed" || reason.Code === "TransactionConflict")) {
+        throw new HttpError(409, "REVISION_CONFLICT", "The trip or proposal changed. Review the latest plan and try again.");
+      }
+      throw err;
+    }
   }
 
   async getFamilyVersion(tripId: string, versionNumber: number): Promise<Version | null> {
@@ -395,44 +419,45 @@ export class DynamoTripRepository implements FullRepositoryPort {
       new GetCommand({
         TableName: this.tableName,
         Key: { PK: `TRIP#${tripId}`, SK: `VERSION#${padVersion(versionNumber)}` },
+        ConsistentRead: true,
       })
     );
     return (res.Item?.version as Version | undefined) ?? null;
   }
 
   async listFamilyVersions(tripId: string): Promise<Version[]> {
-    const res = await this.doc.send(
-      new QueryCommand({
+    const versions: Version[] = [];
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page = await this.doc.send(new QueryCommand({
         TableName: this.tableName,
         KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-        ExpressionAttributeValues: {
-          ":pk": `TRIP#${tripId}`,
-          ":prefix": "VERSION#",
-        },
-      })
-    );
-    return (res.Items ?? []).map((i) => i.version as Version);
+        ExpressionAttributeValues: { ":pk": `TRIP#${tripId}`, ":prefix": "VERSION#" },
+        ConsistentRead: true,
+        ExclusiveStartKey: cursor,
+      }));
+      versions.push(...(page.Items ?? []).map((item) => item.version as Version));
+      cursor = page.LastEvaluatedKey;
+    } while (cursor);
+    return versions;
   }
 
   async appendFeedback(tripId: string, versionNumber: number, feedback: Feedback): Promise<void> {
-    const existing = await this.getFamilyVersion(tripId, versionNumber);
-    if (!existing) throw new HttpError(404, "VERSION_NOT_FOUND", "Family version not found.");
-    if (existing.revoked) {
-      throw new HttpError(403, "VERSION_REVOKED", "This shared proposal has been revoked.");
-    }
-    const updated: Version = {
-      ...existing,
-      feedback: [...existing.feedback, feedback],
-    };
-    await this.doc.send(
-      new UpdateCommand({
+    try {
+      await this.doc.send(new UpdateCommand({
         TableName: this.tableName,
         Key: { PK: `TRIP#${tripId}`, SK: `VERSION#${padVersion(versionNumber)}` },
-        UpdateExpression: "SET version = :v",
-        ConditionExpression: "version.revoked = :false",
-        ExpressionAttributeValues: { ":v": updated, ":false": false },
-      })
-    );
+        UpdateExpression: "SET #v.#f = list_append(#v.#f, :feedback)",
+        ConditionExpression: "#v.revoked = :false",
+        ExpressionAttributeNames: { "#v": "version", "#f": "feedback" },
+        ExpressionAttributeValues: { ":feedback": [feedback], ":false": false },
+      }));
+    } catch (err) {
+      if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+        throw new HttpError(409, "PROPOSAL_UNAVAILABLE", "This proposal is no longer open for feedback.");
+      }
+      throw err;
+    }
   }
 
   async revokeFamilyVersion(
@@ -440,34 +465,56 @@ export class DynamoTripRepository implements FullRepositoryPort {
     versionNumber: number,
     parentSub?: string
   ): Promise<void> {
-    const existing = await this.getFamilyVersion(tripId, versionNumber);
-    if (!existing) throw new HttpError(404, "VERSION_NOT_FOUND", "Family version not found.");
-    await this.doc.send(
-      new UpdateCommand({
-        TableName: this.tableName,
-        Key: { PK: `TRIP#${tripId}`, SK: `VERSION#${padVersion(versionNumber)}` },
-        UpdateExpression: "SET version.revoked = :true",
-        ExpressionAttributeValues: { ":true": true },
-      })
-    );
+    const items: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]> = [
+      {
+        Update: {
+          TableName: this.tableName,
+          Key: { PK: `TRIP#${tripId}`, SK: `VERSION#${padVersion(versionNumber)}` },
+          UpdateExpression: "SET #v.revoked = :true",
+          ConditionExpression: "attribute_exists(#v)",
+          ExpressionAttributeNames: { "#v": "version" },
+          ExpressionAttributeValues: { ":true": true },
+        },
+      },
+    ];
     if (parentSub) {
       const grant = await this.getParentGrant(tripId, parentSub);
-      if (grant) {
-        await this.doc.send(
-          new PutCommand({
+      if (grant && !grant.revoked) {
+        // Serialize changes to this recipient's inbox, including withdrawal of an
+        // older version that might concurrently be selected as the fallback.
+        const latest = grant.latestVersion === versionNumber
+          ? (await this.listFamilyVersions(tripId)).filter((v) =>
+              v.recipientSub === parentSub && !v.revoked && v.number < versionNumber
+            ).pop()
+          : undefined;
+        const next = grant.latestVersion !== versionNumber ? grant : {
+          ...grant,
+          latestVersion: latest?.number ?? versionNumber,
+          recipientLabel: latest?.recipient ?? grant.recipientLabel,
+          revoked: !latest,
+        };
+        items.push({
+          Update: {
             TableName: this.tableName,
-            Item: {
-              PK: `TRIP#${tripId}`,
-              SK: `PARENT#${parentSub}`,
-              GSI1PK: `USER#${parentSub}`,
-              GSI1SK: `PARENT_TRIP#${tripId}`,
-              entityType: "PARENT_GRANT",
-              tripId,
-              grant: { ...grant, revoked: true, updatedAt: new Date().toISOString() },
+            Key: { PK: `TRIP#${tripId}`, SK: `PARENT#${parentSub}` },
+            UpdateExpression: "SET #g = :next",
+            ConditionExpression: "#g = :previous",
+            ExpressionAttributeNames: { "#g": "grant" },
+            ExpressionAttributeValues: {
+              ":previous": grant,
+              ":next": { ...next, updatedAt: new Date().toISOString(), mutationId: crypto.randomUUID() },
             },
-          })
-        );
+          },
+        });
       }
+    }
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: items }));
+    } catch (err) {
+      if ((err as { name?: string }).name === "TransactionCanceledException") {
+        throw new HttpError(409, "PROPOSAL_CONFLICT", "Sharing changed. Refresh and try again.");
+      }
+      throw err;
     }
   }
 
@@ -583,6 +630,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
   async listCircleConnections(ownerSub: string): Promise<CircleConnection[]> {
     const res = await this.doc.send(
       new QueryCommand({
+        ConsistentRead: true,
         TableName: this.tableName,
         KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
         ExpressionAttributeValues: {

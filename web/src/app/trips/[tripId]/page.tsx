@@ -31,6 +31,7 @@ import {
   Users,
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
+import { FamilyProposals } from "@/components/FamilyProposals";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import type { AuthSession } from "@/lib/auth";
 import {
@@ -84,13 +85,38 @@ function wrapTripAsPreviewVersion(trip: Trip): ProposalDetailResponse {
   };
 }
 
-function TripDetailContent({ session }: { session: AuthSession }) {
+function TripDetailRoute({ session }: { session: AuthSession }) {
   const params = useParams<{ tripId: string }>();
   const search = useSearchParams();
   const tripId = params.tripId;
   const isPreviewMode = search.get("mode") === "preview" || !search.get("v");
+  const isSharedSnapshot = search.get("mode") === "shared" && !isPreviewMode;
   const versionNum = Number(search.get("v") ?? "1");
+  return (
+    <TripDetailContent
+      key={`${tripId}:${isPreviewMode}:${isSharedSnapshot}:${versionNum}`}
+      session={session}
+      tripId={tripId}
+      isPreviewMode={isPreviewMode}
+      isSharedSnapshot={isSharedSnapshot}
+      versionNum={versionNum}
+    />
+  );
+}
 
+function TripDetailContent({
+  session,
+  tripId,
+  isPreviewMode,
+  isSharedSnapshot,
+  versionNum,
+}: {
+  session: AuthSession;
+  tripId: string;
+  isPreviewMode: boolean;
+  isSharedSnapshot: boolean;
+  versionNum: number;
+}) {
   const [data, setData] = useState<ProposalDetailResponse | null>(null);
   const [loadError, setLoadError] = useState("");
   const [slide, setSlide] = useState(0);
@@ -108,7 +134,13 @@ function TripDetailContent({ session }: { session: AuthSession }) {
   const voiceRef = useRef<LiveVoiceController | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    setData(null);
     setLoadError("");
+    setSlide(0);
+    setAnalysis(null);
+    setFeedbackError("");
+    setSentBanner("");
 
     const loader = isPreviewMode
       ? fetchTripPlanForPreview(session, tripId).then(wrapTripAsPreviewVersion)
@@ -116,12 +148,14 @@ function TripDetailContent({ session }: { session: AuthSession }) {
 
     loader
       .then((res) => {
+        if (cancelled) return;
         setData(res);
         setFeedbackLog(res.version.feedback);
       })
       .catch((err) => {
-        setLoadError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+        if (!cancelled) setLoadError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
       });
+    return () => { cancelled = true; };
   }, [session, tripId, versionNum, isPreviewMode]);
 
   useEffect(() => {
@@ -228,9 +262,12 @@ function TripDetailContent({ session }: { session: AuthSession }) {
   const { version, previousVersionNumber, diffSincePrevious, updates } = data;
   const trip = version.trip;
   const plan = activePlan(trip);
-  const cost = calculateCost(trip);
+  const cost = version.costs ? calculateCost(trip) : null;
+  const slideTitles = version.costs ? SLIDE_TITLES : SLIDE_TITLES.filter((title) => title !== "Quotes");
+  const activeSlide = slideTitles[slide];
   const answeredCount = trip.tasks.filter((t) => t.frozenStatus === "Answered").length;
   const region = trip.regionCode ? getRegionByCode(trip.regionCode) : undefined;
+  const canSendFeedback = !isPreviewMode && !isSharedSnapshot && !version.revoked;
 
   return (
     <main id="main-content" className="mx-auto min-h-dvh max-w-lg bg-[#FAF8F5] pb-16">
@@ -254,8 +291,8 @@ function TripDetailContent({ session }: { session: AuthSession }) {
         )}
         <div className="absolute inset-x-4 top-4 flex items-center justify-between">
           <Link
-            href="/"
-            aria-label="Back to home"
+            href={isSharedSnapshot ? `/trips/${encodeURIComponent(tripId)}?mode=preview#family-proposals-title` : "/"}
+            aria-label={isSharedSnapshot ? "Back to proposal history" : "Back to home"}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-[#141923] shadow-sm"
           >
             <ArrowLeft className="h-5 w-5" aria-hidden="true" />
@@ -275,6 +312,17 @@ function TripDetailContent({ session }: { session: AuthSession }) {
           </p>
         </div>
 
+        {isPreviewMode && (
+          <FamilyProposals
+            session={session}
+            trip={trip}
+            refreshTrip={async () => {
+              const latest = await fetchTripPlanForPreview(session, tripId);
+              setData(wrapTripAsPreviewVersion(latest));
+            }}
+          />
+        )}
+
         {/* Two side-by-side compact cards */}
         <div className="mt-5 grid grid-cols-2 gap-3">
           <div className="rounded-[22px] bg-[#EAF4F4] p-4">
@@ -289,7 +337,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
           <div className="rounded-[22px] bg-[#FFF4EA] p-4">
             <p className="text-xs font-semibold text-[#6B7280]">Trip snapshot</p>
             <p className="mt-1 text-2xl font-extrabold text-[#141923]">
-              {cost.shares[0] ? formatMoney(cost.shares[0]) : "Pending"}
+              {cost ? (cost.shares[0] ? formatMoney(cost.shares[0]) : "Pending") : "Costs hidden"}
             </p>
             <p className="mt-1 text-xs text-[#6B7280]">
               {answeredCount}/{trip.tasks.length} checks answered
@@ -318,7 +366,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
 
         {/* Slide navigation pills */}
         <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
-          {SLIDE_TITLES.map((label, idx) => (
+          {slideTitles.map((label, idx) => (
             <button
               key={label}
               type="button"
@@ -336,10 +384,10 @@ function TripDetailContent({ session }: { session: AuthSession }) {
 
         {/* Active Slide Card */}
         <div className="mt-3 rounded-[28px] bg-white p-5 shadow-xs">
-          {slide === 0 && (
+          {activeSlide === "Why" && (
             <div>
               <p className="text-xs font-bold uppercase text-[#EE7A44]">Why we want to go</p>
-              <p className="mt-2 text-lg font-bold text-[#141923]">{version.note || trip.reason}</p>
+              <p className="mt-2 text-lg font-bold text-[#141923]">{version.note || "No message was included."}</p>
               {version.promise && (
                 <p className="mt-4 rounded-2xl bg-[#EAF6F0] p-3.5 text-sm text-[#141923]">
                   <strong className="font-bold">Update plan:</strong> {version.promise}
@@ -348,7 +396,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {slide === 1 && (
+          {activeSlide === "Group" && (
             <div>
               <p className="text-xs font-bold uppercase text-[#EE7A44]">Who’s coming</p>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -365,7 +413,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {slide === 2 && (
+          {activeSlide === "Plan" && (
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase text-[#EE7A44]">Itinerary & backup</p>
               <div className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -395,7 +443,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {slide === 3 && (
+          {activeSlide === "Quotes" && cost && (
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase text-[#EE7A44]">Quoted expenses</p>
               <p className="text-2xl font-extrabold text-[#141923]">
@@ -419,7 +467,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {slide === 4 && (
+          {activeSlide === "Checks" && (
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase text-[#EE7A44]">
                 Group checklist ({answeredCount} of {trip.tasks.length} answered)
@@ -452,7 +500,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {slide === 5 && (
+          {activeSlide === "Updates" && (
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase text-[#EE7A44]">Recent updates</p>
               {updates.length === 0 ? (
@@ -481,12 +529,12 @@ function TripDetailContent({ session }: { session: AuthSession }) {
               <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Prev
             </button>
             <span className="text-xs font-semibold text-[#6B7280]">
-              {slide + 1} / {SLIDE_TITLES.length}
+              {slide + 1} / {slideTitles.length}
             </span>
             <button
               type="button"
-              disabled={slide === SLIDE_TITLES.length - 1}
-              onClick={() => setSlide((s) => Math.min(SLIDE_TITLES.length - 1, s + 1))}
+              disabled={slide === slideTitles.length - 1}
+              onClick={() => setSlide((s) => Math.min(slideTitles.length - 1, s + 1))}
               className="inline-flex items-center gap-1 rounded-full bg-[#141923] px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
             >
               Next <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -496,7 +544,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
 
         {/* Multilingual Voice + Grounded Q&A */}
         <section className="mt-5 rounded-[28px] bg-white p-5 shadow-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />
               <h2 className="text-base font-extrabold text-[#141923]">Ask about this plan</h2>
@@ -543,9 +591,9 @@ function TripDetailContent({ session }: { session: AuthSession }) {
                   ? "হোটেলে হিটার আছে কি?"
                   : lang === "hi-IN"
                     ? "Hotel mein heater hai kya?"
-                    : "Ask about stay, bus, budget…"
+                    : version.costs ? "Ask about stay, bus, budget…" : "Ask about the stay or itinerary…"
               }
-              className="flex-1 rounded-full bg-[#F1F3F5] px-4 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
+              className="min-w-0 flex-1 rounded-full bg-[#F1F3F5] px-4 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
             />
             <button
               type="button"
@@ -618,7 +666,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
                 </div>
               )}
 
-              {!isPreviewMode && analysis.suggestedChecklistTask && (
+              {canSendFeedback && analysis.suggestedChecklistTask && (
                 <button
                   type="button"
                   onClick={() =>
@@ -636,7 +684,7 @@ function TripDetailContent({ session }: { session: AuthSession }) {
             </div>
           )}
 
-          {!isPreviewMode && (
+          {canSendFeedback && (
             <>
               <div className="mt-4 flex gap-2 border-t border-[#F3F4F6] pt-4">
                 <button
@@ -718,7 +766,7 @@ export default function TripDetailPage() {
             </main>
           }
         >
-          <TripDetailContent session={session} />
+          <TripDetailRoute session={session} />
         </Suspense>
       )}
     </AuthGate>

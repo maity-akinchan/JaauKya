@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.ui.*
+import com.jaaukya.app.network.ConsumerApiException
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -53,9 +54,9 @@ private fun Context.shareNote(text: String) {
     }
 }
 
-private fun Version.summaryText(): String = buildString {
+private fun Version.summaryText(draft: Boolean): String = buildString {
     val p = trip.plan
-    appendLine("Jaau Kya? · ${trip.title} (v$number)")
+    appendLine("Jaau Kya? · ${trip.title} (${if (draft) "draft" else "v$number"})")
     appendLine("${trip.origin} → ${trip.destination} · ${trip.dates}")
     if (note.isNotBlank()) appendLine(note)
     appendLine("\nGroup: ${trip.people.joinToString { it.name }}")
@@ -73,35 +74,34 @@ fun Family(
     aws: AwsGatewayClient,
     update: (Trip) -> Unit,
     openFirstDeckOnStart: Boolean = false,
+    circle: List<CircleContact> = emptyList(),
+    onReload: (Trip) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var editing by rememberSaveable(t.id) { mutableStateOf(false) }
-    var selected by rememberSaveable(t.id) {
-        mutableStateOf<Int?>(if (openFirstDeckOnStart) t.versions.lastOrNull { !it.revoked }?.number else null)
+    var preview by remember(t.id) {
+        mutableStateOf(if (openFirstDeckOnStart) t.publish(note = "").versions.last() else null)
     }
+    var selected by remember(t.id) { mutableStateOf<FamilyReview?>(null) }
     var forwarding by remember(t.id) { mutableStateOf<Feedback?>(null) }
     var checkIn by rememberSaveable(t.id) { mutableStateOf(false) }
-    val versions = t.versions.filterNot { it.revoked }.asReversed()
+    var versions by remember(t.id) { mutableStateOf(emptyList<Version>()) }
+    var revoking by remember(t.id) { mutableStateOf<Version?>(null) }
+    var busy by remember(t.id) { mutableStateOf(false) }
+    var notice by remember(t.id) { mutableStateOf("") }
+    val contacts = circle.filter { it.status == "active" && !it.contactSub.isNullOrBlank() }
 
-    // Ensure demo deck opens seamlessly when requested by screenshot tests
-    LaunchedEffect(openFirstDeckOnStart) {
-        if (openFirstDeckOnStart && selected == null) {
-            val next = if (versions.isEmpty()) {
-                val created = t.publish(
-                    recipient = "Mum",
-                    note = t.reason,
-                    names = true,
-                    costs = true,
-                    promise = "We’ll message right after check-in and before boarding.",
-                )
-                update(created)
-                created.versions.last().number
-            } else {
-                versions.first().number
-            }
-            selected = next
-        }
+    suspend fun refresh() {
+        busy = true
+        notice = ""
+        aws.fetchFamilyVersions(t.id)
+            .onSuccess { versions = it.sortedByDescending { v -> v.number } }
+            .onFailure { notice = it.message ?: "Couldn’t load history." }
+        busy = false
+    }
+    LaunchedEffect(t.id) {
+        if (t.revision > 0 && aws.isConfigured) refresh()
     }
 
     // Hero Show My Family Card
@@ -120,36 +120,52 @@ fun Family(
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CoralPillButton(
-                text = "Preview deck",
-                leadingIcon = Icons.Rounded.AutoAwesome,
-                onClick = {
-                    if (versions.isEmpty()) {
-                        val next = t.publish(
-                            recipient = "Mum",
-                            note = t.reason,
-                            names = true,
-                            costs = true,
-                            promise = "We’ll message after check-in and before boarding.",
-                        )
-                        update(next)
-                        selected = next.versions.last().number
-                    } else {
-                        selected = versions.first().number
-                    }
-                },
+                text = "Preview draft",
+                onClick = { preview = t.publish(note = "").versions.last() },
                 modifier = Modifier.weight(1f),
             )
             CoralPillButton(
-                text = "Customize",
+                text = "Publish…",
                 onClick = { editing = true },
                 soft = true,
             )
         }
     }
 
-    // Published Versions
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Published decks", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        TextButton(enabled = !busy, onClick = { scope.launch { refresh() } }) { Text("Refresh feedback") }
+    }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (notice.isNotBlank()) Text(notice)
+    else if (!busy && versions.isEmpty()) Text("No decks published yet.", color = JaauKyaColors.Muted)
+
+    revoking?.let { deck ->
+        AlertDialog(
+            onDismissRequest = { revoking = null },
+            title = { Text("Revoke v${deck.number} for ${deck.recipient}?") },
+            text = { Text("They’ll lose access to this version in the app. Copies shared elsewhere will remain.") },
+            dismissButton = { TextButton({ revoking = null }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    revoking = null
+                    busy = true
+                    scope.launch {
+                        aws.revokeFamilyVersion(t.id, deck.number)
+                            .onSuccess {
+                                versions = versions.map { if (it.number == deck.number) it.copy(revoked = true) else it }
+                                notice = "Revoked v${deck.number}."
+                            }
+                            .onFailure { notice = it.message ?: "Couldn’t revoke access." }
+                        busy = false
+                    }
+                }) { Text("Revoke") }
+            },
+        )
+    }
+
     versions.forEach { version ->
-        Panel(onClick = { selected = version.number }) {
+        Panel() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(
@@ -165,11 +181,26 @@ fun Family(
                     }
                     Text(version.date, color = JaauKyaColors.Muted, fontSize = 12.sp)
                 }
-                CoralPillButton(text = "Open deck", onClick = { selected = version.number }, soft = true)
+                if (version.revoked) Text("Revoked")
+                else TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        aws.fetchFamilyVersion(t.id, version.number)
+                            .onSuccess { review ->
+                                versions = versions.map { if (it.number == version.number) review.version else it }
+                                if (!review.version.revoked) selected = review
+                            }
+                            .onFailure { notice = it.message ?: "Couldn’t open this deck." }
+                        busy = false
+                    }
+                }) { Text("Open deck") }
+            }
+            if (!version.revoked) {
+                TextButton(enabled = !busy, onClick = { revoking = version }) { Text("Revoke access") }
             }
             version.feedback.forEach { response ->
                 HorizontalDivider(Modifier.padding(vertical = 10.dp), color = JaauKyaColors.Divider)
-                Text("${response.action} · ${response.item}", color = JaauKyaColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(response.authorName, response.action, response.item).joinToString(" · "), color = JaauKyaColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(response.text, color = JaauKyaColors.Charcoal, fontSize = 14.sp)
                 if (response.action == "Ask" || response.action == "Change") {
                     TextButton({ forwarding = response }) {
@@ -211,22 +242,64 @@ fun Family(
 
     // Dialog: Create Family Deck Version
     if (editing) {
-        var who by rememberSaveable { mutableStateOf(versions.firstOrNull()?.recipient ?: "Mum") }
-        var note by rememberSaveable { mutableStateOf(t.reason) }
-        var promise by rememberSaveable { mutableStateOf("We’ll message after check-in and before boarding.") }
+        var contactId by rememberSaveable { mutableStateOf<String?>(null) }
+        val contact = contacts.find { it.connectionId == contactId }
+        var note by rememberSaveable { mutableStateOf("") }
+        var promise by rememberSaveable { mutableStateOf("") }
         var names by rememberSaveable { mutableStateOf(true) }
         var costs by rememberSaveable { mutableStateOf(true) }
-        Editor("Family deck", { editing = false }, {
-            val next = t.publish(who.trim().ifBlank { "Family" }, note.trim(), names, costs, promise.trim())
-            update(next)
-            selected = next.versions.last().number
-            editing = false
-        }, confirmLabel = "Create deck") {
-            FamilyField("For", who) { who = it }
-            FamilyField("Personal note", note) { note = it }
-            FamilyField("When will you message?", promise) { promise = it }
+        var error by remember { mutableStateOf("") }
+        var publishing by remember { mutableStateOf(false) }
+        val revision = rememberSaveable(t.id) { t.revision }
+        Editor("Publish to family", { if (!publishing) editing = false }, {
+            when {
+                busy || publishing -> Unit
+                contact == null -> error = "Choose a linked contact first."
+                revision != t.revision -> error = "Plan changed. Close and review it before publishing."
+                else -> {
+                    publishing = true
+                    busy = true
+                    scope.launch {
+                        aws.publishFamilyVersion(t, contact, note, promise, names, costs)
+                            .onSuccess { deck ->
+                                versions = listOf(deck) + versions.filterNot { it.number == deck.number }
+                                editing = false
+                                notice = "Published v${deck.number} for ${deck.recipient}."
+                            }
+                            .onFailure { err ->
+                                if ((err as? ConsumerApiException)?.statusCode == 409) {
+                                    editing = false
+                                    refresh()
+                                    aws.fetchTrip(t.id)
+                                        .onSuccess {
+                                            onReload(it)
+                                            notice = "Not published. Review the refreshed plan before sharing again."
+                                        }
+                                        .onFailure { notice = "Not published. Reopen the latest trip before sharing." }
+                                } else error = err.message ?: "Couldn’t publish."
+                            }
+                        publishing = false
+                        busy = false
+                    }
+                }
+            }
+        }, confirmLabel = if (publishing) "Publishing…" else "Publish") {
+            if (contacts.isEmpty()) Text("Add a registered family member by email in Profile → Family & Friends to publish.")
+            contacts.forEach { person ->
+                FilterChip(
+                    selected = person == contact,
+                    onClick = { if (!publishing) contactId = person.connectionId },
+                    label = { Text(listOfNotNull(person.displayName, person.email).joinToString(" · ")) },
+                )
+            }
+            FamilyField("Personal note", note) { note = it.take(400) }
+            FamilyField("When will you message?", promise) { promise = it.take(200) }
             FamilyToggle("Include consented names", names) { names = it }
             FamilyToggle("Include quotes & answers", costs) { costs = it }
+            TextButton(enabled = !publishing, onClick = {
+                preview = t.publish(contact?.displayName ?: "Family", note.trim(), names, costs, promise.trim()).versions.last()
+            }) { Text("Preview draft") }
+            if (error.isNotBlank()) Text(error, color = JaauKyaColors.CoralDeep)
         }
     }
 
@@ -301,20 +374,15 @@ fun Family(
     }
 
     // Full-screen Swipeable Family Deck Dialog
-    versions.find { it.number == selected }?.let { version ->
-        val previous = versions.firstOrNull { it.number < version.number && it.recipient == version.recipient }
+    val review = preview?.let { FamilyReview(it) } ?: selected
+    if (review != null) {
         FamilySwipeDeckDialog(
-            version = version,
-            previous = previous,
+            review = review,
             aws = aws,
-            onClose = { selected = null },
-            onRecordFeedback = { fb ->
-                update(t.respond(version.number, fb))
-                context.tell("Saved feedback on v${version.number}")
-            },
+            draft = preview != null,
+            onClose = { preview = null; selected = null },
             onCreateCheck = { q, cat ->
                 update(t.copy(tasks = t.tasks + Task(q, cat, visible = true)))
-                context.tell("Added check to group list")
             },
         )
     }
@@ -356,17 +424,20 @@ private fun FamilyToggle(label: String, checked: Boolean, change: (Boolean) -> U
  * Swipeable 6-slide HorizontalPager Family Presentation Deck + "Mum Asked" Multilingual Q&A.
  */
 @Composable
-private fun FamilySwipeDeckDialog(
-    version: Version,
-    previous: Version?,
+internal fun FamilySwipeDeckDialog(
+    review: FamilyReview,
     aws: AwsGatewayClient,
     onClose: () -> Unit,
-    onRecordFeedback: (Feedback) -> Unit,
-    onCreateCheck: (String, String) -> Unit,
+    draft: Boolean = false,
+    onCreateCheck: ((String, String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val slideLabels = listOf("Why", "Group", "Plan", "Quotes", "Checks", "Ask")
+    val version = review.version
+    val slideLabels = buildList {
+        addAll(listOf("Why", "Group", "Plan", "Quotes", "Checks"))
+        if (!draft) add(if (onCreateCheck == null) "Ask & give feedback" else "Ask")
+    }
     val pagerState = rememberPagerState(pageCount = { slideLabels.size })
 
     val trip = version.trip
@@ -406,7 +477,7 @@ private fun FamilySwipeDeckDialog(
                 CircleIconButton(Icons.Rounded.Close, "Close deck", onClose)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "For ${version.recipient} · v${version.number}",
+                        text = if (draft) "Local draft · Not published" else "For ${version.recipient} · v${version.number}",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp,
                         color = JaauKyaColors.Charcoal,
@@ -416,7 +487,7 @@ private fun FamilySwipeDeckDialog(
                 CircleIconButton(
                     icon = Icons.Rounded.Share,
                     contentDescription = "Share deck",
-                    onClick = { context.shareNote(version.summaryText()) },
+                    onClick = { context.shareNote(version.summaryText(draft)) },
                     iconTint = JaauKyaColors.Coral,
                 )
             }
@@ -471,7 +542,7 @@ private fun FamilySwipeDeckDialog(
                                 )
                                 Spacer(Modifier.height(14.dp))
                                 Text(
-                                    text = version.note.ifBlank { trip.reason },
+                                    text = version.note.ifBlank { "No personal note" },
                                     fontSize = 16.sp,
                                     color = JaauKyaColors.Charcoal,
                                     textAlign = TextAlign.Center,
@@ -494,8 +565,9 @@ private fun FamilySwipeDeckDialog(
                                         )
                                     }
                                 }
-                                if (previous != null) {
-                                    val diff = trip.diff(previous.trip)
+                                val previous = review.previousVersionNumber
+                                val diff = review.diffSincePrevious
+                                if (previous != null && diff != null) {
                                     if (diff.changed.isNotEmpty() || diff.again.isNotEmpty()) {
                                         Spacer(Modifier.height(14.dp))
                                         Column(
@@ -506,8 +578,8 @@ private fun FamilySwipeDeckDialog(
                                                 .padding(14.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
-                                            Text("Changed since v${previous.number}", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = JaauKyaColors.CoralDeep)
-                                            diff.changed.take(3).forEach { Text("• $it", fontSize = 12.sp, color = JaauKyaColors.Charcoal) }
+                                            Text("Changed since v$previous", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = JaauKyaColors.CoralDeep)
+                                            diff.changed.forEach { Text("• $it", fontSize = 12.sp, color = JaauKyaColors.Charcoal) }
                                             diff.again.forEach { Text("↻ Check again: $it", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.StatusAmber) }
                                         }
                                     }
@@ -714,30 +786,18 @@ private fun FamilySwipeDeckDialog(
                                     res.citations.forEach { cit ->
                                         Text("${cit.owner} · ${cit.date} (${cit.source})", fontSize = 12.sp, color = JaauKyaColors.Muted)
                                     }
-                                    res.suggestedChecklistTask?.let { sug ->
+                                    if (onCreateCheck != null) res.suggestedChecklistTask?.let { sug ->
                                         CoralPillButton(
                                             text = "Add to group checklist",
                                             onClick = {
                                                 onCreateCheck(sug.question, sug.item)
-                                                onRecordFeedback(Feedback(sug.item, sug.question, action = "Ask"))
                                             },
                                         )
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(16.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CoralPillButton(
-                                    text = "Looks good",
-                                    onClick = { onRecordFeedback(Feedback("Plan", "Proposal v${version.number} looks good", action = "Looks good")) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                CoralPillButton(
-                                    text = "Let’s talk",
-                                    onClick = { onRecordFeedback(Feedback("Plan", "Let’s discuss open checks", action = "Let’s talk")) },
-                                    soft = true,
-                                    modifier = Modifier.weight(1f),
-                                )
+                            if (onCreateCheck == null) {
+                                FamilyFeedbackForm(aws, version, askText)
                             }
                         }
                     }
@@ -777,4 +837,34 @@ private fun FamilySwipeDeckDialog(
             }
         }
     }
+}
+
+@Composable
+private fun FamilyFeedbackForm(aws: AwsGatewayClient, version: Version, question: String) {
+    val scope = rememberCoroutineScope()
+    var action by rememberSaveable { mutableStateOf("Ask") }
+    var message by rememberSaveable { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    Spacer(Modifier.height(16.dp))
+    Text("Send feedback to the travelers", fontWeight = FontWeight.Bold)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("Ask", "Change", "Looks good", "Let’s talk").forEach { label ->
+            DarkFilterPill(label, label == action, { action = label })
+        }
+    }
+    FamilyField("Your message", message) { message = it.take(500) }
+    if (question.isNotBlank()) TextButton({ message = question.take(500) }) { Text("Use question above") }
+    val body = message.trim().ifBlank { if (action == "Ask" || action == "Change") "" else action }
+    Button(enabled = !sending && body.isNotEmpty(), onClick = {
+        sending = true
+        val feedback = Feedback("Plan", body, action = action)
+        scope.launch {
+            aws.submitFamilyFeedback(version.trip.id, version.number, feedback)
+                .onSuccess { message = ""; status = "Feedback sent on v${version.number}." }
+                .onFailure { status = it.message ?: "Couldn’t send feedback." }
+            sending = false
+        }
+    }) { Text(if (sending) "Sending…" else "Send feedback") }
+    if (status.isNotEmpty()) Text(status)
 }

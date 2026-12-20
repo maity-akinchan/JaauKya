@@ -11,6 +11,7 @@ import {
   matchConcernLocally,
   openTasks,
   PRICE_UNITS,
+  PriceSchema,
   projectFamilyVersion,
   respondToVersion,
   revokeVersion,
@@ -21,6 +22,11 @@ describe("Jaau Kya? Shared Dependency Engine (parity with Kotlin Model.kt)", () 
   const original = createSampleManaliTrip();
   const heat = original.tasks[0];
   const fare = original.tasks.find((t) => t.question.includes("fare"))!;
+
+  it("treats omitted Android quote amounts as unknown", () => {
+    expect(PriceSchema.parse({ label: "Stay" }).amount).toBeNull();
+    expect(PriceSchema.parse({ label: "Stay", amount: 0 }).amount).toBe(0);
+  });
 
   it("swapping stays invalidates stay answers while preserving fare and history", () => {
     const cheaper = chooseOption(original, 1);

@@ -33,4 +33,4 @@ The demo starts with Manali. A family member asks about heating, a traveler reco
 
 ## Visual assets
 
-AI-generated illustrations for Himachal Pradesh, Kerala and Meghalaya appear in both clients. Goa, Rajasthan and West Bengal reuse existing generated destination illustrations. Other regions use their existing vector artwork. The art illustrates destinations and should never be presented as a photograph or current conditions.
+Both clients use [illustrated covers and thumbnails for all 36 regions](region-art-gallery.jpg). The [launcher icon](brand/README.md) combines a mountain, a road and a speech bubble. These scenes illustrate destinations and do not depict current conditions.

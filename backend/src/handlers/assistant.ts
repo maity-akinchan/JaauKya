@@ -321,11 +321,9 @@ export function createAssistantHandler(
           if (!memberGrant && (!parentGrant || parentGrant.revoked)) {
             throw new HttpError(403, "ACCESS_DENIED", "Not authorized to query this trip.");
           }
-          const versions = (await repo.listFamilyVersions(tripId)).filter((v) => !v.revoked);
-          const target = body.versionNumber
-            ? versions.find((v) => v.number === body.versionNumber)
-            : versions[versions.length - 1];
-          if (!target) {
+          const version = body.versionNumber ?? parentGrant?.latestVersion;
+          const target = version ? await repo.getFamilyVersion(tripId, version) : null;
+          if (!target || target.revoked || (!memberGrant && target.recipientSub !== auth.sub)) {
             throw new HttpError(404, "VERSION_NOT_FOUND", "No active family proposal available.");
           }
           authorizedTrip = target.trip;

@@ -1,0 +1,64 @@
+import { randomUUID } from "node:crypto";
+import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
+import { expect, it } from "vitest";
+import { DynamoTripRepository } from "../lib/dynamo.js";
+
+// Only use a disposable table on loopback. No cloud credentials are needed.
+const port = Number(process.env.DYNAMODB_LOCAL_PORT);
+it.skipIf(!port)("persists family versions and concurrent replies atomically", async () => {
+  const client = new DynamoDBClient({
+    endpoint: `http://127.0.0.1:${port}`,
+    region: "ap-south-1",
+    credentials: { accessKeyId: "local", secretAccessKey: "local" },
+  });
+  const TableName = "family-test-" + randomUUID();
+  await client.send(new CreateTableCommand({
+    TableName,
+    BillingMode: "PAY_PER_REQUEST",
+    AttributeDefinitions: [
+      { AttributeName: "PK", AttributeType: "S" },
+      { AttributeName: "SK", AttributeType: "S" },
+    ],
+    KeySchema: [
+      { AttributeName: "PK", KeyType: "HASH" },
+      { AttributeName: "SK", KeyType: "RANGE" },
+    ],
+  }));
+  try {
+    const repo = new DynamoTripRepository(TableName, client);
+    const sample = createSampleManaliTrip();
+    const tripId = sample.id;
+    const owner = { tripId, userSub: "owner", role: "OWNER" as const };
+    const trip = await repo.createTrip(sample, owner);
+    expect(await repo.getMemberGrant(tripId, "owner")).toEqual(owner);
+    const { version } = projectFamilyVersion(trip, { recipientSub: "parent" });
+    const publish = (number: number) => repo.putFamilyVersion(tripId, { ...version, number }, {
+      tripId, parentSub: "parent", latestVersion: number, revoked: false,
+      recipientLabel: "Mum", updatedAt: new Date().toISOString(),
+    });
+    await publish(1);
+    await expect(publish(1)).rejects.toMatchObject({ statusCode: 409 });
+    await publish(2);
+    const replies = ["One", "Two", "Three"].map((text) => ({
+      text, item: "Plan", date: "Today", action: "Ask",
+    }));
+    await Promise.all(replies.map((reply) => repo.appendFeedback(tripId, 1, reply)));
+    expect((await repo.listFamilyVersions(tripId))[0].feedback).toEqual(expect.arrayContaining(replies));
+    await repo.revokeFamilyVersion(tripId, 2, "parent");
+    expect(await repo.getParentGrant(tripId, "parent")).toMatchObject({ latestVersion: 1, revoked: false });
+    await expect(repo.appendFeedback(tripId, 2, replies[0])).rejects.toMatchObject({ statusCode: 409 });
+    await repo.saveTripOptimistic(trip, 1);
+    await expect(publish(3)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await repo.getFamilyVersion(tripId, 3)).toBeNull();
+    await repo.revokeFamilyVersion(tripId, 1, "parent");
+    expect(await repo.getParentGrant(tripId, "parent")).toMatchObject({ revoked: true });
+    await repo.deleteTrip(tripId);
+    expect(await repo.getParentGrant(tripId, "parent")).toBeNull();
+    expect(await repo.getMemberGrant(tripId, "owner")).toBeNull();
+    await expect(repo.createTrip(sample, owner)).rejects.toThrow();
+  } finally {
+    await client.send(new DeleteTableCommand({ TableName }));
+    client.destroy();
+  }
+}, 20000);

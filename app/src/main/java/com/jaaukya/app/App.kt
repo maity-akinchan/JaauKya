@@ -162,7 +162,7 @@ fun JaauKya(
     fun createNewTrip(candidate: Trip, openTab: Int = 0) {
         syncNotice = ""
         scope.launch {
-            val payload = candidate.copy(id = "", revision = 0)
+            val payload = candidate.copy(id = newId(), revision = 0)
             aws.createTrip(payload)
                 .onSuccess { created ->
                     trips = listOf(created) + trips.filterNot { it.id == created.id }
@@ -484,6 +484,10 @@ fun JaauKya(
                                                         aws = aws,
                                                         update = ::updateTrip,
                                                         openFirstDeckOnStart = openFamilyDeckOnStart,
+                                                        circle = circle,
+                                                        onReload = { latest ->
+                                                            trips = trips.map { if (it.id == latest.id && it.revision <= latest.revision) latest else it }
+                                                        },
                                                     )
                                                 }
                                             }
@@ -518,6 +522,7 @@ fun JaauKya(
                                         ParentInboxScreen(
                                             userName = activeProfile.displayName.ifBlank { activeSession.name },
                                             proposals = familyProposals,
+                                            aws = aws,
                                             onExploreRegions = { homeTab = 1 },
                                             onOpenProfile = { homeTab = profileTabIndex },
                                             onRefresh = { hydrateFromBackend(activeSession) },
@@ -660,12 +665,20 @@ fun JaauKya(
 
 @Composable
 private fun ParentInboxScreen(
+    aws: AwsGatewayClient,
     userName: String,
     proposals: List<InboxProposal>,
     onExploreRegions: () -> Unit,
     onOpenProfile: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var opening by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<FamilyReview?>(null) }
+    selected?.let { review ->
+        FamilySwipeDeckDialog(review, aws = aws, onClose = { selected = null })
+    }
     Column(
         modifier = Modifier
             .widthIn(max = 640.dp)
@@ -713,6 +726,7 @@ private fun ParentInboxScreen(
                 )
             }
         } else {
+            if (problem.isNotBlank()) Text(problem)
             proposals.forEach { prop ->
                 Panel(containerColor = JaauKyaColors.SurfaceWhite) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -723,6 +737,16 @@ private fun ParentInboxScreen(
                     Text(prop.title, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
                     Text("${prop.origin} → ${prop.destination} · ${prop.dates}", fontSize = 13.sp, color = JaauKyaColors.Muted)
                     Text("${prop.travelerCount} travelers · Shared for ${prop.recipient}", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                    Button(enabled = !opening, onClick = {
+                        opening = true
+                        problem = ""
+                        scope.launch {
+                            aws.fetchFamilyVersion(prop.tripId, prop.latestVersion)
+                                .onSuccess { selected = it }
+                                .onFailure { problem = it.message ?: "Couldn’t open this deck." }
+                            opening = false
+                        }
+                    }) { Text("Review & give feedback") }
                 }
             }
         }

@@ -117,10 +117,11 @@ export function createUpdatesHandler(
         };
         await repo.putQuickUpdate(update);
 
-        await notifier.publishUpdate(
-          `Jaau Kya? · Update from ${auth.name}`,
-          `${auth.name}: ${body.message}${body.nextUpdateAtIso ? ` (Next planned check-in: ${body.nextUpdateAtIso})` : ""}`
-        );
+        try {
+          await notifier.publishUpdate("Jaau Kya? · Trip update", "Open Jaau Kya? to read the update.");
+        } catch {
+          logStructured("WARN", "update_notification_failed", {});
+        }
 
         let reminderId: string | null = null;
         if (body.nextUpdateAtIso) {
@@ -189,7 +190,7 @@ export function createReminderDispatcher(
 
     await notifier.publishUpdate(
       `Jaau Kya? · Planned check-in reminder`,
-      `${event.authorName} planned to send an update around now. No new message has been posted yet — you can send a quick message or call when convenient.`
+      "Open Jaau Kya? to check for updates."
     );
     logStructured("INFO", "reminder_dispatched", {
       tripId: event.tripId,

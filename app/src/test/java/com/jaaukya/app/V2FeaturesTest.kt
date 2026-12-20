@@ -34,6 +34,62 @@ class V2FeaturesTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
+    fun familyPublishingRequiresLinkedContactAndUsesServerHistory() = runBlocking {
+        val trip = Trip(id = "t1", revision = 8, reason = "private")
+        val contact = CircleContact(displayName = "Mum", contactSub = "p1", email = "mum@example.org")
+        val version = """{"number":3,"recipient":"Mum","recipientSub":"p1","note":"","promise":"","date":"today","trip":{"id":"t1"},"feedback":[{"item":"Stay","text":"Address?","authorName":"Parent"}]}"""
+        val calls = mutableListOf<String>()
+        var publishBody = ""
+        val mockHttp = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val key = "${req.method} ${req.url.encodedPath}"
+            calls += key
+            val (code, body) = when (key) {
+                "POST /v1/trips/t1/versions" -> {
+                    publishBody = okio.Buffer().also { req.body!!.writeTo(it) }.readUtf8()
+                    if (calls.size == 1) 201 to """{"version":$version}""" else 409 to "{}"
+                }
+                "GET /v1/trips/t1/versions" -> 200 to """{"versions":[$version]}"""
+                "GET /v1/trips/t1/versions/3" -> 200 to """{"version":$version,"previousVersionNumber":1,"diffSincePrevious":{"changed":["New stay"],"again":["Check fare"]}}"""
+                "POST /v1/trips/t1/versions/3/feedback" -> 201 to """{"feedback":{"item":"Plan","text":"Thanks"}}"""
+                "DELETE /v1/trips/t1/versions/3" -> 200 to """{"revoked":true}"""
+                else -> 404 to "{}"
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("test")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = AwsGatewayClient(context, "https://api.jaaukya.test", "test", httpClient = mockHttp)
+        client.saveSession(com.jaaukya.app.network.AwsSession("jwt", "access", email = "test@example.org", name = "Test"))
+        try {
+            assertTrue(client.publishFamilyVersion(trip, contact.copy(contactSub = null), "", "", false, false).isFailure)
+            assertTrue(client.publishFamilyVersion(trip.copy(revision = 0), contact, "", "", false, false).isFailure)
+            assertTrue(calls.isEmpty())
+            val published = client.publishFamilyVersion(trip, contact, "", "", false, false).getOrThrow()
+            assertEquals(3, published.number)
+            assertEquals("p1", published.recipientSub)
+            assertFalse(publishBody.contains("private"))
+            assertTrue(publishBody.contains(""""expectedRevision":8"""))
+            assertTrue(publishBody.contains(""""recipientSub":"p1""""))
+            assertTrue(publishBody.contains(""""names":false"""))
+            assertTrue(publishBody.contains(""""costs":false"""))
+            val versions = client.fetchFamilyVersions("t1").getOrThrow()
+            assertEquals("Parent", versions.single().feedback.single().authorName)
+            val review = client.fetchFamilyVersion("t1", 3).getOrThrow()
+            assertEquals(3, review.version.number)
+            assertEquals(1, review.previousVersionNumber)
+            assertEquals(listOf("New stay"), review.diffSincePrevious?.changed)
+            assertEquals(listOf("Check fare"), review.diffSincePrevious?.again)
+            assertFalse(client.json.encodeToString(trip).contains("regionCode"))
+            assertEquals("Thanks", client.submitFamilyFeedback("t1", 3, Feedback("Plan", "Thanks")).getOrThrow().text)
+            assertTrue(client.revokeFamilyVersion("t1", 3).isSuccess)
+            val conflict = client.publishFamilyVersion(trip, contact, "", "", false, false).exceptionOrNull()
+            assertEquals(409, (conflict as ConsumerApiException).statusCode)
+        } finally {
+            client.signOut()
+        }
+    }
+
+    @Test
     fun seedBundleLoadsAll36RegionsAndCanonicalContent() {
         val bundle = SeedRepository.load(context)
         assertEquals(36, bundle.regions.size)

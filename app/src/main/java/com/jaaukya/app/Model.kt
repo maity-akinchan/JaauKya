@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-private fun newId() = UUID.randomUUID().toString()
+internal fun newId() = UUID.randomUUID().toString()
 fun now(): String = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
 
 /** All prices and shares are integer paise. */
@@ -139,7 +139,7 @@ data class Task(
 }
 
 @Serializable
-data class Feedback(val item: String, val text: String, val date: String = now(), val action: String = "Ask")
+data class Feedback(val item: String, val text: String, val date: String = now(), val action: String = "Ask", val authorName: String? = null)
 
 @Serializable
 data class Version(
@@ -151,11 +151,20 @@ data class Version(
     val trip: Trip,
     val feedback: List<Feedback> = emptyList(),
     val revoked: Boolean = false,
-    val costs: Boolean = true
+    val costs: Boolean = true,
+    val recipientSub: String? = null,
 )
 
 data class Cost(val total: Long, val shares: List<Long>, val missing: List<String>)
-data class Diff(val changed: List<String>, val again: List<String>, val still: List<String>)
+@Serializable
+data class Diff(val changed: List<String>, val again: List<String>, val still: List<String> = emptyList())
+
+@Serializable
+data class FamilyReview(
+    val version: Version,
+    val previousVersionNumber: Int? = null,
+    val diffSincePrevious: Diff? = null,
+)
 
 @Serializable
 data class Trip(

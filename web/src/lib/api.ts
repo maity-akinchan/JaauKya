@@ -22,6 +22,7 @@ import {
   type PredefinedTripPlan,
   type PreferredLanguage,
   type PresignMediaResponse,
+  type PublishVersionRequest,
   type ReportTargetType,
   type SelfAssignableRole,
   type Spot,
@@ -148,6 +149,44 @@ export async function fetchProposalDetail(
     CONSUMER_MESSAGES.fetchFailed
   );
   return safeResponseJson<ProposalDetailResponse>(res);
+}
+
+export async function fetchProposalHistory(session: AuthSession, tripId: string): Promise<Version[]> {
+  const res = await apiFetch(session, `/v1/trips/${encodeURIComponent(tripId)}/versions`);
+  const data = await safeResponseJson<{ versions: Version[] }>(res);
+  return data.versions;
+}
+
+export async function publishProposal(
+  session: AuthSession,
+  tripId: string,
+  input: Omit<PublishVersionRequest, "recipientEmail">
+): Promise<Version> {
+  const res = await apiFetch(
+    session,
+    `/v1/trips/${encodeURIComponent(tripId)}/versions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ version: Version }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.version;
+}
+
+export async function revokeProposal(
+  session: AuthSession,
+  tripId: string,
+  versionNumber: number
+): Promise<void> {
+  await apiFetch(
+    session,
+    `/v1/trips/${encodeURIComponent(tripId)}/versions/${versionNumber}`,
+    { method: "DELETE" },
+    CONSUMER_MESSAGES.saveFailed
+  );
 }
 
 export async function fetchTripPlanForPreview(
