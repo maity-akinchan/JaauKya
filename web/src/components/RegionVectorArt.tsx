@@ -187,11 +187,12 @@ export function RegionVectorArt({
         ? "rounded-t-full rounded-b-3xl border-4 border-white shadow-sm aspect-[4/5]"
         : "rounded-[28px] border-2 border-white shadow-sm aspect-[16/9]";
 
-  const overrideSrc = customArtUrl ?? (illustratedRegions.has(region.slug)
+  const effectiveCustomUrl = customArtUrl ?? region.customPosterUrl ?? undefined;
+  const overrideSrc = effectiveCustomUrl ?? (illustratedRegions.has(region.slug)
     ? `/regions/${region.slug}.webp`
     : undefined);
   const showIllustration = overrideSrc && failedSrc !== overrideSrc;
-  const thumbnail = !customArtUrl && overrideSrc && variant === "circle"
+  const thumbnail = !effectiveCustomUrl && overrideSrc && variant === "circle"
     ? `/regions/${region.slug}-thumb.webp`
     : undefined;
 

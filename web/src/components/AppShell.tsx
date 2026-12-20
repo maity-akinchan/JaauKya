@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Home, LogOut, MapPin, ShieldCheck, User } from "lucide-react";
+import { Compass, Home, LogOut, MapPin, MessagesSquare, ShieldCheck, User } from "lucide-react";
 import type { UserProfile } from "@jaaukya/shared";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 
@@ -22,6 +22,7 @@ export function AppShell({ session, profile, onSignOut, children }: AppShellProp
   const navItems = [
     { href: "/", label: "Home", icon: Home },
     { href: "/explore", label: "Explore", icon: Compass },
+    { href: "/community", label: "Community", icon: MessagesSquare },
     ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : []),
     { href: "/profile", label: "Profile", icon: User },
   ];

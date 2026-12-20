@@ -8,6 +8,7 @@ import {
   type AdminModerationAction,
   type AdminOverviewResponse,
   type AllowedImageMime,
+  type ChatToolPayload,
   type CircleConnection,
   type CircleRelation,
   type CommunityComment,
@@ -15,6 +16,7 @@ import {
   type CommunityThread,
   type ConcernAnalysis,
   type ContentReport,
+  type EnrichPlaceResponse,
   type Feedback,
   type IndiaRegion,
   type MediaScope,
@@ -304,15 +306,20 @@ export async function askConcern(
   tripId: string,
   question: string,
   language: VoiceLanguageCode | "hinglish",
-  versionNumber?: number
+  versionNumber?: number,
+  options?: { resetConversation?: boolean; signal?: AbortSignal }
 ): Promise<ConcernAnalysis> {
   const payload: {
     question: string;
     language: VoiceLanguageCode | "hinglish";
     versionNumber?: number;
+    resetConversation?: boolean;
   } = { question, language };
   if (versionNumber !== undefined) {
     payload.versionNumber = versionNumber;
+  }
+  if (options?.resetConversation) {
+    payload.resetConversation = true;
   }
   const res = await apiFetch(
     session,
@@ -321,6 +328,7 @@ export async function askConcern(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: options?.signal,
     },
     CONSUMER_MESSAGES.checkPlanFailed
   );
@@ -912,13 +920,102 @@ export async function fetchAdminAudit(
   return data.audits ?? [];
 }
 
-export type TripMessage = { id: string; topic: string; author: string; sentAt: string; text: string };
+export type TripMessage = {
+  id: string;
+  topic: string;
+  author: string;
+  sentAt: string;
+  text: string;
+  toolPayload?: ChatToolPayload;
+};
 
-export async function tripRoom(session: AuthSession, id: string, body?: {topic:string; text:string}) {
-  const res = await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/messages",
-    body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {cache:"no-store"});
-  return safeResponseJson<{messages?:TripMessage[]; message?:TripMessage; answer?:TripMessage;
-    owner?:boolean; members?:{userSub:string;name:string}[]}>(res);
+export async function tripRoom(
+  session: AuthSession,
+  id: string,
+  body?: { topic: string; text: string; toolPayload?: ChatToolPayload }
+) {
+  const res = await apiFetch(
+    session,
+    "/v1/trips/" + encodeURIComponent(id) + "/messages",
+    body
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : { cache: "no-store" }
+  );
+  return safeResponseJson<{
+    messages?: TripMessage[];
+    message?: TripMessage;
+    answer?: TripMessage;
+    owner?: boolean;
+    members?: { userSub: string; name: string }[];
+  }>(res);
+}
+
+export async function voteTripPoll(
+  session: AuthSession,
+  tripId: string,
+  messageId: string,
+  optionId: string
+): Promise<TripMessage> {
+  const res = await apiFetch(
+    session,
+    `/v1/trips/${encodeURIComponent(tripId)}/messages/${encodeURIComponent(messageId)}/vote`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ optionId }),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ message: TripMessage }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.message;
+}
+
+export async function toggleThreadHelpful(
+  session: AuthSession,
+  threadId: string
+): Promise<{ threadId: string; likeCount: number; likedByUser: boolean }> {
+  const res = await apiFetch(
+    session,
+    `/v1/threads/${encodeURIComponent(threadId)}/helpful`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
+}
+
+export async function enrichPlace(
+  session: AuthSession,
+  input: { name: string; city?: string; regionCode?: string; kind?: "stay" | "restaurant" | "route" | "activity" }
+): Promise<EnrichPlaceResponse> {
+  const res = await apiFetch(
+    session,
+    "/v1/places/enrich",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.fetchFailed
+  );
+  return safeResponseJson<EnrichPlaceResponse>(res);
+}
+
+export async function updateAdminRegionPoster(
+  session: AuthSession,
+  regionCode: string,
+  input: { posterMediaId?: string | null; reason: string }
+): Promise<{ regionCode: string; posterMediaId: string | null; posterUrl: string | null }> {
+  const res = await apiFetch(
+    session,
+    `/v1/admin/regions/${encodeURIComponent(regionCode)}/poster`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
 }
 
 export async function addTripFriend(session: AuthSession, id: string, friend: CircleConnection) {

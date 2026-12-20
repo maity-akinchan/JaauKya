@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { FamilyProposals } from "@/components/FamilyProposals";
+import { ParentCompanionChat } from "@/components/ParentCompanionChat";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import type { AuthSession } from "@/lib/auth";
 import {
@@ -806,6 +807,15 @@ function TripDetailContent({
             </div>
           )}
         </section>
+
+        <div className="mt-5">
+          <ParentCompanionChat
+            session={session}
+            tripId={tripId}
+            tripTitle={trip.title}
+            versionNumber={isPreviewMode ? undefined : version.number}
+          />
+        </div>
       </section>
     </main>
   );
