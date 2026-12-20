@@ -18,13 +18,16 @@ import {
   SEEDED_SPOTS,
   type AdminAuditEntry,
   type AllowedImageMime,
+  type ChatToolPayload,
   type CircleConnection,
   type CommunityComment,
   type CommunityThread,
   type ContentReport,
   type ContentStatus,
+  type EnrichPlaceResponse,
   type Feedback,
   type MediaScope,
+  type RegionPosterOverride,
   type Spot,
   type SpotCategory,
   type Trip,
@@ -83,12 +86,19 @@ export interface StoredMediaRecord {
   createdAt: string;
 }
 
+export interface ConversationTurn {
+  role: "user" | "assistant";
+  text: string;
+  at: string;
+}
+
 export interface TripMessage {
   id: string;
   author: string;
   topic: string;
   text: string;
   sentAt: string;
+  toolPayload?: ChatToolPayload;
 }
 
 export interface TripRepositoryPort {
@@ -97,6 +107,18 @@ export interface TripRepositoryPort {
   removeMember?(tripId: string, userSub: string): Promise<void>;
   recentMessages?(tripId: string): Promise<TripMessage[]>;
   postMessage?(tripId: string, message: TripMessage, userSub: string, answer?: TripMessage): Promise<void>;
+  voteOnMessagePoll?(
+    tripId: string,
+    messageId: string,
+    optionId: string,
+    userSub: string
+  ): Promise<TripMessage | null>;
+  getConversationTurns?(tripId: string, userSub: string): Promise<ConversationTurn[]>;
+  appendConversationTurns?(
+    tripId: string,
+    userSub: string,
+    turns: ConversationTurn[]
+  ): Promise<void>;
   getTrip(tripId: string): Promise<Trip | null>;
   listTravelerTripIds(userSub: string): Promise<string[]>;
   listParentGrants(parentSub: string): Promise<ParentGrant[]>;
@@ -153,6 +175,20 @@ export interface CommunityRepositoryPort {
     comment: CommunityComment,
     fallbackThread?: CommunityThread
   ): Promise<{ comment: CommunityComment; thread: CommunityThread }>;
+  toggleThreadHelpful?(input: {
+    threadId: string;
+    userSub: string;
+    fallbackThread?: CommunityThread;
+  }): Promise<{ thread: CommunityThread; helpful: boolean }>;
+  getRegionPoster?(regionCode: string): Promise<RegionPosterOverride | null>;
+  listRegionPosters?(): Promise<RegionPosterOverride[]>;
+  putRegionPoster?(override: RegionPosterOverride): Promise<RegionPosterOverride>;
+  getCachedPlaceEnrichment?(cacheKey: string): Promise<EnrichPlaceResponse | null>;
+  putCachedPlaceEnrichment?(
+    cacheKey: string,
+    response: EnrichPlaceResponse,
+    ttlSeconds?: number
+  ): Promise<void>;
 }
 
 export interface MediaRepositoryPort {
@@ -1481,6 +1517,191 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return (res.Items ?? []).map((i) => i.entry as AdminAuditEntry);
+  }
+
+  async voteOnMessagePoll(
+    tripId: string,
+    messageId: string,
+    optionId: string,
+    userSub: string
+  ): Promise<TripMessage | null> {
+    const PK = "TRIP#" + tripId;
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :trip AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":trip": PK, ":prefix": "CHAT#" },
+        Limit: 60,
+        ScanIndexForward: false,
+        ConsistentRead: true,
+      })
+    );
+    const row = (res.Items ?? []).find((r) => (r.message as TripMessage | undefined)?.id === messageId);
+    if (!row) return null;
+    const msg = row.message as TripMessage;
+    if (!msg.toolPayload || msg.toolPayload.type !== "poll") return null;
+
+    const updatedOptions = msg.toolPayload.options.map((opt) => {
+      if (opt.id !== optionId) return opt;
+      const hasVoted = opt.votes.includes(userSub);
+      return {
+        ...opt,
+        votes: hasVoted ? opt.votes.filter((v) => v !== userSub) : [...opt.votes, userSub],
+      };
+    });
+    const updatedMsg: TripMessage = {
+      ...msg,
+      toolPayload: { ...msg.toolPayload, options: updatedOptions },
+    };
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: { ...row, message: updatedMsg },
+      })
+    );
+    return updatedMsg;
+  }
+
+  async getConversationTurns(tripId: string, userSub: string): Promise<ConversationTurn[]> {
+    const res = await this.doc.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: `CONV#${tripId}#${userSub}`, SK: "META" },
+        ConsistentRead: true,
+      })
+    );
+    return (res.Item?.turns as ConversationTurn[] | undefined) ?? [];
+  }
+
+  async appendConversationTurns(
+    tripId: string,
+    userSub: string,
+    turns: ConversationTurn[]
+  ): Promise<void> {
+    const existing = await this.getConversationTurns(tripId, userSub);
+    const merged = [...existing, ...turns].slice(-12);
+    const ttl = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `CONV#${tripId}#${userSub}`,
+          SK: "META",
+          entityType: "CONVERSATION",
+          turns: merged,
+          ttl,
+          updatedAt: new Date().toISOString(),
+        },
+      })
+    );
+  }
+
+  async toggleThreadHelpful(input: {
+    threadId: string;
+    userSub: string;
+    fallbackThread?: CommunityThread;
+  }): Promise<{ thread: CommunityThread; helpful: boolean }> {
+    let thread = await this.getThread(input.threadId);
+    if (!thread && input.fallbackThread) {
+      thread = await this.materializeThread(input.fallbackThread);
+    }
+    if (!thread) {
+      throw new Error("THREAD_NOT_FOUND");
+    }
+    const key = { PK: `THREAD#${thread.id}`, SK: `HELPFUL#${input.userSub}` };
+    const existing = await this.doc.send(
+      new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true })
+    );
+    let helpful: boolean;
+    let delta: number;
+    if (existing.Item) {
+      await this.doc.send(new DeleteCommand({ TableName: this.tableName, Key: key }));
+      helpful = false;
+      delta = -1;
+    } else {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: { ...key, entityType: "THREAD_HELPFUL", createdAt: new Date().toISOString() },
+        })
+      );
+      helpful = true;
+      delta = 1;
+    }
+    const updated: CommunityThread = {
+      ...thread,
+      likeCount: Math.max(0, (thread.likeCount ?? 0) + delta),
+    };
+    await this.putThread(updated);
+    return { thread: updated, helpful };
+  }
+
+  async getRegionPoster(regionCode: string): Promise<RegionPosterOverride | null> {
+    const res = await this.doc.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: `REGION#${regionCode}`, SK: "POSTER" },
+        ConsistentRead: true,
+      })
+    );
+    return (res.Item?.poster as RegionPosterOverride | undefined) ?? null;
+  }
+
+  async listRegionPosters(): Promise<RegionPosterOverride[]> {
+    return this.scanByEntityType(
+      "REGION_POSTER",
+      (item) => item.poster as RegionPosterOverride | undefined
+    );
+  }
+
+  async putRegionPoster(override: RegionPosterOverride): Promise<RegionPosterOverride> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `REGION#${override.regionCode}`,
+          SK: "POSTER",
+          entityType: "REGION_POSTER",
+          poster: override,
+          updatedAt: override.updatedAt,
+        },
+      })
+    );
+    return override;
+  }
+
+  async getCachedPlaceEnrichment(cacheKey: string): Promise<EnrichPlaceResponse | null> {
+    const res = await this.doc.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: `ENRICH#${cacheKey}`, SK: "CACHE" },
+      })
+    );
+    const ttl = typeof res.Item?.ttl === "number" ? res.Item.ttl : 0;
+    if (!res.Item?.data || (ttl > 0 && ttl < Math.floor(Date.now() / 1000))) {
+      return null;
+    }
+    return res.Item.data as EnrichPlaceResponse;
+  }
+
+  async putCachedPlaceEnrichment(
+    cacheKey: string,
+    response: EnrichPlaceResponse,
+    ttlSeconds = 7 * 24 * 3600
+  ): Promise<void> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `ENRICH#${cacheKey}`,
+          SK: "CACHE",
+          entityType: "PLACE_ENRICH_CACHE",
+          data: response,
+          ttl: Math.floor(Date.now() / 1000) + ttlSeconds,
+          updatedAt: new Date().toISOString(),
+        },
+      })
+    );
   }
 }
 

@@ -10,6 +10,7 @@ import {
 import {
   AdminCurateSpotRequestSchema,
   AdminModerateContentRequestSchema,
+  AdminUpdateRegionPosterRequestSchema,
   AdminUpdateUserRequestSchema,
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
@@ -18,6 +19,7 @@ import {
   type AdminOverviewResponse,
   type ContentReport,
   type ContentStatus,
+  type RegionPosterOverride,
   type ReportStatus,
   type Spot,
   type UserProfile,
@@ -108,6 +110,8 @@ function actionToContentStatus(action: AdminModerationAction): ContentStatus | n
       return "hidden";
     case "remove":
       return "removed";
+    case "retry":
+      return "pending";
     case "dismiss":
       return null;
   }
@@ -122,6 +126,8 @@ function actionToReportStatus(action: AdminModerationAction): ReportStatus {
       return "resolved_hidden";
     case "remove":
       return "resolved_removed";
+    case "retry":
+      return "open";
     case "dismiss":
       return "dismissed";
   }
@@ -478,6 +484,41 @@ export function createAdminHandler(
           `${saved.moderationStatus === "active" ? "Published" : "Unpublished"} ${saved.name} in ${region.name}`
         );
         return jsonResponse(editing ? 200 : 201, { spot: saved, audit });
+      }
+
+      // PUT /v1/admin/regions/{regionCode}/poster — Configure custom poster artwork for any Indian State or UT
+      if (method === "PUT" && event.pathParameters?.regionCode && path.endsWith("/poster")) {
+        const region = assertValidRegionCode(event.pathParameters.regionCode);
+        const body = parseJsonBody(event, AdminUpdateRegionPosterRequestSchema);
+        if (!repo.putRegionPoster) {
+          throw new HttpError(503, "REGION_POSTER_UNAVAILABLE", "Region poster storage unavailable.");
+        }
+        if (body.posterMediaId) {
+          const media = await repo.getMediaRecord(body.posterMediaId);
+          if (!media || media.scope !== "region" || media.targetId !== region.code) {
+            throw new HttpError(
+              403,
+              "POSTER_MEDIA_INVALID",
+              "Upload a poster image for this specific state or UT before saving."
+            );
+          }
+        }
+        const override: RegionPosterOverride = {
+          regionCode: region.code,
+          posterMediaId: body.posterMediaId,
+          updatedBySub: auth.sub,
+          updatedAt: new Date().toISOString(),
+        };
+        const saved = await repo.putRegionPoster(override);
+        const audit = await recordAudit(
+          repo,
+          auth,
+          body.posterMediaId ? "REGION_POSTER_UPDATED" : "REGION_POSTER_CLEARED",
+          "region",
+          region.code,
+          body.reason
+        );
+        return jsonResponse(200, { poster: saved, audit });
       }
 
       // GET /v1/admin/audit

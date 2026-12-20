@@ -44,10 +44,48 @@ export const MemberSchema = z.object({
 });
 export type Member = z.infer<typeof MemberSchema>;
 
+export const SafeHttpsUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (val) => {
+      if (!val) return true;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "Links must start with https://" }
+  );
+
+export const PlaceAttachmentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(120),
+  category: z
+    .enum(["stay", "backup_stay", "food", "route", "backup_route", "activity"])
+    .default("stay"),
+  city: z.string().trim().max(80).default(""),
+  mapUrl: SafeHttpsUrlSchema.default(""),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  reviewUrl: SafeHttpsUrlSchema.default(""),
+  reviewSourceLabel: z.string().trim().max(60).default(""),
+  notedRating: z.string().trim().max(40).default(""),
+  notes: z.string().trim().max(320).default(""),
+  quotedAmountPaise: z.number().int().nonnegative().nullable().default(null),
+});
+export type PlaceAttachment = z.infer<typeof PlaceAttachmentSchema>;
+
 export const StopSchema = z.object({
   day: z.number().int().min(1).max(365),
   time: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/),
   title: z.string().min(1).max(160),
+  mapUrl: SafeHttpsUrlSchema.optional(),
+  reviewUrl: SafeHttpsUrlSchema.optional(),
+  category: z.enum(["travel", "stay", "food", "sightseeing", "buffer"]).optional(),
 });
 export type Stop = z.infer<typeof StopSchema>;
 
@@ -66,14 +104,17 @@ export type Price = z.infer<typeof PriceSchema>;
 export const PlanSchema = z.object({
   name: z.string().min(1).max(80).default("Option A"),
   stay: z.string().default(""),
+  backupStay: z.string().optional(),
   rooms: z.number().int().min(1).max(999).default(1),
   nights: z.number().int().min(1).max(999).default(1),
   bus: z.string().default(""),
+  backupRoute: z.string().optional(),
   departure: z.string().default(""),
   outing: z.string().default(""),
   backup: z.string().default(""),
   itinerary: z.array(StopSchema).default([]),
   prices: z.array(PriceSchema).default([]),
+  places: z.array(PlaceAttachmentSchema).optional(),
   end: z.string().default(""),
   transfer: z.number().int().min(0).max(720).default(45),
   buffer: z.number().int().min(0).max(720).default(30),
@@ -129,6 +170,10 @@ export interface Version {
   costs: boolean;
 }
 
+export const TRIP_LIFECYCLES = ["draft", "shared", "confirmed", "travelling", "done"] as const;
+export const TripLifecycleSchema = z.enum(TRIP_LIFECYCLES);
+export type TripLifecycle = z.infer<typeof TripLifecycleSchema>;
+
 export interface Trip {
   id: string;
   title: string;
@@ -143,6 +188,7 @@ export interface Trip {
   isPredefined?: boolean;
   templateId?: string;
   heroPhotoUrl?: string;
+  lifecycle?: TripLifecycle;
   members: Member[];
   options: Plan[];
   selected: number;
@@ -183,6 +229,7 @@ export const TripSchema: z.ZodType<Trip, unknown> = z.lazy(() =>
     isPredefined: z.boolean().default(false),
     templateId: z.string().optional(),
     heroPhotoUrl: z.string().optional(),
+    lifecycle: TripLifecycleSchema.optional(),
     members: z.array(MemberSchema).default([{ name: "You", going: true, consent: true }]),
     options: z.array(PlanSchema).min(1),
     selected: z.number().int().nonnegative().default(0),
@@ -243,7 +290,16 @@ export const ConcernAnalysisSchema = z.object({
     })
     .nullable()
     .default(null),
-  modelSource: z.enum(["bedrock", "deterministic-fallback"]).default("bedrock"),
+  backupOptionHighlight: z
+    .object({
+      label: z.string(),
+      detail: z.string(),
+      reviewNote: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+  followUpPrompts: z.array(z.string().max(100)).max(3).optional(),
+  modelSource: z.enum(["bedrock", "gemini", "deterministic-fallback"]).default("bedrock"),
 });
 export type ConcernAnalysis = z.infer<typeof ConcernAnalysisSchema>;
 
@@ -280,6 +336,7 @@ export const AskConcernRequestSchema = z.object({
   question: z.string().min(1).max(600),
   language: z.enum(["hi-IN", "en-IN", "bn-IN", "hinglish"]).default("en-IN"),
   versionNumber: z.number().int().positive().optional(),
+  resetConversation: z.boolean().optional(),
 });
 export type AskConcernRequest = z.infer<typeof AskConcernRequestSchema>;
 

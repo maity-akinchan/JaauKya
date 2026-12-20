@@ -4,10 +4,12 @@ import {
   AdminCurateSpotRequestSchema,
   AdminModerateContentRequestSchema,
   AdminOverviewResponseSchema,
+  AdminUpdateRegionPosterRequestSchema,
   AdminUpdateUserRequestSchema,
   ApiErrorEnvelopeSchema,
   buildExportedSeedsBundle,
   calculateCost,
+  ChatToolPayloadSchema,
   CircleConnectionSchema,
   CommunityCommentSchema,
   CommunityThreadSchema,
@@ -18,6 +20,7 @@ import {
   CreateSpotRequestSchema,
   CreateThreadRequestSchema,
   createTripFromRegionTemplate,
+  EnrichPlaceRequestSchema,
   getRegionByCode,
   getRegionBySlug,
   INDIA_REGIONS,
@@ -28,6 +31,7 @@ import {
   MAX_IMAGE_UPLOAD_BYTES,
   moderateTextLocally,
   ModerationDecisionSchema,
+  PlaceAttachmentSchema,
   PlaceSearchRequestSchema,
   PlaceSearchResponseSchema,
   PREDEFINED_TRIP_TEMPLATES,
@@ -35,6 +39,8 @@ import {
   PresignMediaRequestSchema,
   PresignMediaResponseSchema,
   RateSpotRequestSchema,
+  RegionPosterOverrideSchema,
+  SafeHttpsUrlSchema,
   searchSeedsLocally,
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
@@ -542,5 +548,58 @@ describe("Jaau Kya? v2 Shared Contracts & Seeds", () => {
         recentAudit: [],
       }).metrics.openReports
     ).toBe(2);
+  });
+
+  it("validates v3.1 safe https URLs, place attachments, chat tools, region posters & enrich requests", () => {
+    expect(SafeHttpsUrlSchema.safeParse("https://maps.google.com/?q=Manali").success).toBe(true);
+    expect(SafeHttpsUrlSchema.safeParse("").success).toBe(true);
+    expect(SafeHttpsUrlSchema.safeParse("javascript:alert(1)").success).toBe(false);
+    expect(SafeHttpsUrlSchema.safeParse("data:text/html,hi").success).toBe(false);
+    expect(SafeHttpsUrlSchema.safeParse("http://insecure.example.com").success).toBe(false);
+
+    const place = PlaceAttachmentSchema.parse({
+      id: "plc-1",
+      name: "Old Manali Pine Guesthouse",
+      category: "backup_stay",
+      city: "Manali",
+      mapUrl: "https://maps.google.com/?q=Old+Manali",
+      reviewUrl: "https://www.tripadvisor.in/Hotel_Review-g297618",
+      reviewSourceLabel: "TripAdvisor",
+    });
+    expect(place.category).toBe("backup_stay");
+
+    const poll = ChatToolPayloadSchema.parse({
+      type: "poll",
+      question: "Which dates work for everyone?",
+      kind: "dates",
+      options: [
+        { id: "o1", label: "26-28 Dec", votes: ["u1"] },
+        { id: "o2", label: "2-4 Jan", votes: [] },
+      ],
+    });
+    expect(poll.type).toBe("poll");
+
+    expect(
+      AdminUpdateRegionPosterRequestSchema.parse({
+        posterMediaId: "med-hp-poster-1",
+        reason: "Updated Himachal winter landscape poster",
+      }).posterMediaId
+    ).toBe("med-hp-poster-1");
+
+    expect(
+      RegionPosterOverrideSchema.parse({
+        regionCode: "IN-HP",
+        posterMediaId: "med-hp-poster-1",
+        updatedAt: "2026-12-20T12:00:00.000Z",
+      }).regionCode
+    ).toBe("IN-HP");
+
+    expect(
+      EnrichPlaceRequestSchema.parse({
+        name: "Cafe 1947",
+        city: "Manali",
+        regionCode: "IN-HP",
+      }).name
+    ).toBe("Cafe 1947");
   });
 });

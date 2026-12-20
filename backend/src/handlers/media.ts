@@ -45,6 +45,9 @@ export function createMediaHandler(
         if (body.targetId.startsWith("catalog-") && (!auth.isAdmin || body.scope !== "spot")) {
           throw new HttpError(403, "ADMIN_REQUIRED", "Only administrators can upload catalogue artwork.");
         }
+        if (body.scope === "region" && !auth.isAdmin) {
+          throw new HttpError(403, "ADMIN_REQUIRED", "Only administrators can upload regional poster artwork.");
+        }
         if (body.scope === "trip" && !(await repo.getMemberGrant?.(body.targetId, auth.sub))) {
           throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Trip access required.");
         }

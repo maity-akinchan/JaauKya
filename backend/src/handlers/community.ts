@@ -63,6 +63,27 @@ export function createCommunityHandler(
           ? "parent"
           : "traveler";
 
+      // POST /v1/threads/{threadId}/helpful — Toggle helpful upvote on a community thread
+      if (method === "POST" && threadIdParam && path.endsWith("/helpful")) {
+        if (typeof repo.toggleThreadHelpful !== "function") {
+          throw new HttpError(503, "HELPFUL_UNAVAILABLE", "Unable to update helpful vote right now.");
+        }
+        const fallbackThread = SEEDED_COMMUNITY_THREADS.find((t) => t.id === threadIdParam);
+        try {
+          const result = await repo.toggleThreadHelpful({
+            threadId: threadIdParam,
+            userSub: auth.sub,
+            fallbackThread,
+          });
+          return jsonResponse(200, { thread: result.thread, helpful: result.helpful });
+        } catch (err) {
+          if (err instanceof Error && err.message === "THREAD_NOT_FOUND") {
+            throw new HttpError(404, "THREAD_NOT_FOUND", "Thread not found.");
+          }
+          throw err;
+        }
+      }
+
       // POST /v1/reports — Any active authenticated user can report content to the Admin Moderation Queue
       if (method === "POST" && path === "/v1/reports") {
         if (typeof repo.putContentReport !== "function") {
@@ -223,6 +244,7 @@ export function createCommunityHandler(
           authorRole,
           authorType: authorRole,
           isCuratedStarter: false,
+          moderationStatus: "active",
           createdAt: new Date().toISOString(),
         };
 

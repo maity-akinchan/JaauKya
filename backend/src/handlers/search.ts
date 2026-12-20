@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import {
+  EnrichPlaceRequestSchema,
   PlaceSearchRequestSchema,
   searchSeedsLocally,
   SEEDED_UPCOMING_EVENTS,
   type CommunityThread,
+  type EnrichPlaceResponse,
   type IndiaRegion,
   type PlaceSearchResponse,
   type Spot,
@@ -82,6 +84,81 @@ export function createSearchHandler(
       const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
+
+      // POST /v1/places/enrich — Cached Location + Public Web Reviews + AI summary for custom stays/restaurants
+      if (method === "POST" && path === "/v1/places/enrich") {
+        const body = parseJsonBody(event, EnrichPlaceRequestSchema);
+        const region = body.regionCode ? assertValidRegionCode(body.regionCode) : undefined;
+        const normalizedKey = `${body.name.toLowerCase().trim()}|${body.city.toLowerCase().trim()}|${region?.code ?? ""}`;
+        const cacheKey = crypto.createHash("sha256").update(normalizedKey).digest("hex").slice(0, 24);
+
+        if (repo.getCachedPlaceEnrichment) {
+          const cached = await repo.getCachedPlaceEnrichment(cacheKey);
+          if (cached) {
+            return jsonResponse(200, {
+              ...cached,
+              sourcesUsed: { ...cached.sourcesUsed, cached: true },
+            });
+          }
+        }
+
+        const queryText = [body.name, body.city, region?.name].filter(Boolean).join(" ");
+        const [geoSpots, webRes] = await Promise.all([
+          region
+            ? locationPlaces.searchPlaces({
+                regionCode: region.code,
+                query: queryText,
+                limit: 2,
+              })
+            : Promise.resolve([]),
+          webSearch.searchWeb({
+            query: `${queryText} reviews`,
+            maxResults: 4,
+          }),
+        ]);
+
+        const topGeo = geoSpots[0];
+        const coords = topGeo?.coordinates;
+        const mapUrl = coords
+          ? `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`
+          : undefined;
+
+        const aiHelper =
+          aiSynthesis instanceof AwsAiSynthesisService
+            ? await aiSynthesis.synthesizePlaceReviews({
+                name: body.name,
+                city: body.city || topGeo?.city || region?.capital || "",
+                externalReviews: webRes.results,
+                locationAddress: topGeo?.address,
+              })
+            : {
+                summary:
+                  webRes.results.length > 0
+                    ? `Found ${webRes.results.length} public review links for ${body.name}.`
+                    : `Shortlisted ${body.name}. Add your quote or review link for the group.`,
+                usedAi: false,
+              };
+
+        const payload: EnrichPlaceResponse = {
+          name: body.name,
+          city: body.city || topGeo?.city || region?.capital || "",
+          mapUrl,
+          coordinates: coords,
+          externalReviews: webRes.results,
+          aiSummary: aiHelper.summary,
+          sourcesUsed: {
+            locationPlaces: Boolean(topGeo),
+            webSearch: webRes.configured && webRes.results.length > 0,
+            aiSynthesis: aiHelper.usedAi,
+            cached: false,
+          },
+        };
+
+        if (repo.putCachedPlaceEnrichment) {
+          await repo.putCachedPlaceEnrichment(cacheKey, payload);
+        }
+        return jsonResponse(200, payload);
+      }
 
       // POST /v1/search/places
       if (method === "POST" && path === "/v1/search/places") {

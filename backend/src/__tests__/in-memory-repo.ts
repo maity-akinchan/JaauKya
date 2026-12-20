@@ -5,7 +5,9 @@ import {
   type CommunityThread,
   type ContentReport,
   type ContentStatus,
+  type EnrichPlaceResponse,
   type Feedback,
+  type RegionPosterOverride,
   type Spot,
   type SpotCategory,
   type Trip,
@@ -15,12 +17,14 @@ import {
 import {
   findSeededSpot,
   findSeededThread,
+  type ConversationTurn,
   type FullRepositoryPort,
   type MemberGrant,
   type ParentGrant,
   type StoredMediaRecord,
   type StoredQuickUpdate,
   type StoredReminder,
+  type TripMessage,
 } from "../lib/dynamo.js";
 import { assertValidRegionCode, HttpError } from "../lib/http.js";
 
@@ -453,7 +457,132 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return clone;
   }
 
+  private readonly messages = new Map<string, TripMessage[]>();
+  private readonly conversations = new Map<string, ConversationTurn[]>();
+  private readonly threadHelpful = new Set<string>();
+  private readonly regionPosters = new Map<string, RegionPosterOverride>();
+  private readonly enrichCache = new Map<string, EnrichPlaceResponse>();
+
+  async recentMessages(tripId: string): Promise<TripMessage[]> {
+    return structuredClone(this.messages.get(tripId) ?? []);
+  }
+
+  async postMessage(
+    tripId: string,
+    message: TripMessage,
+    _userSub: string,
+    answer?: TripMessage
+  ): Promise<void> {
+    const list = this.messages.get(tripId) ?? [];
+    list.push(structuredClone(message));
+    if (answer) list.push(structuredClone(answer));
+    this.messages.set(tripId, list.slice(-60));
+  }
+
   async listAdminAudits(limit = 100): Promise<AdminAuditEntry[]> {
     return this.audits.slice(0, limit).map((a) => structuredClone(a));
+  }
+
+  async voteOnMessagePoll(
+    tripId: string,
+    messageId: string,
+    optionId: string,
+    userSub: string
+  ): Promise<TripMessage | null> {
+    const list = this.messages.get(tripId) ?? [];
+    const idx = list.findIndex((m) => m.id === messageId);
+    if (idx < 0) return null;
+    const msg = list[idx];
+    if (!msg.toolPayload || msg.toolPayload.type !== "poll") return null;
+    const updated: TripMessage = {
+      ...msg,
+      toolPayload: {
+        ...msg.toolPayload,
+        options: msg.toolPayload.options.map((opt) =>
+          opt.id !== optionId
+            ? opt
+            : {
+                ...opt,
+                votes: opt.votes.includes(userSub)
+                  ? opt.votes.filter((v) => v !== userSub)
+                  : [...opt.votes, userSub],
+              }
+        ),
+      },
+    };
+    list[idx] = updated;
+    this.messages.set(tripId, list);
+    return structuredClone(updated);
+  }
+
+  async getConversationTurns(tripId: string, userSub: string): Promise<ConversationTurn[]> {
+    return structuredClone(this.conversations.get(`${tripId}#${userSub}`) ?? []);
+  }
+
+  async appendConversationTurns(
+    tripId: string,
+    userSub: string,
+    turns: ConversationTurn[]
+  ): Promise<void> {
+    const key = `${tripId}#${userSub}`;
+    const merged = [...(this.conversations.get(key) ?? []), ...turns].slice(-12);
+    this.conversations.set(key, structuredClone(merged));
+  }
+
+  async toggleThreadHelpful(input: {
+    threadId: string;
+    userSub: string;
+    fallbackThread?: CommunityThread;
+  }): Promise<{ thread: CommunityThread; helpful: boolean }> {
+    let thread = this.threads.get(input.threadId);
+    if (!thread && input.fallbackThread) {
+      thread = await this.materializeThread(input.fallbackThread);
+    }
+    if (!thread) throw new Error("THREAD_NOT_FOUND");
+    const key = `${thread.id}#${input.userSub}`;
+    let helpful: boolean;
+    let delta: number;
+    if (this.threadHelpful.has(key)) {
+      this.threadHelpful.delete(key);
+      helpful = false;
+      delta = -1;
+    } else {
+      this.threadHelpful.add(key);
+      helpful = true;
+      delta = 1;
+    }
+    const updated: CommunityThread = {
+      ...thread,
+      likeCount: Math.max(0, (thread.likeCount ?? 0) + delta),
+    };
+    this.threads.set(thread.id, updated);
+    return { thread: structuredClone(updated), helpful };
+  }
+
+  async getRegionPoster(regionCode: string): Promise<RegionPosterOverride | null> {
+    const found = this.regionPosters.get(regionCode);
+    return found ? structuredClone(found) : null;
+  }
+
+  async listRegionPosters(): Promise<RegionPosterOverride[]> {
+    return [...this.regionPosters.values()].map((p) => structuredClone(p));
+  }
+
+  async putRegionPoster(override: RegionPosterOverride): Promise<RegionPosterOverride> {
+    const clone = structuredClone(override);
+    this.regionPosters.set(clone.regionCode, clone);
+    return clone;
+  }
+
+  async getCachedPlaceEnrichment(cacheKey: string): Promise<EnrichPlaceResponse | null> {
+    const found = this.enrichCache.get(cacheKey);
+    return found ? structuredClone(found) : null;
+  }
+
+  async putCachedPlaceEnrichment(
+    cacheKey: string,
+    response: EnrichPlaceResponse
+  ): Promise<void> {
+    this.enrichCache.set(cacheKey, structuredClone(response));
   }
 }

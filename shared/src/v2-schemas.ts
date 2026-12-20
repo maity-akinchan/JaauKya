@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TripSchema } from "./schemas.js";
+import { SafeHttpsUrlSchema, TripSchema } from "./schemas.js";
 
 export const USER_ROLES = ["traveler", "parent", "admin"] as const;
 export const UserRoleSchema = z.enum(USER_ROLES);
@@ -14,7 +14,7 @@ export const ACCOUNT_STATUSES = ["active", "suspended"] as const;
 export const AccountStatusSchema = z.enum(ACCOUNT_STATUSES);
 export type AccountStatus = z.infer<typeof AccountStatusSchema>;
 
-export const CONTENT_STATUSES = ["active", "flagged", "hidden", "removed"] as const;
+export const CONTENT_STATUSES = ["active", "pending", "flagged", "hidden", "removed"] as const;
 export const ContentStatusSchema = z.enum(CONTENT_STATUSES);
 export type ContentStatus = z.infer<typeof ContentStatusSchema>;
 
@@ -133,6 +133,8 @@ export const IndiaRegionSchema = z.object({
   highlights: z.array(z.string().min(1).max(80)).min(2).max(6),
   artIndex: z.number().int().min(0),
   visualTheme: RegionVisualThemeSchema,
+  customPosterMediaId: z.string().optional(),
+  customPosterUrl: z.string().optional(),
 });
 export type IndiaRegion = z.infer<typeof IndiaRegionSchema>;
 
@@ -182,6 +184,15 @@ export const SpotSchema = z.object({
   authorName: z.string().optional(),
   isCuratedStarter: z.boolean().default(false),
   moderationStatus: ContentStatusSchema.default("active"),
+  mapUrl: SafeHttpsUrlSchema.optional(),
+  reviewUrl: SafeHttpsUrlSchema.optional(),
+  listingTier: z.enum(["featured", "standard"]).optional(),
+  partnerMeta: z
+    .object({
+      label: z.string().trim().max(80).optional(),
+      externalUrl: SafeHttpsUrlSchema.optional(),
+    })
+    .optional(),
   createdAt: z.string(),
 });
 export type Spot = z.infer<typeof SpotSchema>;
@@ -195,6 +206,8 @@ export const CreateSpotRequestSchema = z.object({
   summary: z.string().trim().min(3).max(600),
   tags: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
   mediaIds: z.array(z.string().min(1)).max(8).default([]),
+  mapUrl: SafeHttpsUrlSchema.optional(),
+  reviewUrl: SafeHttpsUrlSchema.optional(),
 });
 export type CreateSpotRequest = z.infer<typeof CreateSpotRequestSchema>;
 
@@ -204,7 +217,7 @@ export const RateSpotRequestSchema = z.object({
 });
 export type RateSpotRequest = z.infer<typeof RateSpotRequestSchema>;
 
-export const MEDIA_SCOPES = ["spot", "trip", "thread", "profile"] as const;
+export const MEDIA_SCOPES = ["spot", "trip", "thread", "profile", "region"] as const;
 export const MediaScopeSchema = z.enum(MEDIA_SCOPES);
 export type MediaScope = z.infer<typeof MediaScopeSchema>;
 
@@ -285,6 +298,7 @@ export const CommunityCommentSchema = z.object({
   authorRole: UserRoleSchema,
   authorType: AuthorTypeSchema,
   isCuratedStarter: z.boolean().default(false),
+  moderationStatus: ContentStatusSchema.default("active"),
   createdAt: z.string(),
 });
 export type CommunityComment = z.infer<typeof CommunityCommentSchema>;
@@ -295,10 +309,10 @@ export const CreateCommentRequestSchema = z.object({
 export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>;
 
 export const ModerationDecisionSchema = z.object({
-  status: z.enum(["APPROVED", "REJECTED"]),
+  status: z.enum(["APPROVED", "REJECTED", "PENDING"]),
   reasonCode: z.string().optional(),
   consumerMessage: z.string().optional(),
-  provider: z.enum(["bedrock", "comprehend", "deterministic-guard"]),
+  provider: z.enum(["bedrock", "gemini", "comprehend", "deterministic-guard"]),
 });
 export type ModerationDecision = z.infer<typeof ModerationDecisionSchema>;
 
@@ -371,6 +385,13 @@ export const PredefinedTripPlanSchema = z.object({
   templateId: z.string().min(1),
   regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
   tagline: z.string().min(1).max(160),
+  listingTier: z.enum(["featured", "standard"]).optional(),
+  partnerMeta: z
+    .object({
+      label: z.string().trim().max(80).optional(),
+      externalUrl: SafeHttpsUrlSchema.optional(),
+    })
+    .optional(),
   trip: TripSchema,
 });
 export type PredefinedTripPlan = z.infer<typeof PredefinedTripPlanSchema>;
@@ -453,7 +474,7 @@ export const AdminUpdateUserRequestSchema = z
   });
 export type AdminUpdateUserRequest = z.infer<typeof AdminUpdateUserRequestSchema>;
 
-export const ADMIN_MODERATION_ACTIONS = ["approve", "hide", "remove", "restore", "dismiss"] as const;
+export const ADMIN_MODERATION_ACTIONS = ["approve", "hide", "remove", "restore", "dismiss", "retry"] as const;
 export const AdminModerationActionSchema = z.enum(ADMIN_MODERATION_ACTIONS);
 export type AdminModerationAction = z.infer<typeof AdminModerationActionSchema>;
 
@@ -498,4 +519,104 @@ export const AdminOverviewResponseSchema = z.object({
   }),
   recentAudit: z.array(AdminAuditEntrySchema),
 });
+
+// ============================================================================
+// v3.1 Interactive Trip Chat Tools, State Poster Overrides & Review Enrichment
+// ============================================================================
+
+export const ChatPollOptionSchema = z.object({
+  id: z.string().min(1).max(40),
+  label: z.string().trim().min(1).max(100),
+  votes: z.array(z.string().min(1)).default([]),
+});
+export type ChatPollOption = z.infer<typeof ChatPollOptionSchema>;
+
+export const ChatToolPayloadSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("stay_proposal"),
+    role: z.enum(["primary", "backup"]).default("primary"),
+    name: z.string().trim().min(1).max(120),
+    city: z.string().trim().max(80).default(""),
+    amountPaise: z.number().int().nonnegative().nullable().default(null),
+    mapUrl: SafeHttpsUrlSchema.default(""),
+    reviewUrl: SafeHttpsUrlSchema.default(""),
+    notes: z.string().trim().max(260).default(""),
+  }),
+  z.object({
+    type: z.literal("route_proposal"),
+    role: z.enum(["primary", "backup"]).default("primary"),
+    mode: z.string().trim().min(1).max(40).default("Bus"),
+    summary: z.string().trim().min(1).max(160),
+    departure: z.string().trim().max(20).default(""),
+    amountPaise: z.number().int().nonnegative().nullable().default(null),
+    notes: z.string().trim().max(260).default(""),
+  }),
+  z.object({
+    type: z.literal("spot_drop"),
+    spotId: z.string().max(120).optional(),
+    name: z.string().trim().min(1).max(120),
+    category: z.string().trim().max(40).default("sightseeing"),
+    day: z.number().int().min(1).max(365).default(1),
+    time: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).default("10:00"),
+    mapUrl: SafeHttpsUrlSchema.default(""),
+    reviewUrl: SafeHttpsUrlSchema.default(""),
+  }),
+  z.object({
+    type: z.literal("poll"),
+    question: z.string().trim().min(3).max(180),
+    kind: z.enum(["dates", "stay", "budget", "general"]).default("general"),
+    options: z.array(ChatPollOptionSchema).min(2).max(4),
+  }),
+  z.object({
+    type: z.literal("check_assign"),
+    question: z.string().trim().min(3).max(200),
+    item: z.string().trim().max(40).default("Stay"),
+    assignee: z.string().trim().max(80).default(""),
+  }),
+]);
+export type ChatToolPayload = z.infer<typeof ChatToolPayloadSchema>;
+
+export const RegionPosterOverrideSchema = z.object({
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  posterMediaId: z.string().min(1).max(120).nullable().default(null),
+  posterUrl: z.string().optional(),
+  updatedBySub: z.string().optional(),
+  updatedAt: z.string(),
+});
+export type RegionPosterOverride = z.infer<typeof RegionPosterOverrideSchema>;
+
+export const AdminUpdateRegionPosterRequestSchema = z.object({
+  posterMediaId: z.string().trim().min(1).max(120).nullable(),
+  reason: z.string().trim().min(3).max(300).default("Updated regional poster artwork"),
+});
+export type AdminUpdateRegionPosterRequest = z.infer<typeof AdminUpdateRegionPosterRequestSchema>;
+
+export const EnrichPlaceRequestSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  city: z.string().trim().max(80).default(""),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/).optional(),
+  category: z.string().trim().max(40).optional(),
+});
+export type EnrichPlaceRequest = z.infer<typeof EnrichPlaceRequestSchema>;
+
+export const EnrichPlaceResponseSchema = z.object({
+  name: z.string(),
+  city: z.string(),
+  mapUrl: z.string().optional(),
+  coordinates: z
+    .object({
+      lat: z.number(),
+      lng: z.number(),
+    })
+    .optional(),
+  externalReviews: z.array(ExternalSearchResultSchema).default([]),
+  aiSummary: z.string(),
+  sourcesUsed: z.object({
+    locationPlaces: z.boolean(),
+    webSearch: z.boolean(),
+    aiSynthesis: z.boolean(),
+    cached: z.boolean().default(false),
+  }),
+});
+export type EnrichPlaceResponse = z.infer<typeof EnrichPlaceResponseSchema>;
 export type AdminOverviewResponse = z.infer<typeof AdminOverviewResponseSchema>;
