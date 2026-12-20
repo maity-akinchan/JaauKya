@@ -1,84 +1,83 @@
-# Jaau Kya? 🎒🏔️
+# Jaau Kya? 🎒
 
-**Friends ke saath planning.**  
-**Ghar walon ke saath understanding.**  
-**Aur apne liye thodi travelling.**
+**Plan the trip together. Keep family in the loop.**
 
-### SafarSaathi
+Jaau Kya? helps friends turn a rough trip idea into a plan they can discuss, check and share with family. Travelers compare routes, stays, timing and quotes, track the questions that still need an answer, and publish a clear family proposal. Parents can review that version, ask about its details, request a change, or approve it. The app keeps decisions attached to the version being reviewed, so a question like “Can you come back earlier?” can become a concrete request without silently rewriting the traveler’s plan.
 
-Open Chat on Android or Trip chat and planning in the web trip preview. Ask privately to keep the question and reply out of group history. Ask together to share both with current and future members. Only the organiser can add a linked friend, remove access or share a family copy. New invitations require a verified email. Existing users can save their profile again to register it.
+The product is for adult travelers who choose to share trip information. It does not certify that weather, roads or destinations are safe, and it does not represent a quote as a booking. Unknowns stay visible for people to verify.
 
-Regional totals count distinct creators of new trips since rollout. Totals are hidden below 100 and rounded down to the nearest hundred. They do not measure attendance, bookings or individual attractions.
+## What you can do
 
-**Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 16 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
+- **Plan with friends:** create a trip, compare options, collect place and cost details, and coordinate in a trip chat.
+- **Keep a useful checklist:** assign practical questions, record answers and sources, and revisit checks when the related plan changes.
+- **Share a reviewable family proposal:** publish a versioned snapshot with the fields you choose to share. Parents can inspect the plan and its open questions without needing access to the travelers’ private conversation.
+- **Turn family concerns into next steps:** Safar Saathi answers from the authorized trip view when an AI provider is configured; supported changes are shown for review, and the traveler remains in control of applying them.
+- **Explore India together:** browse illustrated destinations across all 28 states and 8 union territories, share photos and travel notes, and discover community recommendations.
+- **Choose when to share updates:** send trip milestones and optional location check-ins to people you have chosen. Location sharing is not presented as continuous protection.
 
-Trip details come from travelers and their sources. Quotes can change. Review outstanding checks before making decisions about weather, access or bookings.
+## How it is put together
 
-[Family review workflow](docs/family-review.md) · [App icons](docs/brand/README.md) · [36 landmark illustrations](docs/region-art-gallery.jpg)
+The app is split across a native Android client and a responsive web client, backed by shared TypeScript schemas and server-side authorization. The architecture keeps family proposals as immutable versions, uses optimistic revisions to reject stale trip edits, and checks access against trip membership and family grants before returning private data. Checklist answers and plan dependencies are evaluated deterministically; AI output does not itself authorize a plan write.
 
----
+Media uses private S3 objects and short-lived presigned URLs. Trip and social conversations are stored separately from proposal snapshots, with access scoped to their participants. These choices let the product share the right information with the right people while keeping trip plans, private questions and family review history distinct.
 
-## Key Capabilities (v2)
+### AWS services and open source
 
-1. **Unified Onboarding, Profile & Family/Friends Circle**
-   - Both **Travelers** and **Parents** onboard cleanly, choose their role and preferred language (`en-IN`, `hi-IN`, `bn-IN`, `hinglish`), manage their Family & Friends circle, and participate across regional discovery and community threads.
-2. **All 28 States & 8 Union Territories with Landmark Illustrations**
-   - Dedicated screens, seasonal windows, highlights, predefined trip templates (`12+` famous Indian circuits + per-region starter generator), and original landmark covers with lightweight thumbnail variants (`docs/state-artwork-prompts.md`).
-3. **Categorized Visiting Spots, Ratings, Highlights & Cloud Photo Sharing**
-   - Hotels, monuments, restaurants, cafes, nature spots, spiritual sites, and markets — seeded across all 36 regions (`77` curated spots), enriched via Amazon Location Places API v2 (`@aws-sdk/client-geo-places`), rated/highlighted by users, and paired with device photo picking + private S3 presigned uploads.
-4. **AI-Moderated Regional Community & Cold-Start Starters**
-   - `72` clearly badged `"Curated Starter"` discussions, local tips, and spot highlights alongside real traveler/parent posts. User submissions are moderated server-side via deterministic guards + Amazon Comprehend PII detection + Amazon Bedrock (`qwen.qwen3-32b-v1:0`).
-5. **AI Place Search & Upcoming Events**
-   - Combines in-app community threads, curated/DynamoDB spots, Amazon Location Places v2, optional external web search (`Tavily` / `Serper` / `Brave` via `SEARCH_API_KEY`), and Bedrock Converse synthesis — degrading gracefully to curated calendars when no external search key is configured.
-6. **Deterministic Dependency Invalidation & Privacy-Bounded Family Proposals**
-   - Swapping stays or party sizes invalidates dependent checklist checks cleanly while preserving unaffected answers, uses integer-paise math, and lets parents review immutable, privacy-projected `Version` snapshots with multilingual Bedrock Q&A and streaming voice.
+- **Amazon Cognito** handles sign-in and identity.
+- **Amazon API Gateway and AWS Lambda** provide authenticated application APIs and serverless handlers.
+- **Amazon DynamoDB** stores trips, versioned family proposals, checks, memberships and conversations.
+- **Amazon S3** stores private photo and chat media with presigned upload and retrieval URLs.
+- **Amazon Bedrock** is the configured provider path for grounded assistant and content tasks where model access is available. The assistant has a deterministic fallback; a fallback response should not be confused with a live model response.
+- **Amazon Location Service** supports place search and route estimates.
+- **Amazon SNS and EventBridge Scheduler** support family notifications and scheduled reminders.
+- **AWS CDK** defines the infrastructure; the Android client is Kotlin/Jetpack Compose, and the web client is Next.js with React. Shared contracts and runtime validation use TypeScript and Zod.
 
----
+Cloud features require a configured deployment, identity pool/client settings and API URL. Provider access, credentials, search keys and regional service availability affect which integrations are active. See the deployment guide before treating any integration as live.
 
-## Monorepo Layout
+## Repository layout
 
 ```text
 JaauKya/
-├── app/         # Native Android app (Kotlin, Jetpack Compose, Material 3, OkHttp, Robolectric)
-├── shared/      # Shared Zod schemas, 36-region seeds, deterministic dependency & moderation helpers
-├── backend/     # AWS Lambda handlers (Node.js 22 ARM64): Trips, Family, Assistant, Updates, Profile, Spots, Community, Media, Search
-├── infra/       # AWS CDK v2 (ap-south-1): Cognito, HTTP API, DynamoDB + GSI1, S3 Media Bucket, SNS, Scheduler, Alarms
-├── web/         # Next.js 15 Consumer & Parent Web App (Vitest + Amplify Hosting)
-└── docs/        # System Design, API Contracts, AWS Deployment Guide, and 36-Region Artwork Prompts
+├── app/         # Native Android client (Kotlin, Jetpack Compose)
+├── shared/      # Shared schemas, trip logic, seed data and validation
+├── backend/     # Node.js 22 AWS Lambda handlers and services
+├── infra/       # AWS CDK infrastructure definition
+├── web/         # Next.js 16 web client
+└── docs/        # Product, system design, API, deployment and artwork documentation
 ```
 
----
+## Local development
 
-## Quick Start (Local Development & Verification)
+### TypeScript packages
 
-### 1. TypeScript Packages (`shared`, `backend`, `infra`, `web`)
+Requires Node.js 20 or newer.
+
 ```bash
 npm ci
-npm run build --workspace=shared
-npm test                          # Runs shared + backend + infra (+ web vitest)
-npm run synth --workspace=infra   # Synthesizes CloudFormation template for ap-south-1
-npm run build --workspace=web     # Builds Next.js Web App
-npm run dev:web                   # Starts the web sign-in screen on port 3000
+npm run build
+npm test
+npm run synth --workspace=infra
+npm run dev:web
 ```
 
-Cloud features on both clients require deployed API and Cognito configuration. See the configuration section of the deployment guide.
+The web sign-in and cloud-backed flows require the environment values described in the deployment guide. `cdk synth` creates a local CloudFormation template; it does not deploy AWS resources.
 
-### 2. Android App (`app/`) — Requires JDK 21 and Android SDK 35
+### Android
+
+Requires the JDK and Android SDK versions configured by the project.
+
 ```bash
-JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew testDebugUnitTest assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
-- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
-- Rendered UI screenshots: `app/build/reports/screenshots/*.png`
-
-### 3. Deploy to AWS (`ap-south-1`)
-See [docs/aws-deployment.md](docs/aws-deployment.md) for `cdk deploy`, `SEARCH_API_KEY` configuration, Cognito setup, Amplify Hosting, and live `curl` smoke tests.
-
----
 
 ## Documentation
-- [Product Requirements](docs/product-requirements.md)
+
+- [Product requirements](docs/product-requirements.md)
+- [System design and architecture](docs/system-design.md)
 - [Architecture PDF](docs/jaaukya-architecture.pdf)
-- [System Design & Architecture](docs/system-design.md)
-- [API Contracts & Authorization Matrix](docs/api-contracts.md)
-- [AWS Deployment Guide (`ap-south-1`)](docs/aws-deployment.md)
-- [36 States & UTs Artwork Prompts](docs/state-artwork-prompts.md)
+- [API contracts and authorization matrix](docs/api-contracts.md)
+- [AWS deployment guide](docs/aws-deployment.md)
+- [Family review workflow](docs/family-review.md)
+- [36-region artwork prompts](docs/state-artwork-prompts.md)
+- [App icons](docs/brand/README.md)
+

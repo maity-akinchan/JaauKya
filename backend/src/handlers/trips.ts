@@ -329,7 +329,10 @@ export function createTripsHandler(
           options: trip.options,
           selected: trip.selected,
           versions: current.versions,
-          tasks: current.tasks,
+          // Checklist edits are part of the organizer's trip draft. Keeping
+          // the server's old list here made add/edit actions appear to work
+          // until refresh, when the old checklist was loaded again.
+          tasks: trip.tasks,
           checkIns: current.checkIns,
         }, activePlan(trip));
         const saved = await repo.saveTripOptimistic(normalized, expectedRevision);

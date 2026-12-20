@@ -281,7 +281,13 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     })) as APIGatewayProxyStructuredResultV2;
     expect(parentRead.statusCode).toBe(200);
 
-    const edited = { ...ownerTrip, title: "Revised trip", tasks: [], checkIns: ["forged"], versions: [] };
+    const edited = {
+      ...ownerTrip,
+      title: "Revised trip",
+      tasks: [...ownerTrip.tasks, { id: "new-check", question: "Confirm return pickup", item: "Return", answers: [] }],
+      checkIns: ["forged"],
+      versions: [],
+    };
     const ownerUpdate = await handler(mockEvent({
       method: "PUT",
       path: `/v1/trips/${trip.id}`,
@@ -293,7 +299,11 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     expect(ownerUpdate.statusCode).toBe(200);
     const saved = JSON.parse(ownerUpdate.body!).trip as Trip;
     expect(saved.title).toBe("Revised trip");
-    expect(saved.tasks).toEqual(ownerTrip.tasks);
+    expect(saved.tasks.at(-1)).toMatchObject({
+      id: "new-check",
+      question: "Confirm return pickup",
+      item: "Return",
+    });
     expect(saved.checkIns).toEqual(ownerTrip.checkIns);
     expect(saved.versions).toEqual(ownerTrip.versions);
   });
