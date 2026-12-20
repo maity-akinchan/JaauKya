@@ -16,7 +16,8 @@ import {
 } from "@jaaukya/shared";
 import { isVerifiedContact, verifiedIdentityEmail, type DirectoryProfile } from "../lib/identity.js";
 import { requireActiveAuth } from "../lib/auth.js";
-import { defaultRepo, type ProfileRepositoryPort } from "../lib/dynamo.js";
+import { enforceUserQuota } from "../lib/quota.js";
+import { defaultRepo, type ProfileRepositoryPort, type TripRepositoryPort } from "../lib/dynamo.js";
 import {
   assertValidRegionCode,
   handleHttp,
@@ -89,7 +90,7 @@ function extractCognitoUsername(event: APIGatewayProxyEventV2, fallbackSub: stri
 }
 
 export function createProfileHandler(
-  repo: ProfileRepositoryPort = defaultRepo(),
+  repo: ProfileRepositoryPort & Partial<Pick<TripRepositoryPort, "consumeUserQuota">> = defaultRepo(),
   groupSync: CognitoGroupSyncPort = new AwsCognitoGroupSyncService()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
@@ -176,6 +177,7 @@ export function createProfileHandler(
         const current = await repo.getProfile(auth.sub);
         if (!isVerifiedContact(current, verifiedIdentityEmail(event))) throw new HttpError(403, "ACCESS_DENIED", "Verified profile required.");
         if (!repo.createCircleInvite) throw new HttpError(503, "UNAVAILABLE", "Invites unavailable.");
+        await enforceUserQuota(repo, auth.sub, "circle_invite");
         const code = crypto.randomBytes(18).toString("base64url");
         const expiresAt = Math.floor(Date.now() / 1000) + 7 * 86400;
         await repo.createCircleInvite(crypto.createHash("sha256").update(code).digest("hex"), { ownerSub: auth.sub, expiresAt });
@@ -184,6 +186,7 @@ export function createProfileHandler(
       if (method === "POST" && path === "/v1/circle/invites/redeem") {
         const { code } = parseJsonBody(event, z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{24}$/) }));
         if (!repo.getCircleInvite || !repo.redeemCircleInvite) throw new HttpError(503, "UNAVAILABLE", "Invites unavailable.");
+        await enforceUserQuota(repo, auth.sub, "circle_invite");
         const digest = crypto.createHash("sha256").update(code).digest("hex");
         const invite = await repo.getCircleInvite(digest);
         const invalid = () => new HttpError(400, "INVALID_INVITE", "Invite unavailable.", undefined, "This invite is expired, already used or invalid.");

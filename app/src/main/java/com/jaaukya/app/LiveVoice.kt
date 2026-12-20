@@ -164,7 +164,7 @@ internal fun LiveVoiceButton(aws: AwsGatewayClient, language: String, tripId: St
         Button(onClick = { if (call != null || state == "Connecting") end() else consent = true }) {
             Text(if (call != null || state == "Connecting") "End live voice" else "Live voice")
         }
-        if (state.isNotBlank()) Text(state, style = MaterialTheme.typography.labelSmall)
+        if (state.isNotBlank()) Text(if (state == "Listening") "Listening · interrupt anytime" else state, style = MaterialTheme.typography.labelSmall)
     }
     if (consent) AlertDialog(
         onDismissRequest = { consent = false },

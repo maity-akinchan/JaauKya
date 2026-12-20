@@ -753,3 +753,32 @@ async function saveVerifiedParent(repo: InMemoryJaauKyaRepository, userSub: stri
   await repo.putProfile(profile);
   return email;
 }
+
+it("only mints live voice tokens for authorized trips and limits the context to the family snapshot", async () => {
+  const repo = new InMemoryTripRepo();
+  const trip = createSampleManaliTrip();
+  await repo.createTrip(trip, { tripId: trip.id, userSub: "owner", role: "OWNER" });
+  const snapshot = { ...trip, title: "Family snapshot", destination: "Visible destination" };
+  await repo.putFamilyVersion(trip.id, {
+    ...((await import("@jaaukya/shared")).projectFamilyVersion(trip, { recipientSub: "parent" }).version),
+    number: 1, trip: snapshot,
+  }, { tripId: trip.id, parentSub: "parent", latestVersion: 1, revoked: false, recipientLabel: "Parent", updatedAt: new Date().toISOString() });
+  const fetchMock = vi.fn(async (_url: unknown, _init: unknown) => new Response(JSON.stringify({ name: "short-lived-token" }), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubEnv("GEMINI_API_KEY", "test-key");
+  try {
+    const handler = createAssistantHandler(repo);
+    const call = (sub: string, body: unknown) => handler(mockEvent({ sub, method: "POST", path: "/v1/voice/live", groups: ["traveler"], body })) as Promise<APIGatewayProxyStructuredResultV2>;
+    expect((await call("stranger", { tripId: trip.id, language: "hi-IN" })).statusCode).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const response = await call("parent", { tripId: trip.id, versionNumber: 1, language: "hi-IN" });
+    expect(response.statusCode).toBe(200);
+    const sent = JSON.stringify(fetchMock.mock.calls[0][1]);
+    expect(sent).toContain("Family snapshot");
+    expect(sent).toContain("Visible destination");
+    expect(JSON.parse(response.body!)).not.toHaveProperty("apiKey");
+    await repo.revokeFamilyVersion(trip.id, 1, "parent");
+    expect((await call("parent", { tripId: trip.id, versionNumber: 1, language: "hi-IN" })).statusCode).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});

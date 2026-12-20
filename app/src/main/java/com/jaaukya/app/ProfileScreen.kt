@@ -177,7 +177,7 @@ fun ProfileScreen(
                     Text("Family & Friends", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
                     Text("${circle.size} in your circle", fontSize = 12.sp, color = JaauKyaColors.Muted)
                 }
-                CircleIconButton(
+                if (onInvite == null) CircleIconButton(
                     icon = Icons.Rounded.PersonAdd,
                     contentDescription = "Add circle contact",
                     containerColor = JaauKyaColors.Coral,
