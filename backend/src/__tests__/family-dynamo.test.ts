@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { SEEDED_SPOTS, createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
+import { type CircleConnection, SEEDED_SPOTS, createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
 import { expect, it } from "vitest";
 import { DynamoTripRepository } from "../lib/dynamo.js";
 
@@ -33,6 +33,19 @@ it.skipIf(!port)("persists family versions and concurrent replies atomically", a
     await repo.saveCatalogSpot({...existing,catalogRevision:2,mediaIds:["replacement"]},existing);
     await expect(repo.saveCatalogSpot(place,existing)).rejects.toMatchObject({statusCode:409});
     expect((await repo.listCatalogEntries())[0].mediaIds).toEqual(["replacement"]);
+    const invite = { ownerSub: "inviter", expiresAt: Math.floor(Date.now() / 1000) + 100 };
+    await repo.createCircleInvite("test-digest", invite);
+    expect(await repo.getCircleInvite("test-digest")).toEqual(invite);
+    const connect = (ownerSub: string, contactSub: string): CircleConnection => ({
+      ownerSub, contactSub, connectionId: "connection-" + contactSub, displayName: contactSub,
+      email: contactSub + "@example.com", relation: "friend", role: "traveler", status: "active", createdAt: new Date().toISOString(),
+    });
+    const forward = connect("inviter", "recipient"), back = connect("recipient", "inviter");
+    const claims = await Promise.all([repo.redeemCircleInvite("test-digest", invite, forward, back),
+      repo.redeemCircleInvite("test-digest", invite, connect("inviter", "other"), connect("other", "inviter"))]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await repo.getCircleInvite("test-digest")).toBeNull();
+    expect(await repo.listCircleConnections("inviter")).toHaveLength(1);
     const sample = createSampleManaliTrip();
     const tripId = sample.id;
     const owner = { tripId, userSub: "owner", role: "OWNER" as const };

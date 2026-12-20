@@ -25,6 +25,7 @@ android {
         versionCode 2
         versionName '1.1'
         buildConfigField 'String', 'API_BASE_URL', "\"${awsProp('JAAUKYA_API_BASE_URL')}\""
+        buildConfigField 'String', 'WEB_APP_URL', "\"${awsProp('JAAUKYA_WEB_APP_URL')}\""
         buildConfigField 'String', 'AWS_REGION', "\"${awsProp('JAAUKYA_AWS_REGION', 'ap-south-1')}\""
         buildConfigField 'String', 'COGNITO_CLIENT_ID', "\"${awsProp('JAAUKYA_COGNITO_CLIENT_ID')}\""
     }

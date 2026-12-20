@@ -5,6 +5,7 @@ import type { ConcernAnalysis } from "@jaaukya/shared";
 import { Mic, PhoneCall, PhoneOff, Send, Square, Volume2, VolumeX } from "lucide-react";
 import type { AuthSession } from "@/lib/auth";
 import { askConcern } from "@/lib/api";
+import { LiveVoice } from "@/components/LiveVoice";
 import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 
 interface ChatTurn {
@@ -167,6 +168,7 @@ export function ParentCompanionChat({
             {voice.voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             {voice.voiceEnabled ? "Voice on" : "Muted"}
           </button>
+          <LiveVoice session={session} language={language} tripId={tripId} versionNumber={versionNumber} onStart={() => { if (voice.handsFree) voice.toggleHandsFree(); else voice.interruptNow(false); }} />
           <button
             type="button"
             onClick={voice.toggleHandsFree}
@@ -177,7 +179,7 @@ export function ParentCompanionChat({
             }`}
           >
             {voice.handsFree ? <PhoneOff className="h-3.5 w-3.5" /> : <PhoneCall className="h-3.5 w-3.5" />}
-            {voice.handsFree ? "End live voice" : "Live voice"}
+            {voice.handsFree ? "End hands-free" : "Hands-free"}
           </button>
         </div>
       </div>

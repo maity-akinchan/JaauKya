@@ -174,7 +174,11 @@ export interface TripRepositoryPort {
   getReminder(tripId: string, reminderId: string): Promise<StoredReminder | null>;
 }
 
+export type CircleInvite = { ownerSub: string; expiresAt: number };
 export interface ProfileRepositoryPort {
+  createCircleInvite?(digest: string, invite: CircleInvite): Promise<void>;
+  getCircleInvite?(digest: string): Promise<CircleInvite | null>;
+  redeemCircleInvite?(digest: string, invite: CircleInvite, connection: CircleConnection, reciprocal: CircleConnection): Promise<boolean>;
   getProfile(userSub: string): Promise<UserProfile | null>;
   putProfile(profile: UserProfile): Promise<UserProfile>;
   getProfileByEmail(email: string): Promise<UserProfile | null>;
@@ -1026,6 +1030,38 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return (res.Items?.[0]?.profile as UserProfile | undefined) ?? null;
+  }
+
+  async createCircleInvite(digest: string, invite: CircleInvite): Promise<void> {
+    await this.doc.send(new PutCommand({
+      TableName: this.tableName,
+      Item: { PK: "INVITE#" + digest, SK: "CIRCLE", entityType: "CIRCLE_INVITE", ...invite },
+      ConditionExpression: "attribute_not_exists(PK)",
+    }));
+  }
+
+  async getCircleInvite(digest: string): Promise<CircleInvite | null> {
+    const result = await this.doc.send(new GetCommand({
+      TableName: this.tableName, Key: { PK: "INVITE#" + digest, SK: "CIRCLE" }, ConsistentRead: true,
+    }));
+    return result.Item ? { ownerSub: String(result.Item.ownerSub), expiresAt: Number(result.Item.expiresAt) } : null;
+  }
+
+  async redeemCircleInvite(digest: string, invite: CircleInvite, connection: CircleConnection, reciprocal: CircleConnection): Promise<boolean> {
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: [
+        { Delete: { TableName: this.tableName, Key: { PK: "INVITE#" + digest, SK: "CIRCLE" },
+          ConditionExpression: "ownerSub = :owner AND expiresAt > :now",
+          ExpressionAttributeValues: { ":owner": invite.ownerSub, ":now": Math.floor(Date.now() / 1000) } } },
+        ...[connection, reciprocal].map((c) => ({ Put: {
+          TableName: this.tableName, Item: { PK: "USER#" + c.ownerSub, SK: "CIRCLE#" + c.connectionId, entityType: "CIRCLE", connection: c },
+        } })),
+      ] }));
+      return true;
+    } catch (error) {
+      if ((error as { name?: string }).name === "TransactionCanceledException") return false;
+      throw error;
+    }
   }
 
   async listCircleConnections(ownerSub: string): Promise<CircleConnection[]> {

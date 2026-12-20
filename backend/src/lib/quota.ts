@@ -6,7 +6,8 @@ export type ExpensiveAction =
   | "assistant"
   | "search"
   | "moderation"
-  | "trip_assistant";
+  | "trip_assistant"
+  | "circle_invite";
 
 const DEFAULT_LIMITS: Record<ExpensiveAction, number> = {
   social: 40,
@@ -14,6 +15,7 @@ const DEFAULT_LIMITS: Record<ExpensiveAction, number> = {
   search: 10,
   moderation: 12,
   trip_assistant: 5,
+  circle_invite: 10,
 };
 
 function configuredLimit(action: ExpensiveAction): number {

@@ -2,23 +2,21 @@
 
 import { useEffect, useState } from "react";
 import {
-  CIRCLE_RELATIONS,
   INDIA_REGIONS,
   PREFERRED_LANGUAGES,
   SELF_ASSIGNABLE_ROLES,
   type CircleConnection,
-  type CircleRelation,
   type PreferredLanguage,
   type SelfAssignableRole,
   type UserProfile,
 } from "@jaaukya/shared";
-import { Images, LogOut, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Images, LogOut, Share2, ShieldCheck, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
-  addCircleContact,
+  apiFetch,
   fetchCircle,
   fetchProfile,
   removeCircleContact,
@@ -61,13 +59,15 @@ function ProfilePageContent({
   const [profileNotice, setProfileNotice] = useState("");
   const [profileError, setProfileError] = useState("");
 
-  // Add circle contact form
-  const [contactName, setContactName] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
-  const [contactRelation, setContactRelation] = useState<CircleRelation>("friend");
-  const [contactRole, setContactRole] = useState<SelfAssignableRole>("traveler");
+  const [inviteCode, setInviteCode] = useState("");
+  const [shareLink, setShareLink] = useState("");
   const [savingContact, setSavingContact] = useState(false);
   const [circleError, setCircleError] = useState("");
+  const [circleNotice, setCircleNotice] = useState("");
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get("invite");
+    if (code) { setInviteCode(code); window.history.replaceState(null, "", window.location.pathname + window.location.search); }
+  }, []);
 
   useEffect(() => {
     Promise.all([fetchProfile(session), fetchCircle(session)])
@@ -111,26 +111,32 @@ function ProfilePageContent({
     }
   }
 
-  async function handleAddContact(e: React.FormEvent) {
-    e.preventDefault();
-    if (!contactName.trim()) return;
-    setSavingContact(true);
-    setCircleError("");
+  async function shareInvite() {
+    setSavingContact(true); setCircleError(""); setCircleNotice("");
     try {
-      const created = await addCircleContact(session, {
-        displayName: contactName.trim(),
-        email: contactEmail.trim() || undefined,
-        relation: contactRelation,
-        role: contactRole,
+      const response = await apiFetch(session, "/v1/circle/invites", { method: "POST" });
+      const { code } = await response.json() as { code: string };
+      const url = window.location.origin + "/profile/#invite=" + encodeURIComponent(code);
+      setShareLink(url);
+      if (navigator.share) {
+        try { await navigator.share({ title: "Join my circle on Jaau Kya?", text: "Join my travel circle on Jaau Kya?", url }); } catch { /* link remains visible */ }
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url); setCircleNotice("Invite link copied.");
+      }
+    } catch (err) { setCircleError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed)); }
+    finally { setSavingContact(false); }
+  }
+
+  async function redeemInvite(e: React.FormEvent) {
+    e.preventDefault(); setSavingContact(true); setCircleError(""); setCircleNotice("");
+    try {
+      const code = inviteCode.trim().split("#invite=").pop() ?? "";
+      await apiFetch(session, "/v1/circle/invites/redeem", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
       });
-      setCircle((prev) => [created, ...prev]);
-      setContactName("");
-      setContactEmail("");
-    } catch (err) {
-      setCircleError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
-    } finally {
-      setSavingContact(false);
-    }
+      setCircle(await fetchCircle(session)); setInviteCode(""); setCircleNotice("You are now connected.");
+    } catch (err) { setCircleError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed)); }
+    finally { setSavingContact(false); }
   }
 
   async function handleRemoveContact(connectionId: string) {
@@ -296,89 +302,20 @@ function ProfilePageContent({
             Keep travel companions and family members in one circle for easy plan sharing.
           </p>
 
-          <form onSubmit={handleAddContact} className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#EE7A44]">
-              Add to circle
-            </h3>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <div>
-                <label htmlFor="circle-name" className="block text-[11px] font-bold text-[#6B7280]">
-                  Name
-                </label>
-                <input
-                  id="circle-name"
-                  type="text"
-                  required
-                  value={contactName}
-                  onChange={(e) => setContactName(e.target.value)}
-                  placeholder="e.g. Mum or Rohan"
-                  className="mt-1 w-full rounded-xl bg-white px-3 py-2 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                />
-              </div>
-              <div>
-                <label htmlFor="circle-email" className="block text-[11px] font-bold text-[#6B7280]">
-                  Email (optional)
-                </label>
-                <input
-                  id="circle-email"
-                  type="email"
-                  value={contactEmail}
-                  onChange={(e) => setContactEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  className="mt-1 w-full rounded-xl bg-white px-3 py-2 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                />
-              </div>
-              <div>
-                <label htmlFor="circle-relation" className="block text-[11px] font-bold text-[#6B7280]">
-                  Relation
-                </label>
-                <select
-                  id="circle-relation"
-                  value={contactRelation}
-                  onChange={(e) => setContactRelation(e.target.value as CircleRelation)}
-                  className="mt-1 w-full rounded-xl bg-white px-3 py-2 text-sm outline-none"
-                >
-                  {CIRCLE_RELATIONS.map((rel) => (
-                    <option key={rel} value={rel}>
-                      {rel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="circle-role" className="block text-[11px] font-bold text-[#6B7280]">
-                  Role
-                </label>
-                <select
-                  id="circle-role"
-                  value={contactRole}
-                  onChange={(e) => setContactRole(e.target.value as SelfAssignableRole)}
-                  className="mt-1 w-full rounded-xl bg-white px-3 py-2 text-sm outline-none"
-                >
-                  {SELF_ASSIGNABLE_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {circleError && (
-              <p role="alert" className="rounded-xl bg-[#FCE0CE] px-3 py-2 text-xs font-bold text-[#B85C14]">
-                {circleError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={savingContact}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              {savingContact ? "Adding…" : "Add contact"}
+          <div className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
+            <button type="button" disabled={savingContact} onClick={() => void shareInvite()}
+              className="inline-flex items-center gap-2 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+              <Share2 size={15} /> Share an invitation
             </button>
-          </form>
+            <p className="text-xs text-[#6B7280]">Each invitation can be accepted once within seven days. It connects your circles without sharing any trip.</p>
+            {shareLink && <input aria-label="Invitation link" readOnly value={shareLink} onFocus={e => e.target.select()} className="w-full rounded-xl bg-white p-2 text-xs" />}
+            <form onSubmit={redeemInvite} className="flex flex-wrap gap-2">
+              <input aria-label="Invitation link or code" value={inviteCode} onChange={e => setInviteCode(e.target.value)} placeholder="Paste invite link or code" className="min-w-0 flex-1 rounded-xl bg-white px-3 py-2 text-sm" />
+              <button type="submit" disabled={savingContact || !inviteCode.trim()} className="rounded-full bg-[#EE7A44] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Accept invite</button>
+            </form>
+            {circleError && <p role="alert" className="text-xs font-bold text-[#B85C14]">{circleError}</p>}
+            {circleNotice && <p role="status" className="text-xs font-bold text-[#1D7A56]">{circleNotice}</p>}
+          </div>
 
           <div className="mt-4 space-y-2.5">
             {circle.length === 0 ? (
