@@ -167,7 +167,7 @@ fun AuthGateScreen(
                                 color = JaauKyaColors.Charcoal,
                             )
                             Text(
-                                text = "Plan with friends. Share with family.",
+                                text = "Friends ke saath planning.\nGhar walon ke saath understanding.\nAur apne liye thodi travelling.",
                                 fontSize = 12.sp,
                                 color = JaauKyaColors.Muted,
                             )

@@ -82,7 +82,17 @@ export interface StoredMediaRecord {
   createdAt: string;
 }
 
+export interface TripMessage {
+  id: string;
+  author: string;
+  topic: string;
+  text: string;
+  sentAt: string;
+}
+
 export interface TripRepositoryPort {
+  recentMessages?(tripId: string): Promise<TripMessage[]>;
+  postMessage?(tripId: string, message: TripMessage): Promise<void>;
   getTrip(tripId: string): Promise<Trip | null>;
   listTravelerTripIds(userSub: string): Promise<string[]>;
   listParentGrants(parentSub: string): Promise<ParentGrant[]>;
@@ -189,6 +199,23 @@ export class DynamoTripRepository implements FullRepositoryPort {
       DynamoDBDocumentClient.from(client, {
         marshallOptions: { removeUndefinedValues: true },
       });
+  }
+
+  async recentMessages(tripId: string): Promise<TripMessage[]> {
+    const result = await this.doc.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :trip AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":trip": "TRIP#" + tripId, ":prefix": "CHAT#" },
+      Limit: 60, ScanIndexForward: false, ConsistentRead: true,
+    }));
+    return (result.Items ?? []).map(row => row.message as TripMessage).reverse();
+  }
+
+  async postMessage(tripId: string, message: TripMessage): Promise<void> {
+    await this.doc.send(new PutCommand({
+      TableName: this.tableName,
+      Item: { PK: "TRIP#" + tripId, SK: "CHAT#" + message.sentAt + "#" + message.id, message },
+    }));
   }
 
   // ---- v1 Trip Methods ----

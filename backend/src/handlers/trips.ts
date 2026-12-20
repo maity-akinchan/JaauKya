@@ -97,6 +97,20 @@ export function createTripsHandler(
         throw new HttpError(403, "NOT_A_MEMBER", "You do not have traveler access to this trip.");
       }
 
+      if (path.endsWith("/messages")) {
+        if (!repo.recentMessages || !repo.postMessage) throw new HttpError(503, "UNAVAILABLE", "Chat unavailable.");
+        if (method === "GET") return jsonResponse(200, { messages: await repo.recentMessages(tripId) });
+        if (method !== "POST") throw new HttpError(405, "METHOD", "Unsupported action.");
+        const body = parseJsonBody(event, z.object({
+          topic: z.enum(["Chat", "Place", "Dates", "Budget", "Stay", "Travel", "Food", "Booking"]),
+          text: z.string().trim().min(1).max(600),
+        }).strict());
+        const message = { ...body, id: crypto.randomUUID(), sentAt: new Date().toISOString(),
+          author: auth.name || member.name || "Trip member" };
+        await repo.postMessage(tripId, message);
+        return jsonResponse(201, { message });
+      }
+
       // GET /v1/trips/{tripId}
       if (method === "GET" && !path.endsWith("/compare")) {
         const trip = await repo.getTrip(tripId);
@@ -176,6 +190,7 @@ export function createTripsHandler(
           throw new HttpError(403, "OWNER_ONLY", "Only the trip creator can invite members.");
         }
         const body = parseJsonBody(event, AddMemberBodySchema);
+        if (body.userSub === auth.sub) throw new HttpError(400, "SELF", "You are already on this trip.");
         await repo.putMemberGrant({
           tripId,
           userSub: body.userSub,

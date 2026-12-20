@@ -158,6 +158,29 @@ function mockEvent(opts: {
 }
 
 describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
+  it("restricts the trip room to members and rejects forged authors", async () => {
+    const repo = Object.assign(new InMemoryTripRepo(), {
+      recentMessages: vi.fn(async () => []),
+      postMessage: vi.fn(async () => undefined),
+    });
+    const handler = createTripsHandler(repo);
+    const tripId = "manali";
+    repo.members.set("manali#owner", {tripId, userSub:"owner", role:"OWNER"});
+    const request = async (sub:string, body?:Record<string,string>) => {
+      const response = await handler(mockEvent({
+        path: "/v1/trips/manali/messages", pathParameters:{tripId},
+        method: body ? "POST" : "GET", sub, groups:["traveler"], body,
+      })) as APIGatewayProxyStructuredResultV2;
+      return response.statusCode;
+    };
+    expect(await request("other")).toBe(403);
+    expect(repo.recentMessages).not.toHaveBeenCalled();
+    expect(await request("owner")).toBe(200);
+    expect(await request("owner",{topic:"Stay",text:"Coorg",author:"Other"})).toBe(400);
+    expect(await request("owner",{topic:"Dates",text:"Next weekend"})).toBe(201);
+    expect(repo.postMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("enforces optimistic concurrency control (409 Conflict) and traveler RBAC", async () => {
     const repo = new InMemoryTripRepo();
     const tripsHandler = createTripsHandler(repo);
@@ -304,6 +327,8 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
       modelSource: "bedrock",
     });
     expect(hallucinated.groundingStatus).toBe("UNCONFIRMED");
+    expect(hallucinated.answerSummary).not.toContain("swimming pool");
+    expect(hallucinated.suggestedChangePreview).toBeNull();
     expect(hallucinated.citations).toHaveLength(0);
     expect(hallucinated.suggestedChecklistTask).not.toBeNull();
 

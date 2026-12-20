@@ -288,8 +288,10 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
             />
             <div>
               <h1 className="text-xl font-extrabold tracking-tight text-[#141923]">Jaau Kya?</h1>
-              <p className="text-xs font-semibold text-[#6B7280]">
-                Plan with friends. Share with family.
+              <p className="mt-1 text-sm font-medium leading-relaxed text-[#485565]">
+                Friends ke saath planning.<br />
+                Ghar walon ke saath understanding.<br />
+                <span className="font-semibold text-[#A54820]">Aur apne liye thodi travelling.</span>
               </p>
             </div>
           </div>

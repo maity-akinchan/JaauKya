@@ -910,3 +910,18 @@ export async function fetchAdminAudit(
   const data = await safeResponseJson<{ audits?: AdminAuditEntry[] }>(res);
   return data.audits ?? [];
 }
+
+export type TripMessage = { id: string; topic: string; author: string; sentAt: string; text: string };
+
+export async function tripRoom(session: AuthSession, id: string, body?: {topic:string; text:string}) {
+  const res = await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/messages",
+    body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {cache:"no-store"});
+  return safeResponseJson<{messages?:TripMessage[]; message?:TripMessage}>(res);
+}
+
+export async function addTripFriend(session: AuthSession, id: string, friend: CircleConnection) {
+  await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/members", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({userSub:friend.contactSub, name:friend.displayName}),
+  });
+}

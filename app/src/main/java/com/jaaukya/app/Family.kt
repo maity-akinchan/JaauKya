@@ -293,7 +293,7 @@ fun Family(
                 )
             }
             FamilyField("Personal note", note) { note = it.take(400) }
-            FamilyField("When will you message?", promise) { promise = it.take(200) }
+            FamilyField("Any check-in plans? (optional)", promise) { promise = it.take(200) }
             FamilyToggle("Include consented names", names) { names = it }
             FamilyToggle("Include quotes & answers", costs) { costs = it }
             TextButton(enabled = !publishing, onClick = {
@@ -689,7 +689,7 @@ internal fun FamilySwipeDeckDialog(
                             }
                         }
                         5 -> {
-                            StatusPill("Mum Asked · Voice & Q&A", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
+                            StatusPill("Ask SafarSaathi", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("hi-IN" to "हिन्दी", "en-IN" to "English", "bn-IN" to "বাংলা").forEach { (code, label) ->
@@ -781,7 +781,12 @@ internal fun FamilySwipeDeckDialog(
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(res.groundingStatus.replace('_', ' '), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
+                                    Text(when (res.groundingStatus.toString()) {
+                                    "RECORDED" -> "From the plan"
+                                    "NEEDS_RECHECK" -> "Worth checking again"
+                                    "TIMING_CONFLICT" -> "Times overlap"
+                                    else -> "Still to confirm"
+                                }, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
                                     Text(res.answerSummary, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
                                     res.citations.forEach { cit ->
                                         Text("${cit.owner} · ${cit.date} (${cit.source})", fontSize = 12.sp, color = JaauKyaColors.Muted)
@@ -861,7 +866,7 @@ private fun FamilyFeedbackForm(aws: AwsGatewayClient, version: Version, question
         val feedback = Feedback("Plan", body, action = action)
         scope.launch {
             aws.submitFamilyFeedback(version.trip.id, version.number, feedback)
-                .onSuccess { message = ""; status = "Feedback sent on v${version.number}." }
+                .onSuccess { message = ""; status = "Your message was sent." }
                 .onFailure { status = it.message ?: "Couldn’t send feedback." }
             sending = false
         }
