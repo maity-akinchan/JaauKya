@@ -851,8 +851,13 @@ internal fun SocialScreen(
             }
             else -> {
                 fun act(action: SocialAction) = submit {
-                    aws.socialAction(room.id, action).getOrThrow()
-                    if (action.action == "message") draft = ""
+                    val created = aws.socialAction(room.id, action).getOrThrow()
+                    if (action.action == "message") {
+                        draft = ""
+                        if (created != null && messages.none { it.id == created.id }) {
+                            messages = messages + created
+                        }
+                    }
                 }
                 if (room.kind == "invite") {
                     Text(room.summary())
