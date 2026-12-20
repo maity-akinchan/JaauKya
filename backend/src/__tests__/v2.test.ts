@@ -154,6 +154,45 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(env500.error.consumerMessage).not.toMatch(/dynamo|aws|crash/i);
   });
 
+  it("indexes a mobile only after Cognito verifies it for the signed-in account", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    let phone = "";
+    let verified = false;
+    let identity = "someone-else";
+    const send = vi.fn(async (command: { constructor: { name: string } }) => {
+      switch (command.constructor.name) {
+        case "GetUserCommand":
+          return { UserAttributes: [
+            { Name: "sub", Value: identity },
+            { Name: "phone_number", Value: phone },
+            { Name: "phone_number_verified", Value: String(verified) },
+          ] };
+        case "UpdateUserAttributesCommand": phone = "+919876543210"; return {};
+        case "VerifyUserAttributeCommand": verified = true; return {};
+        default: throw new Error("Unexpected Cognito command");
+      }
+    });
+    const handler = createProfileHandler(repo, { syncUserRoleGroup: async () => {} },
+      { send } as unknown as NonNullable<Parameters<typeof createProfileHandler>[2]>);
+    await handler(mockEvent({
+      method: "PUT", path: "/v1/profile", sub: "traveler",
+      body: { displayName: "Traveler", phoneHash: "e".repeat(64), mobileVerified: true },
+    }));
+    expect((await repo.getProfile("traveler"))?.mobileVerified).toBe(false);
+    expect((await repo.getProfile("traveler"))?.phoneHash).toBeUndefined();
+    const mobile = (code?: string) => handler(mockEvent({
+      method: "POST", path: "/v1/profile/mobile", sub: "traveler",
+      body: { phone: "9876543210", accessToken: "token", code },
+    }));
+    expect(await mobile()).toMatchObject({ statusCode: 403 });
+    expect(phone).toBe("");
+    identity = "traveler";
+    expect(await mobile()).toMatchObject({ statusCode: 200, body: '{"verified":false}' });
+    expect((await repo.getProfile("traveler"))?.phoneHash).toBeUndefined();
+    expect(await mobile("123456")).toMatchObject({ statusCode: 200, body: '{"verified":true}' });
+    expect(await repo.getProfile("traveler")).toMatchObject({ mobileVerified: true, phoneHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  });
+
   it("uses the verified identity for circle discovery and ignores editable emails", async () => {
     const repo = new InMemoryJaauKyaRepository();
     const profile = createProfileHandler(repo, { syncUserRoleGroup: async () => {} });

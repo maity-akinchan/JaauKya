@@ -96,6 +96,14 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     });
   });
 
+  it("enables SMS verification for the traveler and family user pool", () => {
+    template.hasResourceProperties("AWS::Cognito::UserPool", {
+      UserPoolName: "jaaukya-users",
+      AutoVerifiedAttributes: Match.arrayWith(["phone_number"]),
+      SmsConfiguration: Match.objectLike({ SnsCallerArn: Match.anyValue() }),
+    });
+  });
+
   it("secures HTTP API with Cognito JWT Authorizer and registers all v1 + v2 routes", () => {
     template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
       AuthorizerType: "JWT",
@@ -114,6 +122,7 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
       "POST /v1/voice/presign",
       "GET /v1/profile",
       "PUT /v1/profile",
+      "POST /v1/profile/mobile",
       "GET /v1/circle",
       "POST /v1/circle",
       "DELETE /v1/circle/{connectionId}",

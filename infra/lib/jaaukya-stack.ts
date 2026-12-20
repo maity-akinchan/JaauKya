@@ -73,8 +73,9 @@ export class JaauKyaStack extends cdk.Stack {
       userPoolName: "jaaukya-users",
       selfSignUpEnabled: true,
       signInAliases: { email: true },
-      autoVerify: { email: true },
+      autoVerify: { email: true, phone: true },
       standardAttributes: {
+        phoneNumber: { required: false, mutable: true },
         email: { required: true, mutable: true },
         fullname: { required: true, mutable: true },
       },
@@ -703,7 +704,7 @@ export class JaauKyaStack extends cdk.Stack {
       integration: updatesIntegration,
     });
 
-    for (const path of ["/v1/circle/invites", "/v1/circle/invites/redeem", "/v1/circle/contacts/match"]) {
+    for (const path of ["/v1/circle/invites", "/v1/circle/invites/redeem", "/v1/circle/contacts/match", "/v1/profile/mobile"]) {
       httpApi.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: profileIntegration });
     }
 

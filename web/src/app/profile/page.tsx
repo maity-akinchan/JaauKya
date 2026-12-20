@@ -6,6 +6,7 @@ import {
   PREFERRED_LANGUAGES,
   SELF_ASSIGNABLE_ROLES,
   type CircleConnection,
+  normalizeIndianPhone,
   type PreferredLanguage,
   type SelfAssignableRole,
   type UserProfile,
@@ -62,6 +63,25 @@ function ProfilePageContent({
   const [inviteCode, setInviteCode] = useState("");
   const [shareLink, setShareLink] = useState("");
   const [savingContact, setSavingContact] = useState(false);
+  const [lookupPhone, setLookupPhone] = useState("");
+  async function findByMobile() {
+    const normalized = normalizeIndianPhone(lookupPhone);
+    if (!normalized) { setCircleError("Enter a valid Indian mobile number."); return; }
+    setSavingContact(true);
+    setCircleError("");
+    setCircleNotice("");
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`jaaukya-in-v1:${normalized}`));
+      const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      const response = await apiFetch(session, "/v1/circle/contacts/match", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hashes: [hash] }),
+      });
+      const { matches } = await response.json() as { matches: { displayName: string }[] };
+      setCircleNotice(matches.length ? `Found ${matches[0].displayName}. Send them an invitation to connect.` : "No verified profile found.");
+    } catch (error) { setCircleError(toConsumerErrorMessage(error, CONSUMER_MESSAGES.fetchFailed)); }
+    finally { setSavingContact(false); }
+  }
+
   const [circleError, setCircleError] = useState("");
   const [circleNotice, setCircleNotice] = useState("");
   useEffect(() => {
@@ -312,6 +332,11 @@ function ProfilePageContent({
             <form onSubmit={redeemInvite} className="flex flex-wrap gap-2">
               <input aria-label="Invitation link or code" value={inviteCode} onChange={e => setInviteCode(e.target.value)} placeholder="Paste invite link or code" className="min-w-0 flex-1 rounded-xl bg-white px-3 py-2 text-sm" />
               <button type="submit" disabled={savingContact || !inviteCode.trim()} className="rounded-full bg-[#EE7A44] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Accept invite</button>
+            </form>
+            <form className="flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); void findByMobile(); }}>
+              <input aria-label="Find by mobile number" type="tel" value={lookupPhone} onChange={event => setLookupPhone(event.target.value)}
+                placeholder="Mobile number" className="min-w-0 flex-1 rounded-xl bg-white px-3 py-2 text-sm" required />
+              <button disabled={savingContact} className="rounded-full bg-[#123f42] px-4 py-2 text-xs font-bold text-white">Find person</button>
             </form>
             {circleError && <p role="alert" className="text-xs font-bold text-[#B85C14]">{circleError}</p>}
             {circleNotice && <p role="status" className="text-xs font-bold text-[#1D7A56]">{circleNotice}</p>}

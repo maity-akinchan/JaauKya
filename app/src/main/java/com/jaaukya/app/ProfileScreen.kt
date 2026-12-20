@@ -33,6 +33,7 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onOpenPhotos: () -> Unit,
     modifier: Modifier = Modifier,
+    onFindMobile: ((String, (String) -> Unit) -> Unit)? = null,
     onInvite: (() -> Unit)? = null,
     onRedeem: ((String) -> Unit)? = null,
 ) {
@@ -45,6 +46,9 @@ fun ProfileScreen(
     var language by rememberSaveable(profile.preferredLanguage) { mutableStateOf(profile.preferredLanguage) }
     var showRegionMenu by remember { mutableStateOf(false) }
 
+    var lookupPhone by rememberSaveable { mutableStateOf("") }
+    var lookupNotice by remember { mutableStateOf("") }
+    var lookupBusy by remember { mutableStateOf(false) }
     var inviteCode by rememberSaveable { mutableStateOf("") }
     var showAddContact by rememberSaveable { mutableStateOf(false) }
     var newContactName by rememberSaveable { mutableStateOf("") }
@@ -186,6 +190,21 @@ fun ProfileScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
+            if (onFindMobile != null && profile.mobileVerified) {
+                OutlinedTextField(lookupPhone, { lookupPhone = it.take(30) }, Modifier.fillMaxWidth(),
+                    label = { Text("Find by mobile number") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))
+                TextButton(enabled = !lookupBusy && lookupPhone.isNotBlank(), onClick = {
+                    val number = normalizeIndianPhone(lookupPhone)
+                    if (number == null) lookupNotice = "Enter a valid Indian mobile number."
+                    else {
+                        lookupBusy = true
+                        onFindMobile(number) { notice -> lookupNotice = notice; lookupBusy = false }
+                    }
+                }) { Text(if (lookupBusy) "Searching…" else "Find person") }
+                if (lookupNotice.isNotBlank()) Text(lookupNotice, style = MaterialTheme.typography.bodySmall)
+            }
             if (onInvite != null && onRedeem != null) {
                 CoralPillButton("Share invitation", onInvite, Modifier.fillMaxWidth())
                 OutlinedTextField(

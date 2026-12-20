@@ -34,6 +34,7 @@ export const UserProfileSchema = z.object({
   onboardingCompleted: z.boolean().default(false),
   avatarUrl: z.string().optional(),
   phoneHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  mobileVerified: z.boolean().optional(),
   updatedAt: z.string(),
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;
@@ -691,7 +692,7 @@ export function normalizeIndianPhone(raw: string): string | null {
 }
 
 export const MatchContactsRequestSchema = z.object({
-  hashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(500),
+  hashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(1),
 });
 export type MatchContactsRequest = z.infer<typeof MatchContactsRequestSchema>;
 

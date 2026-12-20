@@ -1021,27 +1021,17 @@ export class DynamoTripRepository implements FullRepositoryPort {
       item.GSI1PK = `EMAIL#${normalizedEmail}`;
       item.GSI1SK = "PROFILE";
     }
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.tableName,
-        Item: item,
-      })
-    );
-    if (stored.phoneHash) {
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.tableName,
-          Item: {
-            PK: `PHONE_HASH#${stored.phoneHash}`,
-            SK: "PROFILE",
-            entityType: "PHONE_HASH_LOOKUP",
-            userSub: stored.userSub,
-            displayName: stored.displayName,
-            avatarUrl: stored.avatarUrl,
-            phoneHash: stored.phoneHash,
-          },
-        })
-      );
+    if (stored.mobileVerified && stored.phoneHash) {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: [
+        { Put: { TableName: this.tableName, Item: item } },
+        { Put: { TableName: this.tableName,
+          Item: { PK: `PHONE_HASH#${stored.phoneHash}`, SK: "PROFILE", userSub: stored.userSub, verified: true },
+          ConditionExpression: "attribute_not_exists(PK) OR attribute_not_exists(verified) OR userSub = :sub",
+          ExpressionAttributeValues: { ":sub": stored.userSub },
+        } },
+      ] }));
+    } else {
+      await this.doc.send(new PutCommand({ TableName: this.tableName, Item: item }));
     }
     return stored;
   }
@@ -1056,11 +1046,13 @@ export class DynamoTripRepository implements FullRepositoryPort {
             Key: { PK: `PHONE_HASH#${phoneHash}`, SK: "PROFILE" },
           })
         );
-        if (!res.Item?.userSub) return null;
+        if (!res.Item?.verified || !res.Item.userSub) return null;
+        const profile = await this.getProfile(String(res.Item.userSub));
+        if (!profile?.mobileVerified || profile.phoneHash !== phoneHash || profile.accountStatus !== "active") return null;
         return {
-          userSub: String(res.Item.userSub),
-          displayName: String(res.Item.displayName ?? "Traveler"),
-          avatarUrl: typeof res.Item.avatarUrl === "string" ? res.Item.avatarUrl : undefined,
+          userSub: profile.userSub,
+          displayName: profile.displayName,
+          avatarUrl: profile.avatarUrl,
           phoneHash,
         };
       })

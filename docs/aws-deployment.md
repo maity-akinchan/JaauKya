@@ -203,3 +203,11 @@ Deploy the API, database permissions and functions together before updating clie
 - Build a configured APK with `JAAUKYA_WEB_APP_URL=https://your-amplify-domain` in local.properties or the build environment, alongside the API and Cognito configuration. Sign the release APK with your own signing key; do not distribute the unconfigured debug build.
 - Upload that signed APK to a dedicated public download object or static hosting asset, then set `NEXT_PUBLIC_ANDROID_APK_URL` to its HTTPS URL in Amplify and rebuild the web app. The download button appears before login. Do not make the private media bucket public.
 - Share an invitation from Profile on either platform. Recipients can open the link, sign up/sign in, and explicitly accept it; or paste the code in the Android Profile screen. Each code expires in seven days and can be redeemed once. Acceptance connects accounts, but never grants access to a trip.
+
+### Mobile verification and lookup
+
+The traveler and family user pool uses Amazon Cognito phone verification. Signup still confirms the email first. Once profile setup is complete, the app asks new users and returning users without a verified mobile to complete the SMS step. The admin pool stays on its separate sign-in flow.
+
+Before rolling out the clients, deploy the updated user pool and profile Lambda. Check the Cognito SMS role and verify delivery to an Indian mobile in the target AWS account. Cognito uses Amazon SNS SMS configuration. Sandbox accounts can send only to verified test destinations. Confirm production SMS access, spending limits and applicable India sender and template registration with AWS before enforcing the gate for real users.
+
+The profile service links a number only after Cognito confirms verification for the same signed-in user. Circle lookup uses an exact Indian mobile number and returns a profile match. The existing single-use invitation allows the recipient to accept the connection.

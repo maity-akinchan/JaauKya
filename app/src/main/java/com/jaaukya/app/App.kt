@@ -407,6 +407,10 @@ fun JaauKya(
                 }
             }
 
+            !activeSession.isAdmin && !activeProfile.mobileVerified -> {
+                MobileVerification(aws, { hydrateFromBackend(activeSession) }, { handleSignOut() })
+            }
+
             // Verified & Onboarded Workspace (Role-Aware)
             else -> {
                 val isAdmin = activeSession.isAdmin
@@ -689,6 +693,17 @@ fun JaauKya(
                                             session = activeSession,
                                             statusNotice = syncNotice,
                                             onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
+                                            onFindMobile = { number, result ->
+                                                scope.launch {
+                                                    aws.matchContacts(listOf(hashIndianPhone(number)))
+                                                        .onSuccess { matches ->
+                                                            result(matches.firstOrNull()?.let {
+                                                                "Found ${it.displayName}. Send them an invitation to connect."
+                                                            } ?: "No verified profile found.")
+                                                        }
+                                                        .onFailure { result(it.message ?: "Couldn’t find this person.") }
+                                                }
+                                            },
                                             onInvite = {
                                                 scope.launch {
                                                     aws.createCircleInvite().onSuccess { code ->
@@ -743,6 +758,17 @@ fun JaauKya(
                                         session = activeSession,
                                         statusNotice = syncNotice,
                                         onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
+                                            onFindMobile = { number, result ->
+                                                scope.launch {
+                                                    aws.matchContacts(listOf(hashIndianPhone(number)))
+                                                        .onSuccess { matches ->
+                                                            result(matches.firstOrNull()?.let {
+                                                                "Found ${it.displayName}. Send them an invitation to connect."
+                                                            } ?: "No verified profile found.")
+                                                        }
+                                                        .onFailure { result(it.message ?: "Couldn’t find this person.") }
+                                                }
+                                            },
                                             onInvite = {
                                                 scope.launch {
                                                     aws.createCircleInvite().onSuccess { code ->

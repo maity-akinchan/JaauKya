@@ -562,10 +562,18 @@ class AwsGatewayClient(
         }
     }
 
+    internal suspend fun verifyMobile(phone: String, code: String?): Result<Boolean> =
+        runSafeCall("Couldn’t verify your mobile.") {
+            val session = currentSession() ?: error("Sign in again to verify your mobile.")
+            val body = org.json.JSONObject().put("phone", phone).put("accessToken", session.accessToken)
+            if (code != null) body.put("code", code)
+            org.json.JSONObject(authenticatedRequest("profile/mobile", body.toString())).getBoolean("verified")
+        }
+
     internal suspend fun matchContacts(hashes: List<String>): Result<List<MatchedContact>> =
         runSafeCall("Couldn’t match contacts.") {
             if (hashes.isEmpty()) return@runSafeCall emptyList()
-            val body = json.encodeToString(MatchContactsRequest(hashes.distinct().take(500)))
+            val body = json.encodeToString(MatchContactsRequest(hashes.distinct().take(1)))
             json.decodeFromString<MatchContactsEnvelope>(authenticatedRequest("circle/contacts/match", body)).matches
         }
 

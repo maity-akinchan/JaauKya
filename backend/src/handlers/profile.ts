@@ -5,9 +5,14 @@ import {
   AdminAddUserToGroupCommand,
   AdminRemoveUserFromGroupCommand,
   CognitoIdentityProviderClient,
+  GetUserCommand,
+  UpdateUserAttributesCommand,
+  VerifyUserAttributeCommand,
+  GetUserAttributeVerificationCodeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import {
   CreateCircleConnectionRequestSchema,
+  normalizeIndianPhone,
   MatchContactsRequestSchema,
   UpdateProfileRequestSchema,
   type CircleConnection,
@@ -90,9 +95,12 @@ function extractCognitoUsername(event: APIGatewayProxyEventV2, fallbackSub: stri
   return typeof raw === "string" && raw.trim() ? raw.trim() : fallbackSub;
 }
 
+const mobileClient = new CognitoIdentityProviderClient({});
+
 export function createProfileHandler(
   repo: ProfileRepositoryPort & Partial<Pick<TripRepositoryPort, "consumeUserQuota">> = defaultRepo(),
-  groupSync: CognitoGroupSyncPort = new AwsCognitoGroupSyncService()
+  groupSync: CognitoGroupSyncPort = new AwsCognitoGroupSyncService(),
+  cognito: Pick<CognitoIdentityProviderClient, "send"> = mobileClient
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
@@ -156,7 +164,8 @@ export function createProfileHandler(
           preferredLanguage: body.preferredLanguage,
           onboardingCompleted: body.onboardingCompleted,
           avatarUrl: body.avatarUrl,
-          phoneHash: body.phoneHash === null ? undefined : (body.phoneHash ?? existing?.phoneHash),
+          mobileVerified: existing?.mobileVerified === true,
+          phoneHash: existing?.mobileVerified ? existing.phoneHash : undefined,
           updatedAt: new Date().toISOString(),
         };
         const saved = await repo.putProfile(profile);
@@ -174,8 +183,72 @@ export function createProfileHandler(
         return jsonResponse(200, { profile: saved });
       }
 
+      if (method === "POST" && path === "/v1/profile/mobile") {
+        if (auth.isAdmin) throw new HttpError(403, "ACCESS_DENIED", "This option is for traveler and family accounts.");
+        const body = parseJsonBody(event, z.object({
+          accessToken: z.string().min(1).max(20000),
+          phone: z.string().min(1).max(30),
+          code: z.string().regex(/^\d{6}$/).optional(),
+        }));
+        const phone = normalizeIndianPhone(body.phone);
+        if (!phone) throw new HttpError(400, "INVALID_PHONE", "Enter a valid Indian mobile number.");
+        const profile = await repo.getProfile(auth.sub);
+        if (!profile?.onboardingCompleted) throw new HttpError(409, "PROFILE_REQUIRED", "Complete your profile first.");
+        if (profile.mobileVerified) return jsonResponse(200, { verified: true });
+        await enforceUserQuota(repo, auth.sub, body.code ? "mobile_verify" : "mobile_sms");
+        const AccessToken = body.accessToken;
+        async function readIdentity() {
+          const user = await cognito.send(new GetUserCommand({ AccessToken }));
+          const attrs = Object.fromEntries((user.UserAttributes ?? []).map(a => [a.Name, a.Value]));
+          if (attrs.sub !== auth.sub) throw new HttpError(403, "ACCESS_DENIED", "Sign in again to verify your mobile.");
+          return attrs;
+        }
+        try {
+          let attrs = await readIdentity();
+          if (body.code) {
+            if (attrs.phone_number !== phone) throw new HttpError(400, "INVALID_PHONE", "Request a code for this number first.");
+            if (attrs.phone_number_verified !== "true") {
+              await cognito.send(new VerifyUserAttributeCommand({ AccessToken, AttributeName: "phone_number", Code: body.code }));
+              attrs = await readIdentity();
+            }
+          } else if (attrs.phone_number !== phone) {
+            await cognito.send(new UpdateUserAttributesCommand({ AccessToken,
+              UserAttributes: [{ Name: "phone_number", Value: phone }] }));
+            return jsonResponse(200, { verified: false });
+          } else if (attrs.phone_number_verified !== "true") {
+            await cognito.send(new GetUserAttributeVerificationCodeCommand({ AccessToken, AttributeName: "phone_number" }));
+            return jsonResponse(200, { verified: false });
+          }
+          if (attrs.phone_number !== phone || attrs.phone_number_verified !== "true") {
+            throw new HttpError(400, "INVALID_CODE", "This number is still unverified.");
+          }
+          const phoneHash = crypto.createHash("sha256").update(`jaaukya-in-v1:${phone}`).digest("hex");
+          await repo.putProfile({ ...profile, phoneHash, mobileVerified: true, updatedAt: new Date().toISOString() });
+          return jsonResponse(200, { verified: true });
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          const name = (error as Error).name;
+          if (["CodeMismatchException", "ExpiredCodeException"].includes(name)) {
+            throw new HttpError(400, "INVALID_CODE", "That code is incorrect or expired. Try again or request another.");
+          }
+          if (["NotAuthorizedException", "UserNotFoundException"].includes(name)) {
+            throw new HttpError(403, "ACCESS_DENIED", "Sign in again to verify your mobile.");
+          }
+          if (["LimitExceededException", "TooManyRequestsException"].includes(name)) {
+            throw new HttpError(429, "RATE_LIMITED", "Too many attempts. Wait a minute and try again.");
+          }
+          if (name === "TransactionCanceledException" || name === "AliasExistsException") {
+            throw new HttpError(409, "MOBILE_IN_USE", "That number is already linked to an account.");
+          }
+          throw new HttpError(503, "SMS_UNAVAILABLE", "Mobile verification is unavailable. Try again later.");
+        }
+      }
+
       if (method === "POST" && path === "/v1/circle/contacts/match") {
         const body = parseJsonBody(event, MatchContactsRequestSchema);
+        if (!(await repo.getProfile(auth.sub))?.mobileVerified)
+          throw new HttpError(403, "ACCESS_DENIED", "Verify your mobile to find people.");
+        await enforceUserQuota(repo, auth.sub, "phone_lookup");
         const rawMatches = await (repo as { getProfilesByPhoneHashes?: (h: string[]) => Promise<Array<{ userSub: string; displayName: string; avatarUrl?: string; phoneHash: string }>> }).getProfilesByPhoneHashes?.(body.hashes) ?? [];
         const matches = rawMatches.filter((m) => m.userSub !== auth.sub);
         return jsonResponse(200, { matches });

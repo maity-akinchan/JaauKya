@@ -63,6 +63,7 @@ data class UserProfile(
     val onboardingCompleted: Boolean = false,
     val avatarUrl: String? = null,
     val phoneHash: String? = null,
+    val mobileVerified: Boolean = false,
     val updatedAt: String = "",
 ) {
     val isParent: Boolean get() = role.equals("parent", ignoreCase = true)

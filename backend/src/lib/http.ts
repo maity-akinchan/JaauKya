@@ -19,6 +19,10 @@ export class HttpError extends Error {
 }
 
 export function defaultConsumerMessage(statusCode: number, code: string): string {
+  if (code === "INVALID_PHONE") return "Enter a valid Indian mobile number.";
+  if (code === "INVALID_CODE") return "Check the code or request another.";
+  if (code === "MOBILE_IN_USE") return "That number is already linked to an account.";
+  if (code === "SMS_UNAVAILABLE") return "Mobile verification is unavailable. Try again later.";
   if (code === "INVALID_REGION") return "Selected region was not found.";
   if (code === "REVISION_CONFLICT") {
     return "This trip was updated elsewhere. Refresh to see the latest changes.";
