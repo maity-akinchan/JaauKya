@@ -38,6 +38,7 @@ import {
   AwsModerationService,
   type ModerationPort,
 } from "../services/moderation.js";
+import { enforceUserQuota } from "../lib/quota.js";
 
 export interface AdminCognitoPort {
   setUserRoleGroup(input: { username: string; role: UserRole }): Promise<void>;
@@ -99,7 +100,7 @@ export class AwsAdminCognitoService implements AdminCognitoPort {
   }
 }
 
-function actionToContentStatus(action: AdminModerationAction): ContentStatus | null {
+function actionToContentStatus(action: AdminModerationAction): Exclude<ContentStatus, "pending" | "flagged"> | null {
   switch (action) {
     case "approve":
     case "restore":
@@ -109,6 +110,7 @@ function actionToContentStatus(action: AdminModerationAction): ContentStatus | n
     case "remove":
       return "removed";
     case "dismiss":
+    case "retry":
       return null;
   }
 }
@@ -123,6 +125,7 @@ function actionToReportStatus(action: AdminModerationAction): ReportStatus {
     case "remove":
       return "resolved_removed";
     case "dismiss":
+    case "retry":
       return "dismissed";
   }
 }
@@ -218,7 +221,12 @@ export function createAdminHandler(
         const statusFilter = event.queryStringParameters?.status?.trim();
         const q = event.queryStringParameters?.q?.trim().toLowerCase() ?? "";
 
-        let users = await repo.listAllProfiles();
+        const requestedLimit = Number(event.queryStringParameters?.limit ?? 100);
+        const limit = Number.isSafeInteger(requestedLimit) ? Math.min(Math.max(1, requestedLimit), 200) : 100;
+        const page = repo.listProfilesPage
+          ? await repo.listProfilesPage(event.queryStringParameters?.cursor, limit)
+          : { profiles: await repo.listAllProfiles() };
+        let users = page.profiles;
         if (roleFilter && roleFilter !== "all") {
           users = users.filter((u) => u.role === roleFilter);
         }
@@ -235,7 +243,11 @@ export function createAdminHandler(
           );
         }
         users.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        return jsonResponse(200, { users });
+        return jsonResponse(200, {
+          users,
+          hasMore: Boolean(page.nextCursor),
+          ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+        });
       }
 
       // PUT /v1/admin/users/{userSub}
@@ -249,6 +261,13 @@ export function createAdminHandler(
             `User profile not found: ${userSubParam}`,
             undefined,
             "That user account could not be found."
+          );
+        }
+        if (body.role === "admin" && existing.role !== "admin") {
+          throw new HttpError(
+            409,
+            "ADMIN_ENROLLMENT_REQUIRED",
+            "Privileged accounts must be provisioned in the dedicated MFA-enforced administrator pool."
           );
         }
 
@@ -299,14 +318,28 @@ export function createAdminHandler(
 
       // GET /v1/admin/moderation
       if (method === "GET" && path === "/v1/admin/moderation") {
-        const [reports, storedSpots, storedThreads] = await Promise.all([
-          repo.listContentReports(),
+        const reportLimitRaw = Number(event.queryStringParameters?.limit ?? 100);
+        const reportLimit = Number.isSafeInteger(reportLimitRaw) ? Math.min(Math.max(1, reportLimitRaw), 200) : 100;
+        const [reportPage, storedSpots, storedThreads, pendingMessages, pendingComments] = await Promise.all([
+          repo.listContentReportsPage
+            ? repo.listContentReportsPage(event.queryStringParameters?.cursor, reportLimit)
+            : repo.listContentReports().then(reports => ({ reports, nextCursor: undefined as string | undefined })),
           repo.listAllSpots(),
           repo.listAllThreads(),
+          repo.listPendingChatMessages?.() ?? Promise.resolve([]),
+          repo.listPendingComments?.() ?? Promise.resolve([]),
         ]);
         const spots = storedSpots.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         const threads = storedThreads.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        return jsonResponse(200, { reports, spots, threads });
+        return jsonResponse(200, {
+          reports: reportPage.reports,
+          reportsHasMore: Boolean(reportPage.nextCursor),
+          ...(reportPage.nextCursor ? { reportsNextCursor: reportPage.nextCursor } : {}),
+          spots,
+          threads,
+          pendingMessages,
+          pendingComments,
+        });
       }
 
       // POST /v1/admin/moderation/reports/{reportId}/resolve
@@ -371,6 +404,97 @@ export function createAdminHandler(
       // POST /v1/admin/content/{targetType}/{targetId}/moderate
       if (method === "POST" && targetTypeParam && targetIdParam && path.endsWith("/moderate")) {
         const body = parseJsonBody(event, AdminModerateContentRequestSchema);
+        if (body.action === "retry") {
+          let text: string;
+          if (targetTypeParam === "spot") {
+            const spot = await repo.getSpot(targetIdParam);
+            if (!spot || spot.moderationStatus !== "pending") {
+              throw new HttpError(404, "PENDING_CONTENT_NOT_FOUND", "No pending spot requires moderation.");
+            }
+            text = [spot.name, spot.city, spot.address, spot.summary, spot.tags.join(" ")].join("\n");
+          } else if (targetTypeParam === "thread") {
+            const thread = await repo.getThread(targetIdParam);
+            if (!thread || thread.moderationStatus !== "pending") {
+              throw new HttpError(404, "PENDING_CONTENT_NOT_FOUND", "No pending thread requires moderation.");
+            }
+            text = [thread.title, thread.body, thread.spotName ?? "", thread.tags.join(" ")].join("\n");
+          } else if (targetTypeParam === "chat") {
+            const separator = targetIdParam.indexOf("~");
+            const tripId = targetIdParam.slice(0, separator);
+            const messageId = targetIdParam.slice(separator + 1);
+            if (separator <= 0 || !messageId || !repo.listPendingChatMessages || !repo.updateChatMessageModerationStatus) {
+              throw new HttpError(400, "INVALID_TARGET_TYPE", "Invalid pending chat reference.");
+            }
+            const pending = (await repo.listPendingChatMessages()).find(row =>
+              row.tripId === tripId && row.message.id === messageId
+            );
+            if (!pending) throw new HttpError(404, "PENDING_CONTENT_NOT_FOUND", "No pending chat requires moderation.");
+            text = pending.message.text;
+          } else if (targetTypeParam === "comment") {
+            const separator = targetIdParam.indexOf("~");
+            const threadId = targetIdParam.slice(0, separator);
+            const commentId = targetIdParam.slice(separator + 1);
+            if (separator <= 0 || !commentId || !repo.listPendingComments || !repo.updateCommentModerationStatus) {
+              throw new HttpError(400, "INVALID_TARGET_TYPE", "Invalid pending comment reference.");
+            }
+            const pending = (await repo.listPendingComments()).find(comment =>
+              comment.threadId === threadId && comment.id === commentId
+            );
+            if (!pending) throw new HttpError(404, "PENDING_CONTENT_NOT_FOUND", "No pending comment requires moderation.");
+            text = pending.body;
+          } else {
+            throw new HttpError(400, "INVALID_TARGET_TYPE", "Retry is available for pending content.");
+          }
+          try {
+            await enforceUserQuota(repo, auth.sub, "moderation");
+            const decision = await moderation.moderateContent({
+              text,
+              context: targetTypeParam === "spot" ? "spot" : targetTypeParam === "thread" ? "thread" : "comment",
+            });
+            const status: Exclude<ContentStatus, "flagged"> = decision.status === "PENDING"
+              ? "pending"
+              : decision.status === "APPROVED" ? "active" : "hidden";
+            if (targetTypeParam === "spot") await repo.updateSpotModerationStatus(targetIdParam, status);
+            else if (targetTypeParam === "thread") await repo.updateThreadModerationStatus(targetIdParam, status);
+            else if (targetTypeParam === "comment") {
+              const separator = targetIdParam.indexOf("~");
+              await repo.updateCommentModerationStatus?.(targetIdParam.slice(0, separator), targetIdParam.slice(separator + 1), status);
+            }
+            else {
+              if (!repo.updateChatMessageModerationStatus) {
+                throw new HttpError(501, "CHAT_MODERATION_UNAVAILABLE", "Chat moderation updates are unavailable.");
+              }
+              const separator = targetIdParam.indexOf("~");
+              await repo.updateChatMessageModerationStatus(
+                targetIdParam.slice(0, separator),
+                targetIdParam.slice(separator + 1),
+                status
+              );
+            }
+            const audit = await recordAudit(repo, auth, "CONTENT_RETRIED", targetTypeParam, targetIdParam, body.reason);
+            return jsonResponse(200, { status, audit });
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            if (targetTypeParam === "spot") await repo.updateSpotModerationStatus(targetIdParam, "pending");
+            else if (targetTypeParam === "thread") await repo.updateThreadModerationStatus(targetIdParam, "pending");
+            else if (targetTypeParam === "comment") {
+              const separator = targetIdParam.indexOf("~");
+              await repo.updateCommentModerationStatus?.(targetIdParam.slice(0, separator), targetIdParam.slice(separator + 1), "pending");
+            }
+            else {
+              if (!repo.updateChatMessageModerationStatus) {
+                throw new HttpError(501, "CHAT_MODERATION_UNAVAILABLE", "Chat moderation updates are unavailable.");
+              }
+              const separator = targetIdParam.indexOf("~");
+              await repo.updateChatMessageModerationStatus(
+                targetIdParam.slice(0, separator),
+                targetIdParam.slice(separator + 1),
+                "pending"
+              );
+            }
+            return jsonResponse(202, { status: "pending", retryRequired: true });
+          }
+        }
         const nextStatus = actionToContentStatus(body.action);
         if (!nextStatus) {
           throw new HttpError(
@@ -412,6 +536,37 @@ export function createAdminHandler(
           return jsonResponse(200, { thread: updated, audit });
         }
 
+        if (targetTypeParam === "comment" && repo.updateCommentModerationStatus) {
+          const separator = targetIdParam.indexOf("~");
+          if (separator <= 0 || separator === targetIdParam.length - 1) {
+            throw new HttpError(400, "INVALID_TARGET_ID", "Specify threadId~commentId for comment moderation.");
+          }
+          const updated = await repo.updateCommentModerationStatus(
+            targetIdParam.slice(0, separator),
+            targetIdParam.slice(separator + 1),
+            nextStatus
+          );
+          if (!updated) throw new HttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
+          const audit = await recordAudit(repo, auth, `COMMENT_${body.action.toUpperCase()}`, "comment", targetIdParam, body.reason);
+          return jsonResponse(200, { comment: updated, audit });
+        }
+
+        if (targetTypeParam === "chat" && repo.updateChatMessageModerationStatus) {
+          const separator = targetIdParam.indexOf("~");
+          if (separator <= 0 || separator === targetIdParam.length - 1) {
+            throw new HttpError(400, "INVALID_TARGET_ID", "Specify tripId~messageId for chat moderation.");
+          }
+          const chatStatus = nextStatus === "active" ? "active" : nextStatus;
+          const updated = await repo.updateChatMessageModerationStatus(
+            targetIdParam.slice(0, separator),
+            targetIdParam.slice(separator + 1),
+            chatStatus
+          );
+          if (!updated) throw new HttpError(404, "CHAT_MESSAGE_NOT_FOUND", "Chat message not found.");
+          const audit = await recordAudit(repo, auth, `CHAT_${body.action.toUpperCase()}`, "chat", targetIdParam, body.reason);
+          return jsonResponse(200, { message: updated, audit });
+        }
+
         throw new HttpError(400, "INVALID_TARGET_TYPE", `Unsupported target type: ${targetTypeParam}`);
       }
 
@@ -437,11 +592,20 @@ export function createAdminHandler(
             throw new HttpError(403, "ARTWORK_REQUIRED", "Only catalogue artwork for this region can be attached.");
           }
         }
-        const decision = await moderation.moderateContent({
-          text: [body.name, body.city, body.address, body.summary, body.tags.join(" ")].join("\n"),
-          context: "spot",
-        });
-        assertModerationApproved(decision);
+        let moderationStatus: "active" | "pending" = "active";
+        try {
+          await enforceUserQuota(repo, auth.sub, "moderation");
+          const decision = await moderation.moderateContent({
+            text: [body.name, body.city, body.address, body.summary, body.tags.join(" ")].join("\n"),
+            context: "spot",
+          });
+          assertModerationApproved(decision);
+          if (decision.status === "PENDING") moderationStatus = "pending";
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          moderationStatus = "pending";
+          logStructured("WARN", "curated_spot_saved_pending_moderation");
+        }
 
         const spot: Spot = {
           id: current?.id ?? "spot-curated-" + crypto.randomUUID(),
@@ -465,7 +629,7 @@ export function createAdminHandler(
           authorSub: current?.authorSub ?? auth.sub,
           authorName: current?.authorName ?? auth.name,
           isCuratedStarter: true,
-          moderationStatus: body.published === false ? "hidden" : body.published === true ? "active" : current?.moderationStatus ?? "active",
+          moderationStatus: body.published === false ? "hidden" : moderationStatus === "pending" ? "pending" : body.published === true ? "active" : current?.moderationStatus ?? "active",
           createdAt: current?.createdAt ?? new Date().toISOString(),
         };
         const saved = await repo.saveCatalogSpot(spot, stored);
@@ -484,8 +648,20 @@ export function createAdminHandler(
       if (method === "GET" && path === "/v1/admin/audit") {
         const rawLimit = Number(event.queryStringParameters?.limit ?? 100);
         const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, Math.floor(rawLimit)), 200) : 100;
-        const audits = await repo.listAdminAudits(limit);
-        return jsonResponse(200, { audits });
+        const page = repo.listAdminAuditsPage
+          ? await repo.listAdminAuditsPage(event.queryStringParameters?.cursor, limit)
+          : { audits: await repo.listAdminAudits(limit) };
+        return jsonResponse(200, {
+          audits: page.audits,
+          hasMore: Boolean(page.nextCursor),
+          ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+        });
+      }
+
+      if (method === "GET" && path === "/v1/admin/trip-deletions") {
+        return jsonResponse(200, {
+          deletions: await repo.listTripDeletionStates?.() ?? [],
+        });
       }
 
       throw new HttpError(404, "NOT_FOUND", `Admin route not handled: ${method} ${path}`);

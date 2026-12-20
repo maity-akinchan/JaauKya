@@ -45,6 +45,12 @@ it.skipIf(!port)("persists family versions and concurrent replies atomically", a
     const reply = {...question, id:"a", author:"SafarSaathi", topic:"Assistant", text:"Still to confirm."};
     await repo.postMessage(tripId,question,friend.userSub,reply);
     expect(await repo.recentMessages(tripId)).toEqual([question,reply]);
+    const firstChatPage = await repo.messagePage(tripId, undefined, 1);
+    expect(firstChatPage.messages).toHaveLength(1);
+    expect(firstChatPage.nextCursor).toBeTruthy();
+    const secondChatPage = await repo.messagePage(tripId, firstChatPage.nextCursor, 1);
+    expect(secondChatPage.messages).toHaveLength(1);
+    expect(secondChatPage.messages[0].id).not.toBe(firstChatPage.messages[0].id);
     await repo.removeMember(tripId,friend.userSub);
     expect(await repo.getMemberGrant(tripId,friend.userSub)).toBeNull();
     await expect(repo.postMessage(tripId,{...question,id:"blocked"},friend.userSub)).rejects.toThrow();
@@ -73,6 +79,10 @@ it.skipIf(!port)("persists family versions and concurrent replies atomically", a
     await repo.deleteTrip(tripId);
     expect(await repo.getParentGrant(tripId, "parent")).toBeNull();
     expect(await repo.getMemberGrant(tripId, "owner")).toBeNull();
+    await repo.cleanupDeletedTrip(tripId);
+    expect(await repo.getTrip(tripId)).toBeNull();
+    expect(await repo.listMembers(tripId)).toEqual([]);
+    expect(await repo.listFamilyVersions(tripId)).toEqual([]);
     await expect(repo.createTrip(sample, owner)).rejects.toThrow();
   } finally {
     await client.send(new DeleteTableCommand({ TableName }));

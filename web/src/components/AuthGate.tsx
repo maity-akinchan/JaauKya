@@ -26,6 +26,7 @@ import {
   isBackendConfigured,
   loadSession,
   resendConfirmationCode,
+  signInAdminCognito,
   signInCognito,
   signUpCognito,
   type AuthSession,
@@ -77,6 +78,8 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [confirmCode, setConfirmCode] = useState("");
+  const [adminTotpCode, setAdminTotpCode] = useState("");
+  const [adminMfaRequired, setAdminMfaRequired] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
@@ -106,6 +109,21 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
       setLoadingProfile(true);
       setBackendError("");
       setSuspendedError("");
+      if (requireAdmin && isAdminSession(active)) {
+        setProfile({
+          userSub: active.sub,
+          displayName: active.name || "Administrator",
+          email: active.email,
+          role: "admin",
+          accountStatus: "active",
+          homeCity: "",
+          preferredLanguage: "en-IN",
+          onboardingCompleted: true,
+          updatedAt: new Date().toISOString(),
+        });
+        setLoadingProfile(false);
+        return;
+      }
       try {
         const { profile: remoteProfile } = await fetchRemoteProfileStatus(active);
         setProfile(remoteProfile);
@@ -129,7 +147,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
         setLoadingProfile(false);
       }
     },
-    [handleSignOut]
+    [handleSignOut, requireAdmin]
   );
 
   useEffect(() => {
@@ -152,6 +170,19 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
     setAuthError("");
     setAuthNotice("");
     try {
+      if (requireAdmin) {
+        const result = await signInAdminCognito(email.trim(), password, adminTotpCode);
+        if (result.needsMfa) {
+          setAdminMfaRequired(true);
+          setAuthNotice("Enter the current 6-digit code from your registered authenticator app.");
+          return;
+        }
+        if (!result.session) throw new Error(CONSUMER_MESSAGES.signInFailed);
+        setAdminMfaRequired(false);
+        setSession(result.session);
+        await verifyBackendAndProfile(result.session);
+        return;
+      }
       const next = await signInCognito(email.trim(), password);
       setSession(next);
       await verifyBackendAndProfile(next);
@@ -297,8 +328,9 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
           </div>
 
           <div className="mt-6 flex gap-2 rounded-full bg-[#FAF8F5] p-1">
-            {(
-              [
+            {(requireAdmin
+              ? [{ id: "signin", label: "Admin sign in" }] as const
+              : [
                 { id: "signin", label: "Sign in" },
                 { id: "signup", label: "Create account" },
                 { id: "confirm", label: "Verify code" },
@@ -369,6 +401,22 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                {requireAdmin && adminMfaRequired && (
+                  <div>
+                    <label className="text-xs font-bold text-[#141923]">Authenticator code</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      required
+                      value={adminTotpCode}
+                      onChange={(e) => setAdminTotpCode(e.target.value)}
+                      className="mt-1.5 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-3 text-sm tracking-widest outline-none focus:border-[#EE7A44]"
+                    />
+                  </div>
+                )}
               </div>
               <button
                 type="submit"
@@ -381,7 +429,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
             </form>
           )}
 
-          {authTab === "signup" && (
+          {!requireAdmin && authTab === "signup" && (
             <form onSubmit={handleSignUp} className="mt-5 space-y-4">
               <div>
                 <label className="text-xs font-bold text-[#141923]">Full name</label>
@@ -427,7 +475,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
             </form>
           )}
 
-          {authTab === "confirm" && (
+          {!requireAdmin && authTab === "confirm" && (
             <form onSubmit={handleConfirm} className="mt-5 space-y-4">
               <div>
                 <label className="text-xs font-bold text-[#141923]">Email</label>

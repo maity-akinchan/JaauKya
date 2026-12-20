@@ -164,9 +164,11 @@ export function clearSession(): void {
   }
 }
 
-function getIdpConfig(): { endpoint: string; clientId: string } {
+function getIdpConfig(admin = false): { endpoint: string; clientId: string } {
   const region = process.env.NEXT_PUBLIC_AWS_REGION?.trim();
-  const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID?.trim();
+  const clientId = (admin
+    ? process.env.NEXT_PUBLIC_ADMIN_COGNITO_CLIENT_ID
+    : process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID)?.trim();
   if (!clientId || !region || !process.env.NEXT_PUBLIC_API_BASE_URL?.trim()) {
     throw new Error(CONSUMER_MESSAGES.authUnavailable);
   }
@@ -262,12 +264,93 @@ export async function signInCognito(email: string, password: string): Promise<Au
   return session;
 }
 
+export async function signInAdminCognito(
+  email: string,
+  password: string,
+  totpCode?: string
+): Promise<{ session?: AuthSession; needsMfa: boolean }> {
+  const region = process.env.NEXT_PUBLIC_AWS_REGION?.trim();
+  const clientId = process.env.NEXT_PUBLIC_ADMIN_COGNITO_CLIENT_ID?.trim();
+  if (!region || !clientId) throw new Error(CONSUMER_MESSAGES.authUnavailable);
+  const endpoint = `https://cognito-idp.${region}.amazonaws.com/`;
+  const trimmedEmail = email.trim().toLowerCase();
+  const headers = {
+    "Content-Type": "application/x-amz-json-1.1",
+    "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
+  };
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        AuthFlow: "USER_PASSWORD_AUTH",
+        ClientId: clientId,
+        AuthParameters: { USERNAME: trimmedEmail, PASSWORD: password },
+      }),
+    });
+  } catch {
+    throw new Error(CONSUMER_MESSAGES.signInFailed);
+  }
+  const challenge = await safeParseJson(response);
+  if (!response.ok) throw new Error(mapAuthError(challenge, CONSUMER_MESSAGES.signInFailed));
+  if (challenge.ChallengeName === "SOFTWARE_TOKEN_MFA") {
+    if (!totpCode?.trim()) return { needsMfa: true };
+    const challengeSession = typeof challenge.Session === "string" ? challenge.Session : "";
+    let mfaResponse: Response;
+    try {
+      mfaResponse = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.RespondToAuthChallenge",
+        },
+        body: JSON.stringify({
+          ChallengeName: "SOFTWARE_TOKEN_MFA",
+          ClientId: clientId,
+          Session: challengeSession,
+          ChallengeResponses: { USERNAME: trimmedEmail, SOFTWARE_TOKEN_MFA_CODE: totpCode.trim() },
+        }),
+      });
+    } catch {
+      throw new Error(CONSUMER_MESSAGES.signInFailed);
+    }
+    const result = await safeParseJson(mfaResponse);
+    if (!mfaResponse.ok) throw new Error(mapAuthError(result, CONSUMER_MESSAGES.signInFailed));
+    const authResult = result.AuthenticationResult as { IdToken?: string; AccessToken?: string; RefreshToken?: string } | undefined;
+    if (!authResult?.IdToken) throw new Error(CONSUMER_MESSAGES.signInFailed);
+    const session = buildSessionFromTokens({
+      idToken: authResult.IdToken,
+      accessToken: String(authResult.AccessToken ?? ""),
+      refreshToken: authResult.RefreshToken,
+      emailFallback: trimmedEmail,
+    });
+    if (!session.groups.includes("admin")) throw new Error(CONSUMER_MESSAGES.adminRequired);
+    saveSession(session);
+    return { session, needsMfa: false };
+  }
+  if (challenge.ChallengeName) {
+    throw new Error("Admin sign-in requires a registered authenticator app. Contact the account operator.");
+  }
+  const authResult = challenge.AuthenticationResult as { IdToken?: string; AccessToken?: string; RefreshToken?: string } | undefined;
+  if (!authResult?.IdToken) throw new Error(CONSUMER_MESSAGES.signInFailed);
+  const session = buildSessionFromTokens({
+    idToken: authResult.IdToken,
+    accessToken: String(authResult.AccessToken ?? ""),
+    refreshToken: authResult.RefreshToken,
+    emailFallback: trimmedEmail,
+  });
+  if (!session.groups.includes("admin")) throw new Error(CONSUMER_MESSAGES.adminRequired);
+  saveSession(session);
+  return { session, needsMfa: false };
+}
+
 /**
  * Refreshes an active session using its refresh token.
  */
 export async function refreshAuthSession(current: AuthSession): Promise<AuthSession | null> {
   if (!current.refreshToken) return null;
-  const { endpoint, clientId } = getIdpConfig();
+  const { endpoint, clientId } = getIdpConfig(isAdminSession(current));
   try {
     const res = await fetch(endpoint, {
       method: "POST",

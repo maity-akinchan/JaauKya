@@ -310,7 +310,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(delRes.statusCode).toBe(200);
 
-    // Parent role switch blocks traveler trip creation and allows parent inbox
+    // Parent role switch does not remove traveler grants or prevent a second trip.
     await profileHandler(
       mockEvent({
         method: "PUT",
@@ -332,10 +332,10 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
         path: "/v1/trips",
         sub: "self-user-1",
         groups: ["traveler"],
-        body: manali,
+        body: { ...manali, id: "trip-parent-role" },
       })
     )) as APIGatewayProxyStructuredResultV2;
-    expect(blockedTrip.statusCode).toBe(403);
+    expect(blockedTrip.statusCode).toBe(201);
 
     const familyInbox = (await familyHandler(
       mockEvent({
@@ -482,15 +482,12 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     const errEnv = ApiErrorEnvelopeSchema.parse(JSON.parse(rejectedRes.body!));
     expect(errEnv.error.consumerMessage).toBe("Please keep comments respectful.");
 
-    // 5. Bedrock + Comprehend outage falls back deterministically without throwing
+    // 5. Provider failures fail closed so handlers retain submissions as pending.
     comprehendSend.mockRejectedValueOnce(new Error("AccessDeniedException"));
-    bedrockSend.mockRejectedValueOnce(new Error("ThrottlingException"));
-    const fallbackRes = await moderation.moderateContent({
+    await expect(moderation.moderateContent({
       text: "Visit Hidimba Temple early morning for peaceful cedar views.",
       context: "spot",
-    });
-    expect(fallbackRes.status).toBe("APPROVED");
-    expect(fallbackRes.provider).toBe("deterministic-guard");
+    })).rejects.toMatchObject({ name: "ModerationUnavailableError", provider: "comprehend" });
   });
 
   it("discovers places via @aws-sdk/client-geo-places and degrades cleanly on failure", async () => {
@@ -816,7 +813,8 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(cmtRes.statusCode).toBe(201);
     const cmtBody = JSON.parse(cmtRes.body!);
     expect(cmtBody.comment.authorType).toBe("parent");
-    expect(cmtBody.thread.commentCount).toBe(1);
+    expect(cmtBody.comment.moderationStatus).toBe("pending");
+    expect(cmtBody.thread.commentCount).toBe(0);
 
     // List threads for IN-AP reflects updated commentCount and curated starter flags
     const listThreads = (await communityHandler(
@@ -831,7 +829,15 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     const starter = threads.find((t: { id: string }) => t.id === "thread-ap-1");
     expect(starter.isCuratedStarter).toBe(true);
     expect(starter.authorType).toBe("curated_starter");
-    expect(starter.commentCount).toBe(1);
+    expect(starter.commentCount).toBe(0);
+    const publicComments = (await communityHandler(
+      mockEvent({
+        method: "GET",
+        path: "/v1/threads/thread-ap-1/comments",
+        pathParameters: { threadId: "thread-ap-1" },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(JSON.parse(publicComments.body!).comments).toEqual([]);
   });
 
   it("handles SEARCH_API_KEY missing vs configured gracefully and synthesizes places & events", async () => {
@@ -1072,7 +1078,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     const trip = createSampleManaliTrip();
     await repo.createTrip(trip, { tripId: trip.id, userSub: "self-traveler-1", role: "OWNER" });
 
-    // Without profile or JWT groups, posting fails with 403
+    // The existing trip membership grant authorizes posting without a workspace role.
     const beforeOnboard = (await updatesHandler(
       mockEvent({
         method: "POST",
@@ -1083,7 +1089,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
         body: { kind: "hotel_checkin", message: "Reached hotel safely." },
       })
     )) as APIGatewayProxyStructuredResultV2;
-    expect(beforeOnboard.statusCode).toBe(403);
+    expect(beforeOnboard.statusCode).toBe(201);
 
     // Save traveler profile -> updates handler honors PROFILE.role with empty cognito:groups
     await profileHandler(
@@ -1114,7 +1120,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(afterOnboard.statusCode).toBe(201);
 
-    // Switching role to parent blocks traveler updates even with stale traveler JWT group
+    // Switching role to parent does not revoke this trip's member grant.
     await profileHandler(
       mockEvent({
         method: "PUT",
@@ -1137,10 +1143,10 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
         pathParameters: { tripId: trip.id },
         sub: "self-traveler-1",
         groups: ["traveler"],
-        body: { kind: "hotel_checkin", message: "Should be blocked." },
+        body: { kind: "hotel_checkin", message: "Trip membership remains active." },
       })
     )) as APIGatewayProxyStructuredResultV2;
-    expect(afterParentSwitch.statusCode).toBe(403);
+    expect(afterParentSwitch.statusCode).toBe(201);
   });
 
   it("rejects mismatched fallback spot IDs and zeroes spoofed counters on materialization", async () => {

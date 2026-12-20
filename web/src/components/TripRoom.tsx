@@ -15,6 +15,8 @@ const prompts = {
 
 export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;regionCode?:string|null}) {
   const [messages,setMessages] = useState<TripMessage[]>([]);
+  const [nextCursor,setNextCursor] = useState<string>();
+  const [loadingEarlier,setLoadingEarlier] = useState(false);
   const [owner,setOwner] = useState(false);
   const [members,setMembers] = useState<{name:string;userSub:string}[]>([]);
   const [places,setPlaces] = useState<string[]>([]);
@@ -39,7 +41,12 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
         if (!document.hidden) {
           const data = await tripRoom(session,id);
           if (!stopped) {
-            setMessages(data.messages ?? []);
+            const incoming = data.messages ?? [];
+            setMessages(old => {
+              const byId = new Map([...old, ...incoming].map(message => [message.id, message]));
+              return [...byId.values()].sort((a,b) => a.sentAt.localeCompare(b.sentAt)).slice(-300);
+            });
+            setNextCursor(data.nextCursor);
             setOwner(!!data.owner);
             setMembers(data.members ?? []);
             setOffline(false);
@@ -67,7 +74,9 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
         setAnswer(result.answerSummary);
       } else {
         const {message,answer:reply} = await tripRoom(session,id,{topic,text});
-        if (message) setMessages(old=>[...old.filter(m=>m.id!==message.id && m.id!==reply?.id),message,...(reply?[reply]:[])].slice(-60));
+        if (message?.moderationStatus === "pending") {
+          setNotice("Your message is saved and awaiting moderation before it can be shared.");
+        } else if (message) setMessages(old=>[...old.filter(m=>m.id!==message.id && m.id!==reply?.id),message,...(reply?[reply]:[])].slice(-300));
       }
       setDraft("");
     } catch { setNotice("Couldn’t send. Your draft is still here."); }
@@ -100,6 +109,19 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
         }}>Add {friend.displayName}</button>)}
     </details>}
     {offline && <p role="status">Chat couldn’t refresh. Retrying shortly.</p>}
+    {nextCursor && <button type="button" disabled={loadingEarlier} className="mb-2 rounded-full bg-[#FAF8F5] px-3 py-1 text-xs font-bold"
+      onClick={async()=>{
+        setLoadingEarlier(true);
+        try {
+          const page=await tripRoom(session,id,undefined,nextCursor);
+          setMessages(old=>{
+            const byId=new Map([...(page.messages??[]),...old].map(message=>[message.id,message]));
+            return [...byId.values()].sort((a,b)=>a.sentAt.localeCompare(b.sentAt)).slice(-300);
+          });
+          setNextCursor(page.nextCursor);
+        } catch { setNotice("Couldn’t load earlier messages."); }
+        finally { setLoadingEarlier(false); }
+      }}>{loadingEarlier?"Loading…":"Load earlier messages"}</button>}
     <ol className="max-h-72 space-y-2 overflow-y-auto">
       {messages.slice().reverse().map(m=><li key={m.id} className="rounded-2xl bg-[#FAF8F5] p-3 text-sm">
         <strong>{m.topic==="Assistant" ? "SafarSaathi · AI reply" : m.author+" · "+(m.topic==="SafarSaathi"?"Asked the guide":m.topic)}</strong>

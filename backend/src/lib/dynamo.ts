@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
+  BatchWriteCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
@@ -89,6 +90,15 @@ export interface TripMessage {
   topic: string;
   text: string;
   sentAt: string;
+  moderationStatus?: "active" | "pending" | "hidden" | "removed";
+}
+
+export interface TripDeletionState {
+  tripId: string;
+  status: "pending" | "running" | "retrying" | "complete";
+  cleanupBatchCount: number;
+  deletedAt?: string;
+  lastErrorAt?: string;
 }
 
 export interface TripRepositoryPort {
@@ -96,15 +106,26 @@ export interface TripRepositoryPort {
   listMembers?(tripId: string): Promise<MemberGrant[]>;
   removeMember?(tripId: string, userSub: string): Promise<void>;
   recentMessages?(tripId: string): Promise<TripMessage[]>;
+  messagePage?(tripId: string, cursor?: string, limit?: number): Promise<{ messages: TripMessage[]; nextCursor?: string }>;
   postMessage?(tripId: string, message: TripMessage, userSub: string, answer?: TripMessage): Promise<void>;
   getTrip(tripId: string): Promise<Trip | null>;
   listTravelerTripIds(userSub: string): Promise<string[]>;
+  listTravelerTrips?(userSub: string): Promise<Trip[]>;
   listParentGrants(parentSub: string): Promise<ParentGrant[]>;
   getMemberGrant(tripId: string, userSub: string): Promise<MemberGrant | null>;
   getParentGrant(tripId: string, parentSub: string): Promise<ParentGrant | null>;
   createTrip(trip: Trip, owner: MemberGrant): Promise<Trip>;
   saveTripOptimistic(trip: Trip, expectedRevision: number): Promise<Trip>;
   deleteTrip(tripId: string): Promise<void>;
+  cleanupDeletedTrip?(tripId: string): Promise<void>;
+  markTripDeletionRetry?(tripId: string): Promise<void>;
+  consumeUserQuota?(input: {
+    userSub: string;
+    action: string;
+    window: number;
+    limit: number;
+    expiresAt: number;
+  }): Promise<boolean>;
   putMemberGrant(grant: MemberGrant): Promise<void>;
   putFamilyVersion(tripId: string, version: Version, parentGrant?: ParentGrant): Promise<void>;
   getFamilyVersion(tripId: string, versionNumber: number): Promise<Version | null>;
@@ -163,17 +184,33 @@ export interface MediaRepositoryPort {
 export interface AdminRepositoryPort {
   saveCatalogSpot(spot: Spot, previous: Spot | null): Promise<Spot>;
   listAllProfiles(): Promise<UserProfile[]>;
+  listProfilesPage?(cursor: string | undefined, limit: number): Promise<{ profiles: UserProfile[]; nextCursor?: string }>;
   listAllTrips(): Promise<Trip[]>;
   listAllSpots(): Promise<Spot[]>;
   listAllThreads(): Promise<CommunityThread[]>;
+  listTripDeletionStates?(): Promise<TripDeletionState[]>;
+  listPendingChatMessages?(): Promise<Array<{ tripId: string; message: TripMessage }>>;
+  listPendingComments?(): Promise<CommunityComment[]>;
+  updateCommentModerationStatus?(
+    threadId: string,
+    commentId: string,
+    status: ContentStatus
+  ): Promise<CommunityComment | null>;
+  updateChatMessageModerationStatus?(
+    tripId: string,
+    messageId: string,
+    status: "active" | "pending" | "hidden" | "removed"
+  ): Promise<TripMessage | null>;
   updateSpotModerationStatus(spotId: string, status: ContentStatus): Promise<Spot | null>;
   updateThreadModerationStatus(threadId: string, status: ContentStatus): Promise<CommunityThread | null>;
   putContentReport(report: ContentReport): Promise<ContentReport>;
   getContentReport(reportId: string): Promise<ContentReport | null>;
   listContentReports(): Promise<ContentReport[]>;
+  listContentReportsPage?(cursor: string | undefined, limit: number): Promise<{ reports: ContentReport[]; nextCursor?: string }>;
   updateContentReport(report: ContentReport): Promise<ContentReport>;
   putAdminAudit(entry: AdminAuditEntry): Promise<AdminAuditEntry>;
   listAdminAudits(limit?: number): Promise<AdminAuditEntry[]>;
+  listAdminAuditsPage?(cursor: string | undefined, limit: number): Promise<{ audits: AdminAuditEntry[]; nextCursor?: string }>;
 }
 
 export type FullRepositoryPort = TripRepositoryPort &
@@ -183,6 +220,21 @@ export type FullRepositoryPort = TripRepositoryPort &
   AdminRepositoryPort;
 
 const padVersion = (n: number) => String(n).padStart(5, "0");
+
+function decodeCursor(cursor: string | undefined, expectedPk: string): Record<string, unknown> | undefined {
+  if (!cursor) return undefined;
+  try {
+    const key = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (key.PK !== expectedPk || typeof key.SK !== "string") throw new Error("invalid key");
+    return key;
+  } catch {
+    throw new HttpError(400, "INVALID_CURSOR", "Invalid admin pagination cursor.");
+  }
+}
+
+function encodeCursor(key: Record<string, unknown> | undefined): string | undefined {
+  return key ? Buffer.from(JSON.stringify(key)).toString("base64url") : undefined;
+}
 
 export function findSeededSpot(spotId: string): Spot | undefined {
   return SEEDED_SPOTS.find((s) => s.id === spotId);
@@ -207,14 +259,71 @@ export class DynamoTripRepository implements FullRepositoryPort {
       });
   }
 
-  async recentMessages(tripId: string): Promise<TripMessage[]> {
+  async messagePage(
+    tripId: string,
+    cursor?: string,
+    limit = 60
+  ): Promise<{ messages: TripMessage[]; nextCursor?: string }> {
+    let exclusiveStartKey: Record<string, unknown> | undefined;
+    if (cursor) {
+      try {
+        const key = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Record<string, unknown>;
+        if (key.PK !== `TRIP#${tripId}` || typeof key.SK !== "string" || !key.SK.startsWith("CHAT#")) {
+          throw new Error("invalid cursor");
+        }
+
+        exclusiveStartKey = key;
+      } catch {
+        throw new HttpError(400, "INVALID_CURSOR", "Invalid chat pagination cursor.");
+      }
+    }
     const result = await this.doc.send(new QueryCommand({
       TableName: this.tableName,
       KeyConditionExpression: "PK = :trip AND begins_with(SK, :prefix)",
       ExpressionAttributeValues: { ":trip": "TRIP#" + tripId, ":prefix": "CHAT#" },
-      Limit: 60, ScanIndexForward: false, ConsistentRead: true,
+      Limit: Math.min(Math.max(1, limit), 100), ScanIndexForward: false, ConsistentRead: true,
+      ExclusiveStartKey: exclusiveStartKey,
     }));
-    return (result.Items ?? []).map(row => row.message as TripMessage).reverse();
+    const lastKey = result.LastEvaluatedKey as Record<string, unknown> | undefined;
+    return {
+      messages: (result.Items ?? [])
+        .map(row => row.message as TripMessage)
+        .filter(message => !message.moderationStatus || message.moderationStatus === "active")
+        .reverse(),
+      ...(lastKey ? { nextCursor: Buffer.from(JSON.stringify(lastKey)).toString("base64url") } : {}),
+    };
+  }
+
+  async recentMessages(tripId: string): Promise<TripMessage[]> {
+    return (await this.messagePage(tripId)).messages;
+  }
+
+  async consumeUserQuota(input: {
+    userSub: string;
+    action: string;
+    window: number;
+    limit: number;
+    expiresAt: number;
+  }): Promise<boolean> {
+    const userKey = crypto.createHash("sha256").update(input.userSub).digest("hex");
+    try {
+      await this.doc.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: { PK: `QUOTA#${userKey}`, SK: `${input.action}#${input.window}` },
+        UpdateExpression: "SET expiresAt = :expiresAt ADD #count :one",
+        ConditionExpression: "attribute_not_exists(#count) OR #count < :limit",
+        ExpressionAttributeNames: { "#count": "count" },
+        ExpressionAttributeValues: {
+          ":expiresAt": input.expiresAt,
+          ":one": 1,
+          ":limit": input.limit,
+        },
+      }));
+      return true;
+    } catch (error) {
+      if ((error as { name?: string })?.name === "ConditionalCheckFailedException") return false;
+      throw error;
+    }
   }
 
   async listMembers(tripId: string): Promise<MemberGrant[]> {
@@ -251,7 +360,14 @@ export class DynamoTripRepository implements FullRepositoryPort {
       { ConditionCheck: { TableName: this.tableName, Key: { PK, SK: "MEMBER#" + userSub },
         ConditionExpression: "attribute_exists(PK)" } },
       ...rows.map((entry, index) => ({ Put: { TableName: this.tableName,
-        Item: { PK, SK: "CHAT#" + message.sentAt + "#" + message.id + "#" + index, message: entry },
+        Item: {
+          PK,
+          SK: "CHAT#" + message.sentAt + "#" + message.id + "#" + index,
+          entityType: "CHAT",
+          tripId,
+          userSub,
+          message: entry,
+        },
       } })),
     ] }));
   }
@@ -270,18 +386,41 @@ export class DynamoTripRepository implements FullRepositoryPort {
   }
 
   async listTravelerTripIds(userSub: string): Promise<string[]> {
-    const res = await this.doc.send(
-      new QueryCommand({
+    const ids: string[] = [];
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const res = await this.doc.send(new QueryCommand({
         TableName: this.tableName,
         IndexName: "GSI1",
         KeyConditionExpression: "GSI1PK = :pk AND begins_with(GSI1SK, :prefix)",
-        ExpressionAttributeValues: {
-          ":pk": `USER#${userSub}`,
-          ":prefix": "TRIP#",
-        },
-      })
-    );
-    return (res.Items ?? []).map((item) => String(item.tripId));
+        ExpressionAttributeValues: { ":pk": `USER#${userSub}`, ":prefix": "TRIP#" },
+        ExclusiveStartKey: cursor,
+      }));
+      ids.push(...(res.Items ?? []).map((item) => String(item.tripId)));
+      cursor = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (cursor);
+    return ids;
+  }
+
+  async listTravelerTrips(userSub: string): Promise<Trip[]> {
+    const ids = await this.listTravelerTripIds(userSub);
+    const trips: Trip[] = [];
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      const chunk = ids.slice(offset, offset + 100);
+      let keys = chunk.map(id => ({ PK: `TRIP#${id}`, SK: "META" }));
+      for (let attempt = 0; keys.length > 0 && attempt < 6; attempt++) {
+        const result = await this.doc.send(new BatchGetCommand({
+          RequestItems: { [this.tableName]: { Keys: keys, ConsistentRead: true } },
+        }));
+        for (const row of result.Responses?.[this.tableName] ?? []) {
+          if (row.entityType === "TRIP" && row.data) trips.push(row.data as Trip);
+        }
+        keys = (result.UnprocessedKeys?.[this.tableName]?.Keys ?? []) as typeof keys;
+        if (keys.length && attempt < 5) await new Promise(resolve => setTimeout(resolve, 20 * (2 ** attempt)));
+      }
+      if (keys.length) throw new Error("Unable to read all authorized trips after batch retries.");
+    }
+    return trips;
   }
 
   async listParentGrants(parentSub: string): Promise<ParentGrant[]> {
@@ -449,9 +588,88 @@ export class DynamoTripRepository implements FullRepositoryPort {
       // Reserve the ID so new trips cannot inherit old access grants.
       new PutCommand({
         TableName: this.tableName,
-        Item: { PK: `TRIP#${tripId}`, SK: "META", entityType: "DELETED_TRIP" },
+        Item: {
+          PK: `TRIP#${tripId}`,
+          SK: "META",
+          entityType: "DELETED_TRIP",
+          deletionStatus: "pending",
+          deletedAt: new Date().toISOString(),
+        },
       })
     );
+  }
+
+  async cleanupDeletedTrip(tripId: string): Promise<void> {
+    const PK = `TRIP#${tripId}`;
+    const tombstone = await this.doc.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK, SK: "META" },
+      ConsistentRead: true,
+    }));
+    if (tombstone.Item?.entityType !== "DELETED_TRIP") {
+      throw new Error("Trip cleanup requires a persisted deletion tombstone.");
+    }
+    await this.doc.send(new UpdateCommand({
+      TableName: this.tableName,
+      Key: { PK, SK: "META" },
+      UpdateExpression: "SET deletionStatus = :running",
+      ExpressionAttributeValues: { ":running": "running" },
+    }));
+
+    while (true) {
+      const page = await this.doc.send(new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk",
+        ExpressionAttributeValues: { ":pk": PK },
+        Limit: 25,
+        ConsistentRead: true,
+      }));
+      const keys = (page.Items ?? [])
+        .filter(row => row.SK !== "META")
+        .map(row => ({ PK: row.PK, SK: row.SK }));
+      if (keys.length === 0) break;
+      let pending = keys;
+      for (let attempt = 0; pending.length > 0 && attempt < 6; attempt++) {
+        const result = await this.doc.send(new BatchWriteCommand({
+          RequestItems: {
+            [this.tableName]: pending.map(Key => ({ DeleteRequest: { Key } })),
+          },
+        }));
+        pending = (result.UnprocessedItems?.[this.tableName] ?? [])
+          .map(request => request.DeleteRequest?.Key)
+          .filter((key): key is { PK: string; SK: string } => !!key);
+        if (pending.length && attempt < 5) await new Promise(resolve => setTimeout(resolve, 25 * (2 ** attempt)));
+      }
+      if (pending.length) throw new Error("Trip deletion batch could not be completed.");
+      await this.doc.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: { PK, SK: "META" },
+        UpdateExpression: "SET deletionStatus = :running ADD cleanupBatchCount :one",
+        ExpressionAttributeValues: { ":running": "running", ":one": 1 },
+      }));
+    }
+    await this.doc.send(new UpdateCommand({
+      TableName: this.tableName,
+      Key: { PK, SK: "META" },
+      UpdateExpression: "SET deletionStatus = :complete",
+      ConditionExpression: "entityType = :deleted",
+      ExpressionAttributeValues: { ":complete": "complete", ":deleted": "DELETED_TRIP" },
+    }));
+  }
+
+  async markTripDeletionRetry(tripId: string): Promise<void> {
+    await this.doc.send(new UpdateCommand({
+      TableName: this.tableName,
+      Key: { PK: `TRIP#${tripId}`, SK: "META" },
+      UpdateExpression: "SET deletionStatus = :retrying, lastErrorAt = :now ADD deletionAttempts :one",
+      ConditionExpression: "entityType = :deleted",
+      ExpressionAttributeValues: {
+        ":retrying": "retrying",
+        ":deleted": "DELETED_TRIP",
+        ":now": new Date().toISOString(),
+        ":one": 1,
+      },
+    }));
   }
 
   async putMemberGrant(grant: MemberGrant): Promise<void> {
@@ -1254,7 +1472,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
       ...comment,
       regionCode: thread.regionCode,
     };
-    const nextCommentCount = thread.commentCount + 1;
+    const nextCommentCount = thread.commentCount + (storedComment.moderationStatus === "pending" ? 0 : 1);
 
     await this.doc.send(
       new TransactWriteCommand({
@@ -1272,7 +1490,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
               ConditionExpression: "attribute_not_exists(PK)",
             },
           },
-          {
+          ...(storedComment.moderationStatus === "pending" ? [] : [{
             Update: {
               TableName: this.tableName,
               Key: {
@@ -1286,7 +1504,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
                 ":one": 1,
               },
             },
-          },
+          }]),
         ],
       })
     );
@@ -1331,7 +1549,6 @@ export class DynamoTripRepository implements FullRepositoryPort {
   private async scanByEntityType<T>(entityType: string, mapper: (item: Record<string, unknown>) => T | undefined): Promise<T[]> {
     const results: T[] = [];
     let lastKey: Record<string, unknown> | undefined;
-    let pages = 0;
     do {
       const res = await this.doc.send(
         new ScanCommand({
@@ -1347,13 +1564,39 @@ export class DynamoTripRepository implements FullRepositoryPort {
         if (mapped !== undefined) results.push(mapped);
       }
       lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
-      pages++;
-    } while (lastKey && pages < 10);
+    } while (lastKey);
     return results;
   }
 
   async listAllProfiles(): Promise<UserProfile[]> {
     return this.scanByEntityType("PROFILE", (item) => item.profile as UserProfile | undefined);
+  }
+
+  async listProfilesPage(
+    cursor: string | undefined,
+    limit: number
+  ): Promise<{ profiles: UserProfile[]; nextCursor?: string }> {
+    const exclusiveStartKey = cursor ? (() => {
+      try {
+        const key = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Record<string, unknown>;
+        if (typeof key.PK !== "string" || typeof key.SK !== "string") throw new Error("invalid key");
+        return key;
+      } catch {
+        throw new HttpError(400, "INVALID_CURSOR", "Invalid admin pagination cursor.");
+      }
+    })() : undefined;
+    const response = await this.doc.send(new ScanCommand({
+      TableName: this.tableName,
+      FilterExpression: "entityType = :et",
+      ExpressionAttributeValues: { ":et": "PROFILE" },
+      ExclusiveStartKey: exclusiveStartKey,
+      Limit: Math.min(Math.max(1, limit), 200),
+    }));
+    const next = response.LastEvaluatedKey as Record<string, unknown> | undefined;
+    return {
+      profiles: (response.Items ?? []).map(item => item.profile as UserProfile),
+      ...(encodeCursor(next) ? { nextCursor: encodeCursor(next) } : {}),
+    };
   }
 
   async listAllTrips(): Promise<Trip[]> {
@@ -1366,6 +1609,94 @@ export class DynamoTripRepository implements FullRepositoryPort {
 
   async listAllThreads(): Promise<CommunityThread[]> {
     return this.scanByEntityType("THREAD", (item) => item.thread as CommunityThread | undefined);
+  }
+
+  async listTripDeletionStates(): Promise<TripDeletionState[]> {
+    return this.scanByEntityType("DELETED_TRIP", item => {
+      if (typeof item.PK !== "string" || !item.PK.startsWith("TRIP#")) return undefined;
+      const state = item.deletionStatus;
+      if (state !== "pending" && state !== "running" && state !== "retrying" && state !== "complete") return undefined;
+      return {
+        tripId: item.PK.slice("TRIP#".length),
+        status: state,
+        cleanupBatchCount: typeof item.cleanupBatchCount === "number" ? item.cleanupBatchCount : 0,
+        ...(typeof item.deletedAt === "string" ? { deletedAt: item.deletedAt } : {}),
+        ...(typeof item.lastErrorAt === "string" ? { lastErrorAt: item.lastErrorAt } : {}),
+      };
+    });
+  }
+
+  async listPendingChatMessages(): Promise<Array<{ tripId: string; message: TripMessage }>> {
+    const rows = await this.scanByEntityType("CHAT", item => {
+      if (typeof item.tripId !== "string" || !item.message || typeof item.message !== "object") return undefined;
+      return { tripId: item.tripId, message: item.message as TripMessage };
+    });
+    return rows.filter(row => row.message.moderationStatus === "pending");
+  }
+
+  async listPendingComments(): Promise<CommunityComment[]> {
+    const rows = await this.scanByEntityType("COMMENT", item => item.comment as CommunityComment | undefined);
+    return rows.filter(comment => comment.moderationStatus === "pending");
+  }
+
+  async updateCommentModerationStatus(
+    threadId: string,
+    commentId: string,
+    status: ContentStatus
+  ): Promise<CommunityComment | null> {
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page = await this.doc.send(new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":pk": `THREAD#${threadId}`, ":prefix": "COMMENT#" },
+        ExclusiveStartKey: cursor,
+        ConsistentRead: true,
+      }));
+      const row = (page.Items ?? []).find(item => (item.comment as CommunityComment | undefined)?.id === commentId);
+      if (row) {
+        const updated = { ...(row.comment as CommunityComment), moderationStatus: status };
+        await this.doc.send(new PutCommand({
+          TableName: this.tableName,
+          Item: { ...row, comment: updated },
+          ConditionExpression: "comment.id = :id",
+          ExpressionAttributeValues: { ":id": commentId },
+        }));
+        return updated;
+      }
+      cursor = page.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (cursor);
+    return null;
+  }
+
+  async updateChatMessageModerationStatus(
+    tripId: string,
+    messageId: string,
+    status: "active" | "pending" | "hidden" | "removed"
+  ): Promise<TripMessage | null> {
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page = await this.doc.send(new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":pk": `TRIP#${tripId}`, ":prefix": "CHAT#" },
+        ExclusiveStartKey: cursor,
+        ConsistentRead: true,
+      }));
+      const row = (page.Items ?? []).find(item => (item.message as TripMessage | undefined)?.id === messageId);
+      if (row) {
+        const updated = { ...(row.message as TripMessage), moderationStatus: status };
+        await this.doc.send(new PutCommand({
+          TableName: this.tableName,
+          Item: { ...row, message: updated },
+          ConditionExpression: "message.id = :id",
+          ExpressionAttributeValues: { ":id": messageId },
+        }));
+        return updated;
+      }
+      cursor = page.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (cursor);
+    return null;
   }
 
   async updateSpotModerationStatus(spotId: string, status: ContentStatus): Promise<Spot | null> {
@@ -1433,19 +1764,30 @@ export class DynamoTripRepository implements FullRepositoryPort {
   }
 
   async listContentReports(): Promise<ContentReport[]> {
-    const res = await this.doc.send(
-      new QueryCommand({
-        TableName: this.tableName,
-        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-        ExpressionAttributeValues: {
-          ":pk": "ADMIN#REPORTS",
-          ":prefix": "REPORT#",
-        },
-        ScanIndexForward: false,
-        Limit: 200,
-      })
-    );
-    return (res.Items ?? []).map((i) => i.report as ContentReport);
+    const reports: ContentReport[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.listContentReportsPage(cursor, 200);
+      reports.push(...page.reports);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return reports;
+  }
+
+  async listContentReportsPage(cursor: string | undefined, limit: number): Promise<{ reports: ContentReport[]; nextCursor?: string }> {
+    const res = await this.doc.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": "ADMIN#REPORTS", ":prefix": "REPORT#" },
+      ScanIndexForward: false,
+      Limit: Math.min(Math.max(1, limit), 200),
+      ExclusiveStartKey: decodeCursor(cursor, "ADMIN#REPORTS"),
+    }));
+    const next = encodeCursor(res.LastEvaluatedKey as Record<string, unknown> | undefined);
+    return {
+      reports: (res.Items ?? []).map(item => item.report as ContentReport),
+      ...(next ? { nextCursor: next } : {}),
+    };
   }
 
   async updateContentReport(report: ContentReport): Promise<ContentReport> {
@@ -1481,6 +1823,22 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return (res.Items ?? []).map((i) => i.entry as AdminAuditEntry);
+  }
+
+  async listAdminAuditsPage(cursor: string | undefined, limit: number): Promise<{ audits: AdminAuditEntry[]; nextCursor?: string }> {
+    const res = await this.doc.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": "ADMIN#AUDIT", ":prefix": "AUDIT#" },
+      ScanIndexForward: false,
+      Limit: Math.min(Math.max(1, limit), 200),
+      ExclusiveStartKey: decodeCursor(cursor, "ADMIN#AUDIT"),
+    }));
+    const next = encodeCursor(res.LastEvaluatedKey as Record<string, unknown> | undefined);
+    return {
+      audits: (res.Items ?? []).map(item => item.entry as AdminAuditEntry),
+      ...(next ? { nextCursor: next } : {}),
+    };
   }
 }
 

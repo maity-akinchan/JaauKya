@@ -96,9 +96,6 @@ export function createUpdatesHandler(
       }
 
       if (method === "POST") {
-        if (!auth.isTraveler) {
-          throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can post trip updates.");
-        }
         const member = await repo.getMemberGrant(tripId, auth.sub);
         if (!member) throw new HttpError(403, "NOT_A_MEMBER", "Not a member of this trip.");
 

@@ -17,6 +17,7 @@ import {
   type CommunityRepositoryPort,
   type MediaRepositoryPort,
   type ProfileRepositoryPort,
+  type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { assertValidRegionCode, handleHttp, HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
 import { AwsAiSynthesisService, type AiSynthesisPort } from "../services/ai-synthesis.js";
@@ -28,9 +29,11 @@ import {
   type MediaStoragePort,
 } from "../services/media.js";
 import { ConfigurableWebSearchService, type WebSearchPort } from "../services/web-search.js";
+import { enforceUserQuota } from "../lib/quota.js";
 
 export type SearchHandlerRepo = CommunityRepositoryPort &
   MediaRepositoryPort &
+  Partial<Pick<TripRepositoryPort, "consumeUserQuota">> &
   Partial<Pick<ProfileRepositoryPort, "getProfile">>;
 
 function matchesQueryTokens(haystack: string, query: string): boolean {
@@ -87,6 +90,7 @@ export function createSearchHandler(
       if (method === "POST" && path === "/v1/search/places") {
         const body = parseJsonBody(event, PlaceSearchRequestSchema);
         const region = body.regionCode ? assertValidRegionCode(body.regionCode) : undefined;
+        await enforceUserQuota(repo, auth.sub, "search");
 
         const seedMatches = searchSeedsLocally({
           query: body.query,
@@ -201,6 +205,7 @@ export function createSearchHandler(
             ? assertValidRegionCode(regionCodeParam)
             : assertValidRegionCode("IN-DL");
         const query = (event.queryStringParameters?.query ?? event.queryStringParameters?.q ?? "").trim();
+        await enforceUserQuota(repo, auth.sub, "search");
 
         const seedResult = searchSeedsLocally({
           query,

@@ -34,6 +34,7 @@ import {
   moderateAdminContent,
   resolveAdminReport,
   updateAdminUser,
+  type TripMessage,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
@@ -55,12 +56,17 @@ function AdminPortalInner({
 
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [usersNextCursor, setUsersNextCursor] = useState<string>();
   const [userSearch, setUserSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [reports, setReports] = useState<ContentReport[]>([]);
+  const [reportsNextCursor, setReportsNextCursor] = useState<string>();
   const [spots, setSpots] = useState<Spot[]>([]);
   const [threads, setThreads] = useState<CommunityThread[]>([]);
+  const [pendingMessages, setPendingMessages] = useState<Array<{ tripId: string; message: TripMessage }>>([]);
+  const [pendingComments, setPendingComments] = useState<Array<{ threadId: string; id: string; body: string; authorName: string }>>([]);
   const [audits, setAudits] = useState<AdminAuditEntry[]>([]);
+  const [auditsNextCursor, setAuditsNextCursor] = useState<string>();
   const [actionReason, setActionReason] = useState("");
   const [busyId, setBusyId] = useState("");
 
@@ -75,17 +81,59 @@ function AdminPortalInner({
         fetchAdminAudit(session, 100),
       ]);
       setOverview(ov);
-      setUsers(usr);
+      setUsers(usr.users);
+      setUsersNextCursor(usr.nextCursor);
       setReports(mod.reports);
+      setReportsNextCursor(mod.reportsNextCursor);
       setSpots(mod.spots);
       setThreads(mod.threads);
-      setAudits(aud);
+      setPendingMessages(mod.pendingMessages ?? []);
+      setPendingComments(mod.pendingComments ?? []);
+      setAudits(aud.audits);
+      setAuditsNextCursor(aud.nextCursor);
     } catch (err) {
       setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
     } finally {
       setLoading(false);
     }
   }, [session, roleFilter, userSearch]);
+
+  const loadMoreUsers = useCallback(async () => {
+    if (!usersNextCursor) return;
+    try {
+      const page = await fetchAdminUsers(session, {
+        role: roleFilter,
+        q: userSearch,
+        cursor: usersNextCursor,
+      });
+      setUsers(current => [...current, ...page.users]);
+      setUsersNextCursor(page.nextCursor);
+    } catch (err) {
+      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+    }
+  }, [session, roleFilter, userSearch, usersNextCursor]);
+
+  const loadMoreReports = useCallback(async () => {
+    if (!reportsNextCursor) return;
+    try {
+      const page = await fetchAdminModeration(session, reportsNextCursor);
+      setReports(current => [...current, ...page.reports]);
+      setReportsNextCursor(page.reportsNextCursor);
+    } catch (err) {
+      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+    }
+  }, [session, reportsNextCursor]);
+
+  const loadMoreAudits = useCallback(async () => {
+    if (!auditsNextCursor) return;
+    try {
+      const page = await fetchAdminAudit(session, 100, auditsNextCursor);
+      setAudits(current => [...current, ...page.audits]);
+      setAuditsNextCursor(page.nextCursor);
+    } catch (err) {
+      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+    }
+  }, [session, auditsNextCursor]);
 
   useEffect(() => {
     void loadAll();
@@ -116,7 +164,7 @@ function AdminPortalInner({
   }
 
   async function handleModerateContent(
-    targetType: "spot" | "thread",
+    targetType: "spot" | "thread" | "chat" | "comment",
     targetId: string,
     action: AdminModerationAction
   ) {
@@ -350,6 +398,11 @@ function AdminPortalInner({
                         ))}
                       </div>
                     )}
+                    {reportsNextCursor && (
+                      <button type="button" onClick={() => void loadMoreReports()} className="mt-4 rounded-full bg-[#141923] px-4 py-2 text-xs font-bold text-white">
+                        Load more reports
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -387,14 +440,20 @@ function AdminPortalInner({
                             Hide
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={busyId === spot.id}
-                            onClick={() => void handleModerateContent("spot", spot.id, "restore")}
-                            className="rounded-full bg-[#EAF6F0] px-3 py-1 text-xs font-bold text-[#1D7A56]"
-                          >
-                            Restore
-                          </button>
+                          <>
+                            {spot.moderationStatus === "pending" && <button
+                              type="button"
+                              disabled={busyId === spot.id}
+                              onClick={() => void handleModerateContent("spot", spot.id, "retry")}
+                              className="rounded-full bg-[#FFF4EA] px-3 py-1 text-xs font-bold text-[#A54820]"
+                            >Retry moderation</button>}
+                            <button
+                              type="button"
+                              disabled={busyId === spot.id}
+                              onClick={() => void handleModerateContent("spot", spot.id, "restore")}
+                              className="rounded-full bg-[#EAF6F0] px-3 py-1 text-xs font-bold text-[#1D7A56]"
+                            >Approve</button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -433,14 +492,20 @@ function AdminPortalInner({
                             Hide
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={busyId === th.id}
-                            onClick={() => void handleModerateContent("thread", th.id, "restore")}
-                            className="rounded-full bg-[#EAF6F0] px-3 py-1 text-xs font-bold text-[#1D7A56]"
-                          >
-                            Restore
-                          </button>
+                          <>
+                            {th.moderationStatus === "pending" && <button
+                              type="button"
+                              disabled={busyId === th.id}
+                              onClick={() => void handleModerateContent("thread", th.id, "retry")}
+                              className="rounded-full bg-[#FFF4EA] px-3 py-1 text-xs font-bold text-[#A54820]"
+                            >Retry moderation</button>}
+                            <button
+                              type="button"
+                              disabled={busyId === th.id}
+                              onClick={() => void handleModerateContent("thread", th.id, "restore")}
+                              className="rounded-full bg-[#EAF6F0] px-3 py-1 text-xs font-bold text-[#1D7A56]"
+                            >Approve</button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -449,6 +514,58 @@ function AdminPortalInner({
               )}
             </div>
           </div>
+          {pendingMessages.length > 0 && (
+            <div className="rounded-3xl bg-white p-5 shadow-xs">
+              <h2 className="text-base font-extrabold text-[#141923]">Pending trip chat ({pendingMessages.length})</h2>
+              <div className="mt-3 space-y-3">
+                {pendingMessages.map(({ tripId, message }) => {
+                  const targetId = `${tripId}~${message.id}`;
+                  return (
+                    <div key={targetId} className="rounded-2xl bg-[#FAF8F5] p-4">
+                      <p className="text-xs font-bold text-[#6B7280]">{message.author} · {tripId}</p>
+                      <p className="mt-1 whitespace-pre-wrap text-sm">{message.text}</p>
+                      <div className="mt-2 flex gap-2">
+                        {(["retry", "approve", "hide", "remove"] as const).map(action => (
+                          <button
+                            key={action}
+                            type="button"
+                            disabled={busyId === targetId}
+                            onClick={() => void handleModerateContent("chat", targetId, action)}
+                            className="rounded-full bg-[#141923] px-3 py-1 text-xs font-bold text-white"
+                          >
+                            {action}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {pendingComments.length > 0 && (
+            <div className="rounded-3xl bg-white p-5 shadow-xs">
+              <h2 className="text-base font-extrabold text-[#141923]">Pending comments ({pendingComments.length})</h2>
+              <div className="mt-3 space-y-3">
+                {pendingComments.map(comment => {
+                  const targetId = `${comment.threadId}~${comment.id}`;
+                  return (
+                    <div key={targetId} className="rounded-2xl bg-[#FAF8F5] p-4">
+                      <p className="text-xs font-bold text-[#6B7280]">{comment.authorName} · thread {comment.threadId}</p>
+                      <p className="mt-1 whitespace-pre-wrap text-sm">{comment.body}</p>
+                      <div className="mt-2 flex gap-2">
+                        {(["retry", "approve", "hide", "remove"] as const).map(action => (
+                          <button key={action} type="button" disabled={busyId === targetId}
+                            onClick={() => void handleModerateContent("comment", targetId, action)}
+                            className="rounded-full bg-[#141923] px-3 py-1 text-xs font-bold text-white">{action}</button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -545,6 +662,15 @@ function AdminPortalInner({
             {users.length === 0 && (
               <p className="text-sm text-[#6B7280]">No user accounts found.</p>
             )}
+            {usersNextCursor && (
+              <button
+                type="button"
+                onClick={() => void loadMoreUsers()}
+                className="rounded-full bg-[#141923] px-4 py-2 text-xs font-bold text-white"
+              >
+                Load more users
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -577,6 +703,11 @@ function AdminPortalInner({
                 </li>
               ))}
             </ul>
+          )}
+          {auditsNextCursor && (
+            <button type="button" onClick={() => void loadMoreAudits()} className="mt-4 rounded-full bg-[#141923] px-4 py-2 text-xs font-bold text-white">
+              Load more audit entries
+            </button>
           )}
         </section>
       )}

@@ -3,6 +3,7 @@ import * as cdk from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import * as authorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as integrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
+import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
@@ -13,6 +14,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as scheduler from "aws-cdk-lib/aws-scheduler";
 import * as sns from "aws-cdk-lib/aws-sns";
+import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 
 export interface JaauKyaStackProps extends cdk.StackProps {
@@ -24,6 +26,10 @@ export interface JaauKyaStackProps extends cdk.StackProps {
   searchApiKey?: string;
   /** External web-search provider ("tavily" | "serper" | "brave"). */
   searchApiProvider?: string;
+  /** Per-user minute quotas for provider-backed actions. */
+  quotaLimits?: Partial<{ assistant: number; search: number; moderation: number; tripAssistant: number }>;
+  /** Alert threshold for Bedrock InvokeModel count per 5-minute period. */
+  bedrockInvocationAlarmThreshold?: number;
 }
 
 export class JaauKyaStack extends cdk.Stack {
@@ -38,6 +44,12 @@ export class JaauKyaStack extends cdk.Stack {
     const searchApiKey = props.searchApiKey ?? process.env.SEARCH_API_KEY ?? "";
     const searchApiProvider = props.searchApiProvider ?? process.env.SEARCH_API_PROVIDER ?? "tavily";
     const backendDir = path.resolve(__dirname, "../../backend/src/handlers");
+    const quotaEnvironment = {
+      QUOTA_ASSISTANT_PER_MINUTE: String(props.quotaLimits?.assistant ?? 5),
+      QUOTA_SEARCH_PER_MINUTE: String(props.quotaLimits?.search ?? 10),
+      QUOTA_MODERATION_PER_MINUTE: String(props.quotaLimits?.moderation ?? 12),
+      QUOTA_TRIP_ASSISTANT_PER_MINUTE: String(props.quotaLimits?.tripAssistant ?? 5),
+    };
 
     // 1. Amazon Cognito User Pool with explicit admin, traveler & parent RBAC groups
     const userPool = new cognito.UserPool(this, "UserPool", {
@@ -58,6 +70,40 @@ export class JaauKyaStack extends cdk.Stack {
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    // Privileged authentication is isolated from consumer accounts. Admin
+    // routes receive tokens only from this required-TOTP-MFA issuer.
+    const adminUserPool = new cognito.UserPool(this, "AdminUserPool", {
+      userPoolName: "jaaukya-admins",
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      mfa: cognito.Mfa.REQUIRED,
+      mfaSecondFactor: { sms: false, otp: true },
+      passwordPolicy: {
+        minLength: 12,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    new cognito.CfnUserPoolGroup(this, "PrivilegedAdminGroup", {
+      userPoolId: adminUserPool.userPoolId,
+      groupName: "admin",
+      description: "Privileged administrators; enrollment and MFA are operator managed",
+      precedence: 0,
+    });
+    const adminClient = adminUserPool.addClient("AdminAppClient", {
+      userPoolClientName: "jaaukya-admin-web",
+      generateSecret: false,
+      authFlows: { userPassword: true, userSrp: true },
+      preventUserExistenceErrors: true,
+      accessTokenValidity: cdk.Duration.hours(1),
+      idTokenValidity: cdk.Duration.hours(1),
+      refreshTokenValidity: cdk.Duration.days(1),
     });
 
     new cognito.CfnUserPoolGroup(this, "AdminGroup", {
@@ -117,6 +163,7 @@ export class JaauKyaStack extends cdk.Stack {
       pointInTimeRecoverySpecification: {
         pointInTimeRecoveryEnabled: true,
       },
+      timeToLiveAttribute: "expiresAt",
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
@@ -166,6 +213,18 @@ export class JaauKyaStack extends cdk.Stack {
     const schedulerGroup = new scheduler.CfnScheduleGroup(this, "RemindersScheduleGroup", {
       name: "jaaukya-reminders",
     });
+    const tripDeletionDlq = new sqs.Queue(this, "TripDeletionDlq", {
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      retentionPeriod: cdk.Duration.days(14),
+    });
+    const tripDeletionQueue = new sqs.Queue(this, "TripDeletionQueue", {
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      visibilityTimeout: cdk.Duration.minutes(5),
+      retentionPeriod: cdk.Duration.days(14),
+      deadLetterQueue: { queue: tripDeletionDlq, maxReceiveCount: 5 },
+    });
 
     const commonLambdaProps = (fnId: string, entryFile: string, handlerName = "handler") => ({
       entry: path.join(backendDir, entryFile),
@@ -174,6 +233,7 @@ export class JaauKyaStack extends cdk.Stack {
       architecture: lambda.Architecture.ARM_64,
       memorySize: 256,
       timeout: cdk.Duration.seconds(15),
+      reservedConcurrentExecutions: 10,
       tracing: lambda.Tracing.ACTIVE,
       logGroup: new logs.LogGroup(this, `${fnId}Logs`, {
         retention: logs.RetentionDays.TWO_WEEKS,
@@ -192,12 +252,30 @@ export class JaauKyaStack extends cdk.Stack {
     const tripsFn = new nodejs.NodejsFunction(this, "TripsFn", {
       ...commonLambdaProps("TripsFn", "trips.ts"),
       timeout: cdk.Duration.seconds(25),
-      environment: { TABLE_NAME: table.tableName, BEDROCK_MODEL_ID: bedrockModelId },
+      environment: {
+        TABLE_NAME: table.tableName,
+        BEDROCK_MODEL_ID: bedrockModelId,
+        TRIP_DELETION_QUEUE_URL: tripDeletionQueue.queueUrl,
+        ...quotaEnvironment,
+      },
     });
     tripsFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ["bedrock:InvokeModel"], resources: [bedrockFoundationModelArn],
     }));
     table.grantReadWriteData(tripsFn);
+    tripDeletionQueue.grantSendMessages(tripsFn);
+
+    const tripDeletionFn = new nodejs.NodejsFunction(this, "TripDeletionFn", {
+      ...commonLambdaProps("TripDeletionFn", "trip-deletion.ts"),
+      timeout: cdk.Duration.seconds(60),
+      reservedConcurrentExecutions: 2,
+      environment: { TABLE_NAME: table.tableName },
+    });
+    table.grantReadWriteData(tripDeletionFn);
+    tripDeletionFn.addEventSource(new eventsources.SqsEventSource(tripDeletionQueue, {
+      batchSize: 1,
+      reportBatchItemFailures: true,
+    }));
 
     const familyFn = new nodejs.NodejsFunction(this, "FamilyFn", {
       ...commonLambdaProps("FamilyFn", "family.ts"),
@@ -215,9 +293,10 @@ export class JaauKyaStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         BEDROCK_MODEL_ID: bedrockModelId,
+        ...quotaEnvironment,
       },
     });
-    table.grantReadData(assistantFn);
+    table.grantReadWriteData(assistantFn);
     assistantFn.addToRolePolicy(
       new iam.PolicyStatement({
         sid: "BedrockConverseGroundedQA",
@@ -305,6 +384,7 @@ export class JaauKyaStack extends cdk.Stack {
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
         BEDROCK_MODEL_ID: bedrockModelId,
+        ...quotaEnvironment,
       },
     });
     table.grantReadWriteData(spotsFn);
@@ -339,6 +419,7 @@ export class JaauKyaStack extends cdk.Stack {
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
         BEDROCK_MODEL_ID: bedrockModelId,
+        ...quotaEnvironment,
       },
     });
     table.grantReadWriteData(communityFn);
@@ -380,9 +461,10 @@ export class JaauKyaStack extends cdk.Stack {
         BEDROCK_MODEL_ID: bedrockModelId,
         SEARCH_API_KEY: searchApiKey,
         SEARCH_API_PROVIDER: searchApiProvider,
+        ...quotaEnvironment,
       },
     });
-    table.grantReadData(searchEventsFn);
+    table.grantReadWriteData(searchEventsFn);
     mediaBucket.grantRead(searchEventsFn);
     searchEventsFn.addToRolePolicy(
       new iam.PolicyStatement({
@@ -405,7 +487,9 @@ export class JaauKyaStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
+        ADMIN_USER_POOL_ID: adminUserPool.userPoolId,
         BEDROCK_MODEL_ID: bedrockModelId,
+        ...quotaEnvironment,
       },
     });
     table.grantReadWriteData(adminFn);
@@ -433,6 +517,9 @@ export class JaauKyaStack extends cdk.Stack {
     const jwtAuthorizer = new authorizers.HttpUserPoolAuthorizer("CognitoJwtAuth", userPool, {
       userPoolClients: [androidClient, webClient],
     });
+    const adminJwtAuthorizer = new authorizers.HttpUserPoolAuthorizer("AdminCognitoJwtAuth", adminUserPool, {
+      userPoolClients: [adminClient],
+    });
 
     const httpApi = new apigwv2.HttpApi(this, "JaauKyaHttpApi", {
       apiName: "jaaukya-api",
@@ -450,6 +537,13 @@ export class JaauKyaStack extends cdk.Stack {
       },
       defaultAuthorizer: jwtAuthorizer,
     });
+    const defaultStage = httpApi.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined;
+    if (defaultStage) {
+      defaultStage.defaultRouteSettings = {
+        throttlingBurstLimit: 40,
+        throttlingRateLimit: 20,
+      };
+    }
 
     const tripsIntegration = new integrations.HttpLambdaIntegration("TripsInt", tripsFn);
     const familyIntegration = new integrations.HttpLambdaIntegration("FamilyInt", familyFn);
@@ -630,46 +724,61 @@ export class JaauKyaStack extends cdk.Stack {
       path: "/v1/admin/overview",
       methods: [apigwv2.HttpMethod.GET],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/users",
       methods: [apigwv2.HttpMethod.GET],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/users/{userSub}",
       methods: [apigwv2.HttpMethod.PUT],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/moderation",
       methods: [apigwv2.HttpMethod.GET],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/moderation/reports/{reportId}/resolve",
       methods: [apigwv2.HttpMethod.POST],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/content/{targetType}/{targetId}/moderate",
       methods: [apigwv2.HttpMethod.POST],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/spots",
       methods: [apigwv2.HttpMethod.POST],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/spots/{spotId}",
       methods: [apigwv2.HttpMethod.PUT],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
     httpApi.addRoutes({
       path: "/v1/admin/audit",
       methods: [apigwv2.HttpMethod.GET],
       integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/trip-deletions",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: adminIntegration,
+      authorizer: adminJwtAuthorizer,
     });
 
     // 9. CloudWatch Observability Alarms
@@ -714,6 +823,52 @@ export class JaauKyaStack extends cdk.Stack {
       evaluationPeriods: 1,
       alarmDescription: "Alerts when Admin Control Portal Lambda experiences repeated failures.",
     });
+    new cloudwatch.Alarm(this, "AssistantRequestVolumeAlarm", {
+      metric: assistantFn.metricInvocations({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+      threshold: 100,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts on unusual Assistant request volume over five minutes.",
+    });
+    new cloudwatch.Alarm(this, "ModerationRequestVolumeAlarm", {
+      metric: communityFn.metricInvocations({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+      threshold: 200,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts on unusual community moderation request volume over five minutes.",
+    });
+    const pendingModerationFilters = [
+      { id: "CommunityPendingModeration", fn: communityFn, event: "content_saved_pending_moderation" },
+      { id: "SpotPendingModeration", fn: spotsFn, event: "content_saved_pending_moderation" },
+      { id: "TripChatPendingModeration", fn: tripsFn, event: "chat_saved_pending_moderation" },
+      { id: "AdminPendingModeration", fn: adminFn, event: "curated_spot_saved_pending_moderation" },
+    ] as const;
+    for (const { id, fn, event } of pendingModerationFilters) {
+      const metric = new logs.MetricFilter(this, `${id}MetricFilter`, {
+        logGroup: fn.logGroup,
+        metricNamespace: "JaauKya/Moderation",
+        metricName: id,
+        filterPattern: logs.FilterPattern.stringValue("$.event", "=", event),
+        metricValue: "1",
+      });
+      new cloudwatch.Alarm(this, `${id}Alarm`, {
+        metric: metric.metric({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        alarmDescription: `Alerts when ${id} records content awaiting moderation.`,
+      });
+    }
+    new cloudwatch.Alarm(this, "BedrockInvocationVolumeAlarm", {
+      metric: new cloudwatch.Metric({
+        namespace: "AWS/Bedrock",
+        metricName: "InvocationCount",
+        dimensionsMap: { ModelId: bedrockModelId },
+        statistic: "Sum",
+        period: cdk.Duration.minutes(5),
+        region: this.region,
+      }),
+      threshold: props.bedrockInvocationAlarmThreshold ?? 500,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts on elevated Bedrock model invocation volume; this is not a billing alarm.",
+    });
 
     // 10. Stack Outputs
     this.apiUrlOutput = new cdk.CfnOutput(this, "ApiBaseUrl", {
@@ -727,6 +882,8 @@ export class JaauKyaStack extends cdk.Stack {
     new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new cdk.CfnOutput(this, "AndroidClientId", { value: androidClient.userPoolClientId });
     new cdk.CfnOutput(this, "WebClientId", { value: webClient.userPoolClientId });
+    new cdk.CfnOutput(this, "AdminUserPoolId", { value: adminUserPool.userPoolId });
+    new cdk.CfnOutput(this, "AdminClientId", { value: adminClient.userPoolClientId });
     new cdk.CfnOutput(this, "TableName", { value: table.tableName });
     new cdk.CfnOutput(this, "SnsTopicArn", { value: familyUpdatesTopic.topicArn });
     new cdk.CfnOutput(this, "Region", { value: this.region });

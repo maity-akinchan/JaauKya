@@ -18,6 +18,7 @@ import {
   type CommunityRepositoryPort,
   type MediaRepositoryPort,
   type ProfileRepositoryPort,
+  type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import {
   assertValidRegionCode,
@@ -39,6 +40,7 @@ import {
   AwsModerationService,
   type ModerationPort,
 } from "../services/moderation.js";
+import { enforceUserQuota } from "../lib/quota.js";
 
 const RateSpotWithFallbackSchema = RateSpotRequestSchema.extend({
   spot: SpotSchema.optional(),
@@ -49,6 +51,7 @@ const HighlightSpotBodySchema = z.object({
 });
 
 export type SpotsHandlerRepo = CommunityRepositoryPort &
+  Partial<Pick<TripRepositoryPort, "consumeUserQuota">> &
   MediaRepositoryPort &
   Partial<Pick<ProfileRepositoryPort, "getProfile">>;
 
@@ -179,11 +182,17 @@ export function createSpotsHandler(
         const moderationText = [body.name, body.city, body.address, body.summary, body.tags.join(" ")]
           .filter(Boolean)
           .join("\n");
-        const decision = await moderation.moderateContent({
-          text: moderationText,
-          context: "spot",
-        });
-        assertModerationApproved(decision);
+        let moderationStatus: "active" | "pending" = "active";
+        try {
+          await enforceUserQuota(repo, auth.sub, "moderation");
+          const decision = await moderation.moderateContent({ text: moderationText, context: "spot" });
+          assertModerationApproved(decision);
+          if (decision.status === "PENDING") moderationStatus = "pending";
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          moderationStatus = "pending";
+          logStructured("WARN", "content_saved_pending_moderation", { contentType: "spot" });
+        }
 
         const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo);
         const spot: Spot = {
@@ -206,7 +215,7 @@ export function createSpotsHandler(
           authorSub: auth.sub,
           authorName: auth.name,
           isCuratedStarter: false,
-          moderationStatus: "active",
+          moderationStatus,
           createdAt: new Date().toISOString(),
         };
 
@@ -231,11 +240,17 @@ export function createSpotsHandler(
           );
         }
         if (body.note) {
-          const decision = await moderation.moderateContent({
-            text: body.note,
-            context: "comment",
-          });
-          assertModerationApproved(decision);
+          await enforceUserQuota(repo, auth.sub, "moderation");
+          try {
+            const decision = await moderation.moderateContent({ text: body.note, context: "comment" });
+            assertModerationApproved(decision);
+            if (decision.status === "PENDING") {
+              throw new HttpError(503, "MODERATION_PENDING", "This note requires review before it can be used.");
+            }
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            throw new HttpError(503, "MODERATION_UNAVAILABLE", "Please retry after moderation is available.");
+          }
         }
 
         const existingSpot = await repo.getSpot(spotIdParam);

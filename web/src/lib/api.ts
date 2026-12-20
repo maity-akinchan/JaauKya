@@ -804,16 +804,18 @@ export async function fetchAdminOverview(session: AuthSession): Promise<AdminOve
 
 export async function fetchAdminUsers(
   session: AuthSession,
-  filters: { role?: string; status?: string; q?: string } = {}
-): Promise<UserProfile[]> {
+  filters: { role?: string; status?: string; q?: string; cursor?: string; limit?: number } = {}
+): Promise<{ users: UserProfile[]; nextCursor?: string }> {
   const params = new URLSearchParams();
   if (filters.role && filters.role !== "all") params.set("role", filters.role);
   if (filters.status && filters.status !== "all") params.set("status", filters.status);
   if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.cursor) params.set("cursor", filters.cursor);
+  if (filters.limit) params.set("limit", String(filters.limit));
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await apiFetch(session, `/v1/admin/users${qs}`, {}, CONSUMER_MESSAGES.fetchFailed);
-  const data = await safeResponseJson<{ users?: UserProfile[] }>(res);
-  return data.users ?? [];
+  const data = await safeResponseJson<{ users?: UserProfile[]; nextCursor?: string }>(res);
+  return { users: data.users ?? [], nextCursor: data.nextCursor };
 }
 
 export async function updateAdminUser(
@@ -834,12 +836,18 @@ export async function updateAdminUser(
   return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
 }
 
-export async function fetchAdminModeration(session: AuthSession): Promise<{
+export async function fetchAdminModeration(session: AuthSession, cursor?: string): Promise<{
   reports: ContentReport[];
+  reportsHasMore?: boolean;
+  reportsNextCursor?: string;
   spots: Spot[];
   threads: CommunityThread[];
+  pendingMessages?: Array<{ tripId: string; message: TripMessage }>;
+  pendingComments?: Array<{ threadId: string; id: string; body: string; authorName: string }>;
 }> {
-  const res = await apiFetch(session, "/v1/admin/moderation", {}, CONSUMER_MESSAGES.fetchFailed);
+  const query = new URLSearchParams({ limit: "100" });
+  if (cursor) query.set("cursor", cursor);
+  const res = await apiFetch(session, `/v1/admin/moderation?${query}`, {}, CONSUMER_MESSAGES.fetchFailed);
   return safeResponseJson(res);
 }
 
@@ -863,7 +871,7 @@ export async function resolveAdminReport(
 
 export async function moderateAdminContent(
   session: AuthSession,
-  targetType: "spot" | "thread",
+  targetType: "spot" | "thread" | "chat" | "comment",
   targetId: string,
   input: { action: AdminModerationAction; reason: string }
 ): Promise<{ audit: AdminAuditEntry }> {
@@ -900,24 +908,27 @@ export async function createAdminCuratedSpot(
 
 export async function fetchAdminAudit(
   session: AuthSession,
-  limit = 100
-): Promise<AdminAuditEntry[]> {
+  limit = 100,
+  cursor?: string
+): Promise<{ audits: AdminAuditEntry[]; hasMore?: boolean; nextCursor?: string }> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set("cursor", cursor);
   const res = await apiFetch(
     session,
-    `/v1/admin/audit?limit=${limit}`,
+    `/v1/admin/audit?${query}`,
     {},
     CONSUMER_MESSAGES.fetchFailed
   );
-  const data = await safeResponseJson<{ audits?: AdminAuditEntry[] }>(res);
-  return data.audits ?? [];
+  return safeResponseJson(res);
 }
 
-export type TripMessage = { id: string; topic: string; author: string; sentAt: string; text: string };
+export type TripMessage = { id: string; topic: string; author: string; sentAt: string; text: string; moderationStatus?: "active" | "pending" };
 
-export async function tripRoom(session: AuthSession, id: string, body?: {topic:string; text:string}) {
-  const res = await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/messages",
+export async function tripRoom(session: AuthSession, id: string, body?: {topic:string; text:string}, cursor?: string) {
+  const query = !body && cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const res = await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/messages" + query,
     body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {cache:"no-store"});
-  return safeResponseJson<{messages?:TripMessage[]; message?:TripMessage; answer?:TripMessage;
+  return safeResponseJson<{messages?:TripMessage[]; message?:TripMessage; answer?:TripMessage; nextCursor?:string; pendingReview?:boolean;
     owner?:boolean; members?:{userSub:string;name:string}[]}>(res);
 }
 

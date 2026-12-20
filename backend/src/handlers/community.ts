@@ -19,6 +19,7 @@ import {
   type CommunityRepositoryPort,
   type MediaRepositoryPort,
   type ProfileRepositoryPort,
+  type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import {
   assertValidRegionCode,
@@ -39,8 +40,10 @@ import {
   AwsModerationService,
   type ModerationPort,
 } from "../services/moderation.js";
+import { enforceUserQuota } from "../lib/quota.js";
 
 export type CommunityHandlerRepo = CommunityRepositoryPort &
+  Partial<Pick<TripRepositoryPort, "consumeUserQuota">> &
   MediaRepositoryPort &
   Partial<Pick<ProfileRepositoryPort, "getProfile">> &
   Partial<Pick<AdminRepositoryPort, "putContentReport">>;
@@ -134,11 +137,20 @@ export function createCommunityHandler(
         const moderationText = [body.title, body.body, body.spotName ?? "", body.tags.join(" ")]
           .filter(Boolean)
           .join("\n");
-        const decision = await moderation.moderateContent({
-          text: moderationText,
-          context: "thread",
-        });
-        assertModerationApproved(decision);
+        let moderationStatus: "active" | "pending" = "active";
+        try {
+          await enforceUserQuota(repo, auth.sub, "moderation");
+          const decision = await moderation.moderateContent({
+            text: moderationText,
+            context: "thread",
+          });
+          assertModerationApproved(decision);
+          if (decision.status === "PENDING") moderationStatus = "pending";
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          moderationStatus = "pending";
+          logStructured("WARN", "content_saved_pending_moderation", { contentType: "thread" });
+        }
 
         const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo);
         const thread: CommunityThread = {
@@ -152,7 +164,7 @@ export function createCommunityHandler(
           authorRole,
           authorType: authorRole,
           isCuratedStarter: false,
-          moderationStatus: "active",
+          moderationStatus,
           spotId: body.spotId,
           spotName: body.spotName,
           mediaIds: validMediaIds,
@@ -186,7 +198,9 @@ export function createCommunityHandler(
           );
         }
         const [comments, hydratedThread] = await Promise.all([
-          repo.listThreadComments(thread.id),
+          repo.listThreadComments(thread.id).then(comments =>
+            auth.isAdmin ? comments : comments.filter(c => (c.moderationStatus ?? "active") === "active")
+          ),
           hydrateThreadPhotos(thread, repo, mediaStorage),
         ]);
         return jsonResponse(200, { thread: hydratedThread, comments });
@@ -195,11 +209,17 @@ export function createCommunityHandler(
       // POST /v1/threads/{threadId}/comments
       if (method === "POST" && threadIdParam && path.endsWith("/comments")) {
         const body = parseJsonBody(event, CreateCommentRequestSchema);
-        const decision = await moderation.moderateContent({
-          text: body.body,
-          context: "comment",
-        });
-        assertModerationApproved(decision);
+        let moderationStatus: "active" | "pending" = "active";
+        try {
+          await enforceUserQuota(repo, auth.sub, "moderation");
+          const decision = await moderation.moderateContent({ text: body.body, context: "comment" });
+          assertModerationApproved(decision);
+          if (decision.status === "PENDING") moderationStatus = "pending";
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          moderationStatus = "pending";
+          logStructured("WARN", "content_saved_pending_moderation", { contentType: "comment" });
+        }
 
         const existingThread =
           (await repo.getThread(threadIdParam)) ?? findSeededThread(threadIdParam);
@@ -223,6 +243,7 @@ export function createCommunityHandler(
           authorRole,
           authorType: authorRole,
           isCuratedStarter: false,
+          moderationStatus,
           createdAt: new Date().toISOString(),
         };
 

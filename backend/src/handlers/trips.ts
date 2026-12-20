@@ -23,6 +23,9 @@ import {
   type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+import { enforceUserQuota } from "../lib/quota.js";
+import { assertModerationApproved, AwsModerationService, type ModerationPort } from "../services/moderation.js";
+import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
 
 // A blank ID from a new web draft is valid only at this boundary. Keep the
 // non-empty ID requirement for saved trips, updates and family snapshots.
@@ -59,7 +62,16 @@ const AddMemberBodySchema = z.object({
 
 export function createTripsHandler(
   repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> = defaultRepo(),
-  guide: BedrockClientPort = new AwsBedrockClient()
+  guide: BedrockClientPort = new AwsBedrockClient(),
+  moderation: ModerationPort = new AwsModerationService(),
+  enqueueDeletion: (tripId: string) => Promise<void> = async tripId => {
+    const queueUrl = process.env.TRIP_DELETION_QUEUE_URL?.trim();
+    if (!queueUrl) throw new Error("Trip deletion queue is not configured.");
+    await new SQSClient({}).send(new SendMessageCommand({
+      QueueUrl: queueUrl,
+      MessageBody: JSON.stringify({ tripId }),
+    }));
+  }
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
@@ -80,12 +92,13 @@ export function createTripsHandler(
         return jsonResponse(200, { regionCode: region.code, plannersAtLeast });
       }
 
-      if (!auth.isTraveler) {
-        throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can manage collaborative trips.");
-      }
-
       // GET /v1/trips
       if (method === "GET" && !tripId) {
+        if (repo.listTravelerTrips) {
+          return jsonResponse(200, {
+            trips: (await repo.listTravelerTrips(auth.sub)).map(trip => ({ ...trip, versions: [] })),
+          });
+        }
         const ids = await repo.listTravelerTripIds(auth.sub);
         const trips = (await Promise.all(ids.map(async (id) => {
           if (!await repo.getMemberGrant(id, auth.sub)) return null;
@@ -132,22 +145,42 @@ export function createTripsHandler(
           const owner = member.role === "OWNER";
           const members = owner ? (await repo.listMembers?.(tripId) ?? [])
             .filter(m => m.role === "MEMBER").map(m => ({ userSub: m.userSub, name: m.name || "Traveller" })) : [];
-          return jsonResponse(200, { messages: await repo.recentMessages(tripId), owner, members });
+          const page = repo.messagePage
+            ? await repo.messagePage(tripId, event.queryStringParameters?.cursor)
+            : { messages: await repo.recentMessages(tripId) };
+          return jsonResponse(200, { ...page, owner, members });
         }
         if (method !== "POST") throw new HttpError(405, "METHOD", "Unsupported action.");
         const body = parseJsonBody(event, z.object({
           topic: z.enum(["Chat", "Place", "Dates", "Budget", "Stay", "Travel", "Food", "Booking", "SafarSaathi"]),
           text: z.string().trim().min(1).max(600),
         }).strict());
+        let moderationStatus: "active" | "pending" = "active";
+        try {
+          await enforceUserQuota(repo, auth.sub, "moderation");
+          const decision = await moderation.moderateContent({ text: body.text, context: "comment" });
+          assertModerationApproved(decision);
+          if (decision.status === "PENDING") moderationStatus = "pending";
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          moderationStatus = "pending";
+          logStructured("WARN", "chat_saved_pending_moderation");
+        }
         const message = { ...body, id: crypto.randomUUID(), sentAt: new Date().toISOString(),
-          author: /@|^safarsaathi$/i.test(auth.name.trim()) ? "Trip member" : auth.name || "Trip member" };
+          author: /@|^safarsaathi$/i.test(auth.name.trim()) ? "Trip member" : auth.name || "Trip member",
+          moderationStatus };
         if (body.topic === "SafarSaathi") {
+          if (moderationStatus === "pending") {
+            await repo.postMessage(tripId, message, auth.sub);
+            return jsonResponse(202, { message, pendingReview: true });
+          }
           const trip = await repo.getTrip(tripId);
           if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
           // A group answer sees only this question and shared facts, never private exchanges.
           const shared = { ...trip, versions: [], checkIns: [], tasks: trip.tasks.filter(t => t.visible) };
           const language = /[\u0980-\u09ff]/.test(body.text) ? "bn-IN" : /[\u0900-\u097f]/.test(body.text) ? "hi-IN" : "en-IN";
           let summary: string;
+          await enforceUserQuota(repo, auth.sub, "trip_assistant");
           try {
             summary = (await guide.askGrounded({trip:shared, language, question:body.text})).answerSummary;
           } catch {
@@ -188,10 +221,35 @@ export function createTripsHandler(
       // PUT /v1/trips/{tripId}
       if (method === "PUT" && !taskId) {
         const { expectedRevision, trip } = parseJsonBody(event, UpdateTripBodySchema);
+        if (member.role !== "OWNER") {
+          throw new HttpError(403, "OWNER_ONLY", "Only the trip organiser can edit shared trip details.");
+        }
         if (trip.id !== tripId) {
           throw new HttpError(400, "ID_MISMATCH", "Trip ID in body does not match path.");
         }
-        const normalized = withPlan({ ...trip, versions: [] }, activePlan(trip));
+        const current = await repo.getTrip(tripId);
+        if (!current) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+        const normalized = withPlan({
+          ...current,
+          title: trip.title,
+          origin: trip.origin,
+          destination: trip.destination,
+          dates: trip.dates,
+          budget: trip.budget,
+          reason: trip.reason,
+          art: trip.art,
+          category: trip.category,
+          regionCode: trip.regionCode,
+          isPredefined: trip.isPredefined,
+          templateId: trip.templateId,
+          heroPhotoUrl: trip.heroPhotoUrl,
+          members: trip.members,
+          options: trip.options,
+          selected: trip.selected,
+          versions: current.versions,
+          tasks: current.tasks,
+          checkIns: current.checkIns,
+        }, activePlan(trip));
         const saved = await repo.saveTripOptimistic(normalized, expectedRevision);
         logStructured("INFO", "trip_updated");
         return jsonResponse(200, {
@@ -207,7 +265,13 @@ export function createTripsHandler(
           throw new HttpError(403, "OWNER_ONLY", "Only the trip creator can delete this trip.");
         }
         await repo.deleteTrip(tripId);
-        return jsonResponse(204, {});
+        try {
+          await enqueueDeletion(tripId);
+        } catch (error) {
+          if (repo.cleanupDeletedTrip) await repo.cleanupDeletedTrip(tripId);
+          else throw error;
+        }
+        return jsonResponse(202, { deleted: true, cleanupQueued: true });
       }
 
       // POST /v1/trips/{tripId}/options/compare

@@ -10,7 +10,8 @@ export class HttpError extends Error {
     public readonly code: string,
     message: string,
     public readonly details?: unknown,
-    consumerMessage?: string
+    consumerMessage?: string,
+    public readonly retryAfterSeconds?: number
   ) {
     super(message);
     this.consumerMessage = consumerMessage ?? defaultConsumerMessage(statusCode, code);
@@ -79,6 +80,17 @@ export function jsonResponse(statusCode: number, body: unknown): APIGatewayProxy
   };
 }
 
+export function rateLimitError(retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    "RATE_LIMITED",
+    "The request quota for this action has been reached.",
+    { retryAfterSeconds },
+    "You’ve reached the limit for this action. Please wait and try again.",
+    retryAfterSeconds
+  );
+}
+
 export function parseJsonBody<T extends ZodTypeAny>(
   event: APIGatewayProxyEventV2,
   schema: T
@@ -137,14 +149,18 @@ export async function handleHttp(
         statusCode: err.statusCode,
         code: err.code,
       });
-      return jsonResponse(err.statusCode, {
+      const response = jsonResponse(err.statusCode, {
         error: {
           code: err.code,
           message: err.message,
           consumerMessage: err.consumerMessage,
           ...(err.details !== undefined ? { details: err.details } : {}),
         },
-      });
+      }) as Exclude<APIGatewayProxyResultV2, string>;
+      if (err.retryAfterSeconds !== undefined) {
+        response.headers = { ...response.headers, "retry-after": String(err.retryAfterSeconds) };
+      }
+      return response;
     }
     logStructured("ERROR", "unhandled_error", {
       requestId,

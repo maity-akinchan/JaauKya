@@ -84,9 +84,6 @@ export function createFamilyHandler(
 
       // GET /v1/family/trips — Parent Inbox (strictly returns only active, non-revoked snapshots)
       if (method === "GET" && path === "/v1/family/trips") {
-        if (!auth.isParent && !auth.isTraveler) {
-          throw new HttpError(403, "FORBIDDEN", "Parent or traveler role required.");
-        }
         const grants = await repo.listParentGrants(auth.sub);
         const inbox = await Promise.all(
           grants.map(async (grant) => {
@@ -117,7 +114,7 @@ export function createFamilyHandler(
       if (!tripId) throw new HttpError(404, "NOT_FOUND", "Missing tripId.");
 
       if (method === "GET" && path.endsWith("/versions")) {
-        if (!auth.isTraveler || (await repo.getMemberGrant(tripId, auth.sub))?.role !== "OWNER") {
+        if ((await repo.getMemberGrant(tripId, auth.sub))?.role !== "OWNER") {
           throw new HttpError(403, "ACCESS_DENIED", "Only trip owners can review proposal history.");
         }
         return jsonResponse(200, { versions: await repo.listFamilyVersions(tripId) });
@@ -125,9 +122,6 @@ export function createFamilyHandler(
 
       // POST /v1/trips/{tripId}/versions — Traveler publishes immutable privacy-projected snapshot
       if (method === "POST" && path.endsWith("/versions")) {
-        if (!auth.isTraveler) {
-          throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can publish family proposals.");
-        }
         const member = await repo.getMemberGrant(tripId, auth.sub);
         if (member?.role !== "OWNER") throw new HttpError(403, "OWNER_ONLY", "Only the organiser can manage family sharing.");
 
@@ -246,9 +240,6 @@ export function createFamilyHandler(
 
       // DELETE /v1/trips/{tripId}/versions/{versionNumber} — Revoke proposal immediately
       if (method === "DELETE") {
-        if (!auth.isTraveler) {
-          throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can revoke a shared version.");
-        }
         const member = await repo.getMemberGrant(tripId, auth.sub);
         if (member?.role !== "OWNER") throw new HttpError(403, "OWNER_ONLY", "Only the organiser can manage family sharing.");
         const existing = await repo.getFamilyVersion(tripId, versionNumber);

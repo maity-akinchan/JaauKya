@@ -103,6 +103,78 @@ const mockMediaStorage: MediaStoragePort = {
 };
 
 describe("RBAC, Security Integrity, Media Isolation & Admin Control Portal", () => {
+  it("returns explicit admin user continuation tokens instead of truncating the result set", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    for (const userSub of ["u-1", "u-2", "u-3"]) {
+      await repo.putProfile({
+        userSub,
+        displayName: userSub,
+        email: `${userSub}@example.com`,
+        role: "traveler",
+        accountStatus: "active",
+        homeCity: "",
+        preferredLanguage: "en-IN",
+        onboardingCompleted: true,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    const handler = createAdminHandler(repo, new MockAdminCognito(), approveModeration);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const response = parseRes(await handler(makeEvent({
+        method: "GET",
+        path: "/v1/admin/users",
+        sub: "admin",
+        groups: ["admin"],
+        queryStringParameters: { limit: "1", ...(cursor ? { cursor } : {}) },
+      })));
+      seen.push(...response.body.users.map((user: { userSub: string }) => user.userSub));
+      cursor = response.body.nextCursor;
+      expect(response.body.hasMore).toBe(Boolean(cursor));
+    } while (cursor);
+    expect(new Set(seen)).toEqual(new Set(["u-1", "u-2", "u-3"]));
+  });
+
+  it("persists community content as pending on moderation outages and supports an admin retry", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const unavailable: ModerationPort = {
+      async moderateContent() { throw new Error("moderation provider unavailable"); },
+    };
+    const community = createCommunityHandler(repo, unavailable, mockMediaStorage);
+    const created = parseRes(await community(makeEvent({
+      method: "POST",
+      path: "/v1/regions/IN-HP/threads",
+      pathParameters: { regionCode: "IN-HP" },
+      sub: "writer",
+      groups: ["traveler"],
+      body: { title: "A useful travel tip", body: "Visit the museum early for quieter galleries." },
+    })));
+    expect(created.statusCode).toBe(201);
+    const threadId = created.body.thread.id as string;
+    expect(repo.threads.get(threadId)?.moderationStatus).toBe("pending");
+    const publicThreads = parseRes(await community(makeEvent({
+      method: "GET",
+      path: "/v1/regions/IN-HP/threads",
+      pathParameters: { regionCode: "IN-HP" },
+      sub: "reader",
+      groups: ["traveler"],
+    })));
+    expect(publicThreads.body.threads.some((thread: { id: string }) => thread.id === threadId)).toBe(false);
+
+    const retryAdmin = createAdminHandler(repo, new MockAdminCognito(), approveModeration);
+    const retried = parseRes(await retryAdmin(makeEvent({
+      method: "POST",
+      path: `/v1/admin/content/thread/${threadId}/moderate`,
+      pathParameters: { targetType: "thread", targetId: threadId },
+      sub: "admin",
+      groups: ["admin"],
+      body: { action: "retry", reason: "Provider recovered; recheck pending content" },
+    })));
+    expect(retried.statusCode).toBe(200);
+    expect(repo.threads.get(threadId)?.moderationStatus).toBe("active");
+  });
+
   it("blocks unauthenticated requests and prevents privilege escalation via profile or DynamoDB tampering", async () => {
     const repo = new InMemoryJaauKyaRepository();
     const cognito = new MockAdminCognito();

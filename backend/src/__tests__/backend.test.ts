@@ -19,6 +19,11 @@ import type {
   TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { HttpError } from "../lib/http.js";
+import type { ModerationPort } from "../services/moderation.js";
+
+const approveChat: ModerationPort = {
+  async moderateContent() { return { status: "APPROVED", provider: "deterministic-guard" }; },
+};
 
 class InMemoryTripRepo implements TripRepositoryPort {
   trips = new Map<string, Trip>();
@@ -27,6 +32,15 @@ class InMemoryTripRepo implements TripRepositoryPort {
   versions = new Map<string, Version[]>();
   updates = new Map<string, StoredQuickUpdate[]>();
   reminders = new Map<string, StoredReminder>();
+  quotaCounts = new Map<string, number>();
+
+  async consumeUserQuota(input: { userSub: string; action: string; window: number; limit: number }) {
+    const key = `${input.userSub}#${input.action}#${input.window}`;
+    const count = this.quotaCounts.get(key) ?? 0;
+    if (count >= input.limit) return false;
+    this.quotaCounts.set(key, count + 1);
+    return true;
+  }
 
   async getTrip(tripId: string) {
     return this.trips.get(tripId) ?? null;
@@ -163,7 +177,8 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
       recentMessages: vi.fn(async () => []),
       postMessage: vi.fn(async () => undefined),
     });
-    const handler = createTripsHandler(repo);
+
+    const handler = createTripsHandler(repo, undefined, approveChat);
     const tripId = "manali";
     repo.members.set("manali#owner", {tripId, userSub:"owner", role:"OWNER"});
     const request = async (sub:string, body?:Record<string,string>) => {
@@ -179,6 +194,108 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     expect(await request("owner",{topic:"Stay",text:"Coorg",author:"Other"})).toBe(400);
     expect(await request("owner",{topic:"Dates",text:"Next weekend"})).toBe(201);
     expect(repo.postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("moderates trip assistant questions before persistence or SafarSaathi invocation", async () => {
+    const repo = Object.assign(new InMemoryJaauKyaRepository(), {
+      recentMessages: async () => [],
+      postMessage: vi.fn(async () => undefined),
+    });
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "owner", role: "OWNER" });
+    const guide: BedrockClientPort = { askGrounded: vi.fn(async () => ({
+      answerSummary: "answer",
+      language: "en-IN",
+      modelSource: "bedrock",
+      citations: [],
+      groundingStatus: "UNCONFIRMED",
+      suggestedChangePreview: null,
+      suggestedChecklistTask: null,
+    })) };
+    const moderation: ModerationPort = { async moderateContent() { throw new Error("provider unavailable"); } };
+    const handler = createTripsHandler(repo, guide, moderation);
+    const response = await handler(mockEvent({
+      method: "POST",
+      path: `/v1/trips/${trip.id}/messages`,
+      pathParameters: { tripId: trip.id },
+      sub: "owner",
+      groups: ["traveler"],
+      body: { topic: "SafarSaathi", text: "Should we visit the fort?" },
+    })) as APIGatewayProxyStructuredResultV2;
+    expect(response.statusCode).toBe(202);
+    expect(guide.askGrounded).not.toHaveBeenCalled();
+    expect(repo.postMessage).toHaveBeenCalledWith(
+      trip.id,
+      expect.objectContaining({ moderationStatus: "pending" }),
+      "owner"
+    );
+  });
+
+  it("returns 429 before invoking the assistant provider when a per-user quota is exhausted", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "owner", role: "OWNER" });
+    repo.consumeUserQuota = async () => false;
+    const model: BedrockClientPort = {
+      askGrounded: vi.fn(async () => {
+        throw new Error("provider must not be called");
+      }),
+    };
+    const handler = createAssistantHandler(repo, model);
+    const response = await handler(mockEvent({
+      method: "POST",
+      path: `/v1/trips/${trip.id}/ask`,
+      pathParameters: { tripId: trip.id },
+      sub: "owner",
+      groups: ["traveler"],
+      body: { question: "Can we visit the fort?", language: "en-IN" },
+    })) as APIGatewayProxyStructuredResultV2;
+    expect(response.statusCode).toBe(429);
+    expect(model.askGrounded).not.toHaveBeenCalled();
+    expect(response.headers?.["retry-after"]).toBeDefined();
+  });
+
+  it("uses trip grants for access and preserves server-owned fields in trip updates", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const trip = createSampleManaliTrip();
+    const ownerTrip = await repo.createTrip(trip, { tripId: trip.id, userSub: "owner", role: "OWNER" });
+    await repo.putMemberGrant({ tripId: trip.id, userSub: "parent", role: "MEMBER" });
+    await repo.putProfile({
+      userSub: "parent",
+      displayName: "Parent",
+      email: "parent@example.com",
+      role: "parent",
+      accountStatus: "active",
+      homeCity: "",
+      preferredLanguage: "en-IN",
+      onboardingCompleted: true,
+      updatedAt: new Date().toISOString(),
+    });
+    const handler = createTripsHandler(repo, undefined, approveChat);
+    const parentRead = await handler(mockEvent({
+      method: "GET",
+      path: `/v1/trips/${trip.id}`,
+      pathParameters: { tripId: trip.id },
+      sub: "parent",
+      groups: ["parent"],
+    })) as APIGatewayProxyStructuredResultV2;
+    expect(parentRead.statusCode).toBe(200);
+
+    const edited = { ...ownerTrip, title: "Revised trip", tasks: [], checkIns: ["forged"], versions: [] };
+    const ownerUpdate = await handler(mockEvent({
+      method: "PUT",
+      path: `/v1/trips/${trip.id}`,
+      pathParameters: { tripId: trip.id },
+      sub: "owner",
+      groups: ["traveler"],
+      body: { expectedRevision: ownerTrip.revision, trip: edited },
+    })) as APIGatewayProxyStructuredResultV2;
+    expect(ownerUpdate.statusCode).toBe(200);
+    const saved = JSON.parse(ownerUpdate.body!).trip as Trip;
+    expect(saved.title).toBe("Revised trip");
+    expect(saved.tasks).toEqual(ownerTrip.tasks);
+    expect(saved.checkIns).toEqual(ownerTrip.checkIns);
+    expect(saved.versions).toEqual(ownerTrip.versions);
   });
 
   it("separates private questions, shared assistant answers and membership revocation", async () => {
@@ -197,7 +314,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
       answerSummary:input.question, language:input.language, modelSource:"bedrock",
       citations:[],groundingStatus:"UNCONFIRMED",suggestedChangePreview:null,suggestedChecklistTask:null,
     })};
-    const chat = createTripsHandler(repo,guide);
+    const chat = createTripsHandler(repo,guide,approveChat);
     const ask = createAssistantHandler(repo,guide);
     const send = async (sub:string,route:string,method:string,body?:unknown) => {
       const event = mockEvent({method,sub,groups:["traveler"],body,
@@ -225,16 +342,16 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     expect(await send("friend","ask","POST",{question:"private question"})).toBe(403);
   });
 
-  it("enforces optimistic concurrency control (409 Conflict) and traveler RBAC", async () => {
+  it("enforces optimistic concurrency control and allows trip creation independently of workspace role", async () => {
     const repo = new InMemoryTripRepo();
     const tripsHandler = createTripsHandler(repo);
     const manali = createSampleManaliTrip();
 
-    // Parent cannot create or read raw collaborative trips
-    const forbiddenRes = (await tripsHandler(
-      mockEvent({ method: "POST", path: "/v1/trips", sub: "mum-1", groups: ["parent"], body: manali })
+    // A parent workspace account can also create a trip and receive its owner grant.
+    const parentTripRes = (await tripsHandler(
+      mockEvent({ method: "POST", path: "/v1/trips", sub: "mum-1", groups: ["parent"], body: { ...manali, id: "parent-trip" } })
     )) as APIGatewayProxyStructuredResultV2;
-    expect(forbiddenRes.statusCode).toBe(403);
+    expect(parentTripRes.statusCode).toBe(201);
 
     // Traveler creates trip (revision 1)
     const createRes = (await tripsHandler(

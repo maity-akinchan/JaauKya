@@ -71,11 +71,28 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
       GroupName: "admin",
       Precedence: 0,
     });
+
     template.hasResourceProperties("AWS::Cognito::UserPoolGroup", {
       GroupName: "traveler",
     });
     template.hasResourceProperties("AWS::Cognito::UserPoolGroup", {
       GroupName: "parent",
+    });
+  });
+
+  it("isolates admin authentication behind a required software-token MFA pool", () => {
+    template.hasResourceProperties("AWS::Cognito::UserPool", {
+      MfaConfiguration: "ON",
+      EnabledMfas: ["SOFTWARE_TOKEN_MFA"],
+    });
+    template.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
+      DefaultRouteSettings: {
+        ThrottlingBurstLimit: 40,
+        ThrottlingRateLimit: 20,
+      },
+    });
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      TimeToLiveSpecification: { AttributeName: "expiresAt", Enabled: true },
     });
   });
 
@@ -122,6 +139,7 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
       "POST /v1/admin/content/{targetType}/{targetId}/moderate",
       "POST /v1/admin/spots",
       "GET /v1/admin/audit",
+      "GET /v1/admin/trip-deletions",
     ];
 
     for (const routeKey of expectedRoutes) {
@@ -132,7 +150,7 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
   });
 
   it("provisions all 11 ARM64 Node 22 Lambda functions with matching env vars", () => {
-    template.resourceCountIs("AWS::Lambda::Function", 11);
+    template.resourceCountIs("AWS::Lambda::Function", 12);
 
     template.hasResourceProperties("AWS::Lambda::Function", {
       Runtime: "nodejs22.x",
@@ -240,7 +258,7 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     template.hasResourceProperties("AWS::SNS::Topic", {
       TopicName: "JaauKyaFamilyUpdates",
     });
-    template.resourceCountIs("AWS::CloudWatch::Alarm", 6);
+    template.resourceCountIs("AWS::CloudWatch::Alarm", 13);
 
     template.hasOutput("ApiBaseUrl", {});
     template.hasOutput("UserPoolId", {});

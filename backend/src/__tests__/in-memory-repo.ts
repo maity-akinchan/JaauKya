@@ -21,11 +21,13 @@ import {
   type StoredMediaRecord,
   type StoredQuickUpdate,
   type StoredReminder,
+  type TripMessage,
 } from "../lib/dynamo.js";
 import { assertValidRegionCode, HttpError } from "../lib/http.js";
 
 export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   trips = new Map<string, Trip>();
+  deletedTrips = new Set<string>();
   members = new Map<string, MemberGrant>();
   parents = new Map<string, ParentGrant>();
   versions = new Map<string, Version[]>();
@@ -42,6 +44,8 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   media = new Map<string, StoredMediaRecord>();
   reports = new Map<string, ContentReport>();
   audits: AdminAuditEntry[] = [];
+  quotas = new Map<string, number>();
+  chatMessages = new Map<string, TripMessage & { tripId: string }>();
 
   // ---- v1 Trip Methods ----
 
@@ -51,6 +55,31 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
 
   async listTravelerTripIds(userSub: string): Promise<string[]> {
     return [...this.members.values()].filter((m) => m.userSub === userSub).map((m) => m.tripId);
+  }
+
+  async listTravelerTrips(userSub: string): Promise<Trip[]> {
+    return [...this.members.values()]
+      .filter(m => m.userSub === userSub)
+      .map(m => this.trips.get(m.tripId))
+      .filter((trip): trip is Trip => !!trip)
+      .map(trip => structuredClone(trip));
+  }
+
+  async recentMessages(tripId: string): Promise<TripMessage[]> {
+    return [...this.chatMessages.values()].filter(message => message.tripId === tripId);
+  }
+
+  async postMessage(tripId: string, message: TripMessage, _userSub: string, answer?: TripMessage): Promise<void> {
+    this.chatMessages.set(`${tripId}#${message.id}`, { ...message, tripId });
+    if (answer) this.chatMessages.set(`${tripId}#${answer.id}`, { ...answer, tripId });
+  }
+
+  async consumeUserQuota(input: { userSub: string; action: string; window: number; limit: number }): Promise<boolean> {
+    const key = `${input.userSub}#${input.action}#${input.window}`;
+    const used = this.quotas.get(key) ?? 0;
+    if (used >= input.limit) return false;
+    this.quotas.set(key, used + 1);
+    return true;
   }
 
   async listParentGrants(parentSub: string): Promise<ParentGrant[]> {
@@ -66,6 +95,7 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   }
 
   async createTrip(trip: Trip, owner: MemberGrant): Promise<Trip> {
+    if (this.deletedTrips.has(trip.id)) throw new HttpError(409, "TRIP_ID_RESERVED", "Deleted trip IDs cannot be reused.");
     const initial = { ...trip, revision: 1 };
     this.trips.set(initial.id, initial);
     this.members.set(`${initial.id}#${owner.userSub}`, owner);
@@ -83,7 +113,17 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   }
 
   async deleteTrip(tripId: string): Promise<void> {
+    this.deletedTrips.add(tripId);
     this.trips.delete(tripId);
+  }
+
+  async cleanupDeletedTrip(tripId: string): Promise<void> {
+    this.trips.delete(tripId);
+    this.versions.delete(tripId);
+    this.updates.delete(tripId);
+    this.reminders.delete(tripId);
+    for (const [key, grant] of this.members) if (grant.tripId === tripId) this.members.delete(key);
+    for (const [key, grant] of this.parents) if (grant.tripId === tripId) this.parents.delete(key);
   }
 
   async putMemberGrant(grant: MemberGrant): Promise<void> {
@@ -364,7 +404,7 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
 
     const updatedThread: CommunityThread = {
       ...thread,
-      commentCount: thread.commentCount + 1,
+      commentCount: thread.commentCount + (storedComment.moderationStatus === "pending" ? 0 : 1),
     };
     this.threads.set(thread.id, updatedThread);
     return { comment: storedComment, thread: updatedThread };
@@ -387,6 +427,14 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return [...this.profiles.values()].map((p) => structuredClone(p));
   }
 
+  async listProfilesPage(cursor: string | undefined, limit: number): Promise<{ profiles: UserProfile[]; nextCursor?: string }> {
+    const all = await this.listAllProfiles();
+    const offset = cursor ? Number(Buffer.from(cursor, "base64url").toString("utf8")) : 0;
+    const profiles = all.slice(offset, offset + limit);
+    const next = offset + profiles.length;
+    return { profiles, ...(next < all.length ? { nextCursor: Buffer.from(String(next)).toString("base64url") } : {}) };
+  }
+
   async listAllTrips(): Promise<Trip[]> {
     return [...this.trips.values()].map((t) => structuredClone(t));
   }
@@ -397,6 +445,38 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
 
   async listAllThreads(): Promise<CommunityThread[]> {
     return [...this.threads.values()].map((t) => structuredClone(t));
+  }
+
+  async listPendingChatMessages() {
+    return [...this.chatMessages.values()]
+      .filter(message => message.moderationStatus === "pending")
+      .map(message => ({ tripId: message.tripId, message }));
+  }
+
+  async listPendingComments(): Promise<CommunityComment[]> {
+    return [...this.comments.values()].flat().filter(comment => comment.moderationStatus === "pending");
+  }
+
+  async updateCommentModerationStatus(threadId: string, commentId: string, status: ContentStatus): Promise<CommunityComment | null> {
+    const list = this.comments.get(threadId) ?? [];
+    const index = list.findIndex(comment => comment.id === commentId);
+    if (index < 0) return null;
+    const updated = { ...list[index], moderationStatus: status };
+    list[index] = updated;
+    return updated;
+  }
+
+  async updateChatMessageModerationStatus(
+    tripId: string,
+    messageId: string,
+    status: "active" | "pending" | "hidden" | "removed"
+  ): Promise<TripMessage | null> {
+    const key = `${tripId}#${messageId}`;
+    const current = this.chatMessages.get(key);
+    if (!current) return null;
+    const updated = { ...current, moderationStatus: status };
+    this.chatMessages.set(key, updated);
+    return updated;
   }
 
   async updateSpotModerationStatus(spotId: string, status: ContentStatus): Promise<Spot | null> {
@@ -443,6 +523,14 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  async listContentReportsPage(cursor: string | undefined, limit: number): Promise<{ reports: ContentReport[]; nextCursor?: string }> {
+    const all = await this.listContentReports();
+    const offset = cursor ? Number(Buffer.from(cursor, "base64url").toString("utf8")) : 0;
+    const reports = all.slice(offset, offset + limit);
+    const next = offset + reports.length;
+    return { reports, ...(next < all.length ? { nextCursor: Buffer.from(String(next)).toString("base64url") } : {}) };
+  }
+
   async updateContentReport(report: ContentReport): Promise<ContentReport> {
     return this.putContentReport(report);
   }
@@ -455,5 +543,12 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
 
   async listAdminAudits(limit = 100): Promise<AdminAuditEntry[]> {
     return this.audits.slice(0, limit).map((a) => structuredClone(a));
+  }
+
+  async listAdminAuditsPage(cursor: string | undefined, limit: number): Promise<{ audits: AdminAuditEntry[]; nextCursor?: string }> {
+    const offset = cursor ? Number(Buffer.from(cursor, "base64url").toString("utf8")) : 0;
+    const audits = this.audits.slice(offset, offset + limit).map(entry => structuredClone(entry));
+    const next = offset + audits.length;
+    return { audits, ...(next < this.audits.length ? { nextCursor: Buffer.from(String(next)).toString("base64url") } : {}) };
   }
 }

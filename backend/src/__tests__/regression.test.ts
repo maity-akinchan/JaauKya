@@ -603,17 +603,17 @@ describe("Jaau Kya? Backend Boundary & Regression Probes", () => {
     expect(projected.members.map((m: { name: string }) => m.name)).toEqual(["Dev", "Traveler 2"]);
     expect(projected.tasks.some((t: { id: string }) => t.id === trip.tasks[0].id)).toBe(false);
 
-    // Parent cannot create traveler trips even with empty or stale groups
+    // Parent access does not prevent this account from creating a separate trip.
     const parentTripAttempt = (await tripsHandler(
       mockEvent({
         method: "POST",
         path: "/v1/trips",
         sub: "parent-empty-jwt",
         groups: [],
-        body: trip,
+        body: { ...trip, id: "trip-parent-created" },
       })
     )) as APIGatewayProxyStructuredResultV2;
-    expect(parentTripAttempt.statusCode).toBe(403);
+    expect(parentTripAttempt.statusCode).toBe(201);
   });
 });
 

@@ -14,7 +14,7 @@ export const ACCOUNT_STATUSES = ["active", "suspended"] as const;
 export const AccountStatusSchema = z.enum(ACCOUNT_STATUSES);
 export type AccountStatus = z.infer<typeof AccountStatusSchema>;
 
-export const CONTENT_STATUSES = ["active", "flagged", "hidden", "removed"] as const;
+export const CONTENT_STATUSES = ["active", "flagged", "hidden", "removed", "pending"] as const;
 export const ContentStatusSchema = z.enum(CONTENT_STATUSES);
 export type ContentStatus = z.infer<typeof ContentStatusSchema>;
 
@@ -285,6 +285,7 @@ export const CommunityCommentSchema = z.object({
   authorRole: UserRoleSchema,
   authorType: AuthorTypeSchema,
   isCuratedStarter: z.boolean().default(false),
+  moderationStatus: ContentStatusSchema.default("active"),
   createdAt: z.string(),
 });
 export type CommunityComment = z.infer<typeof CommunityCommentSchema>;
@@ -295,7 +296,7 @@ export const CreateCommentRequestSchema = z.object({
 export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>;
 
 export const ModerationDecisionSchema = z.object({
-  status: z.enum(["APPROVED", "REJECTED"]),
+  status: z.enum(["APPROVED", "REJECTED", "PENDING"]),
   reasonCode: z.string().optional(),
   consumerMessage: z.string().optional(),
   provider: z.enum(["bedrock", "comprehend", "deterministic-guard"]),
@@ -453,7 +454,7 @@ export const AdminUpdateUserRequestSchema = z
   });
 export type AdminUpdateUserRequest = z.infer<typeof AdminUpdateUserRequestSchema>;
 
-export const ADMIN_MODERATION_ACTIONS = ["approve", "hide", "remove", "restore", "dismiss"] as const;
+export const ADMIN_MODERATION_ACTIONS = ["approve", "hide", "remove", "restore", "dismiss", "retry"] as const;
 export const AdminModerationActionSchema = z.enum(ADMIN_MODERATION_ACTIONS);
 export type AdminModerationAction = z.infer<typeof AdminModerationActionSchema>;
 
