@@ -93,8 +93,10 @@ export interface TripMessage {
 
 export interface TripRepositoryPort {
   regionPlannerFloor?(regionCode: string): Promise<number | null>;
+  listMembers?(tripId: string): Promise<MemberGrant[]>;
+  removeMember?(tripId: string, userSub: string): Promise<void>;
   recentMessages?(tripId: string): Promise<TripMessage[]>;
-  postMessage?(tripId: string, message: TripMessage): Promise<void>;
+  postMessage?(tripId: string, message: TripMessage, userSub: string, answer?: TripMessage): Promise<void>;
   getTrip(tripId: string): Promise<Trip | null>;
   listTravelerTripIds(userSub: string): Promise<string[]>;
   listParentGrants(parentSub: string): Promise<ParentGrant[]>;
@@ -213,11 +215,43 @@ export class DynamoTripRepository implements FullRepositoryPort {
     return (result.Items ?? []).map(row => row.message as TripMessage).reverse();
   }
 
-  async postMessage(tripId: string, message: TripMessage): Promise<void> {
-    await this.doc.send(new PutCommand({
-      TableName: this.tableName,
-      Item: { PK: "TRIP#" + tripId, SK: "CHAT#" + message.sentAt + "#" + message.id, message },
+  async listMembers(tripId: string): Promise<MemberGrant[]> {
+    const grants: MemberGrant[] = [];
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page = await this.doc.send(new QueryCommand({
+        TableName: this.tableName, ConsistentRead: true,
+        KeyConditionExpression: "PK = :trip AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":trip": "TRIP#" + tripId, ":prefix": "MEMBER#" },
+        ExclusiveStartKey: cursor,
+      }));
+      grants.push(...(page.Items ?? []).map(row => row.grant as MemberGrant));
+      cursor = page.LastEvaluatedKey;
+    } while (cursor);
+    return grants;
+  }
+
+  async removeMember(tripId: string, userSub: string): Promise<void> {
+    await this.doc.send(new DeleteCommand({
+      TableName: this.tableName, Key: { PK: "TRIP#" + tripId, SK: "MEMBER#" + userSub },
+      ConditionExpression: "#grant.#role = :member",
+      ExpressionAttributeNames: { "#grant": "grant", "#role": "role" },
+      ExpressionAttributeValues: { ":member": "MEMBER" },
     }));
+  }
+
+  async postMessage(tripId: string, message: TripMessage, userSub: string, answer?: TripMessage): Promise<void> {
+    const PK = "TRIP#" + tripId;
+    const rows = answer ? [message, answer] : [message];
+    await this.doc.send(new TransactWriteCommand({ TransactItems: [
+      { ConditionCheck: { TableName: this.tableName, Key: { PK, SK: "META" },
+        ConditionExpression: "attribute_exists(revision)" } },
+      { ConditionCheck: { TableName: this.tableName, Key: { PK, SK: "MEMBER#" + userSub },
+        ConditionExpression: "attribute_exists(PK)" } },
+      ...rows.map((entry, index) => ({ Put: { TableName: this.tableName,
+        Item: { PK, SK: "CHAT#" + message.sentAt + "#" + message.id + "#" + index, message: entry },
+      } })),
+    ] }));
   }
 
   // ---- v1 Trip Methods ----
@@ -654,7 +688,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
     const res = await this.doc.send(
       new GetCommand({
         TableName: this.tableName,
-        Key: { PK: `USER#${userSub}`, SK: "PROFILE" },
+        Key: { PK: `USER#${userSub}`, SK: "PROFILE" }, ConsistentRead: true,
       })
     );
     return (res.Item?.profile as UserProfile | undefined) ?? null;

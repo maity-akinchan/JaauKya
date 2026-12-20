@@ -64,6 +64,7 @@ function mockEvent(opts: {
         jwt: {
           claims: {
             sub: opts.sub ?? "user-1",
+            email_verified: true,
             email: opts.email ?? `${opts.sub ?? "user-1"}@example.com`,
             name: opts.name ?? "User One",
             "cognito:username": opts.sub ?? "user-1",
@@ -531,7 +532,7 @@ describe("Jaau Kya? Backend Boundary & Regression Probes", () => {
     expect(createRes.statusCode).toBe(201);
 
     await repo.putCircleConnection({
-      ownerSub: "trav-empty-jwt", contactSub: "parent-empty-jwt", connectionId: "mum",
+      email: await saveVerifiedParent(repo,"parent-empty-jwt"), ownerSub: "trav-empty-jwt", contactSub: "parent-empty-jwt", connectionId: "mum",
       displayName: "Mum", relation: "parent", role: "parent", status: "active",
       createdAt: new Date().toISOString(),
     });
@@ -615,3 +616,12 @@ describe("Jaau Kya? Backend Boundary & Regression Probes", () => {
     expect(parentTripAttempt.statusCode).toBe(403);
   });
 });
+
+async function saveVerifiedParent(repo: InMemoryJaauKyaRepository, userSub: string) {
+  const email = userSub + "@example.com";
+  const profile = { userSub, email, verifiedEmail: email, displayName: "Parent", role: "parent" as const,
+    accountStatus: "active" as const, homeCity: "", preferredLanguage: "en-IN" as const,
+    onboardingCompleted: true, updatedAt: new Date().toISOString() };
+  await repo.putProfile(profile);
+  return email;
+}

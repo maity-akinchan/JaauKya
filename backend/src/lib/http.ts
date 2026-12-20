@@ -136,7 +136,6 @@ export async function handleHttp(
         requestId,
         statusCode: err.statusCode,
         code: err.code,
-        message: err.message,
       });
       return jsonResponse(err.statusCode, {
         error: {
@@ -149,7 +148,7 @@ export async function handleHttp(
     }
     logStructured("ERROR", "unhandled_error", {
       requestId,
-      message: err instanceof Error ? err.message : String(err),
+      category: "internal",
     });
     return jsonResponse(500, {
       error: {

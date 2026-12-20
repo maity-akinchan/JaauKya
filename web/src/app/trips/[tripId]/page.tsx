@@ -249,7 +249,7 @@ function TripDetailContent({
         text,
       });
       setFeedbackLog((prev) => [...prev, saved]);
-      setSentBanner("Your message was sent to the group.");
+      setSentBanner("Your message was sent to the organiser.");
       return true;
     } catch (err) {
       setFeedbackError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.feedbackFailed));
@@ -347,7 +347,7 @@ function TripDetailContent({
           />
         )}
 
-        {isPreviewMode && <TripRoom session={session} id={tripId} destination={trip.destination} />}
+        {isPreviewMode && <TripRoom key={session.sub + tripId} session={session} id={tripId} regionCode={trip.regionCode} />}
 
         {/* Two side-by-side compact cards */}
         <div className="mt-5 grid grid-cols-2 gap-3">
@@ -704,7 +704,7 @@ function TripDetailContent({
                   }
                   className="mt-3 rounded-full bg-[#EE7A44] px-4 py-2 text-xs font-bold text-white"
                 >
-                  Request group confirmation
+                  Ask the organiser
                 </button>
               )}
             </div>
@@ -740,7 +740,7 @@ function TripDetailContent({
                     setSendingDraft(true);
                     try { if (await handleSendFeedback("Change","Plan",draft.trim())) setDraft(""); }
                     finally { setSendingDraft(false); }
-                  }}>Send suggestions to the group</button>
+                  }}>Send suggestions to the organiser</button>
               </div>
               <div className="mt-4 flex gap-2 border-t border-[#F3F4F6] pt-4">
                 <button

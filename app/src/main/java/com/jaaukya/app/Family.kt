@@ -246,8 +246,8 @@ fun Family(
         val contact = contacts.find { it.connectionId == contactId }
         var note by rememberSaveable { mutableStateOf("") }
         var promise by rememberSaveable { mutableStateOf("") }
-        var names by rememberSaveable { mutableStateOf(true) }
-        var costs by rememberSaveable { mutableStateOf(true) }
+        var names by rememberSaveable { mutableStateOf(false) }
+        var costs by rememberSaveable { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
         var publishing by remember { mutableStateOf(false) }
         val revision = rememberSaveable(t.id) { t.revision }

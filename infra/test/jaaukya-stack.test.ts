@@ -152,7 +152,7 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
           TABLE_NAME: Match.anyValue(),
           MEDIA_BUCKET: Match.anyValue(),
           MEDIA_BUCKET_NAME: Match.anyValue(),
-          BEDROCK_MODEL_ID: "amazon.nova-lite-v1:0",
+          BEDROCK_MODEL_ID: "qwen.qwen3-32b-v1:0",
           SEARCH_API_KEY: "test-search-key",
           SEARCH_API_PROVIDER: "tavily",
         }),

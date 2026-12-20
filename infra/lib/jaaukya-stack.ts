@@ -33,7 +33,7 @@ export class JaauKyaStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: JaauKyaStackProps = {}) {
     super(scope, id, props);
 
-    const bedrockModelId = props.bedrockModelId ?? "amazon.nova-lite-v1:0";
+    const bedrockModelId = props.bedrockModelId ?? "qwen.qwen3-32b-v1:0";
     const allowedOrigins = props.allowedOrigins ?? ["http://localhost:3000"];
     const searchApiKey = props.searchApiKey ?? process.env.SEARCH_API_KEY ?? "";
     const searchApiProvider = props.searchApiProvider ?? process.env.SEARCH_API_PROVIDER ?? "tavily";
@@ -191,8 +191,12 @@ export class JaauKyaStack extends cdk.Stack {
     // 6. v1 Lambda Functions with Least-Privilege IAM
     const tripsFn = new nodejs.NodejsFunction(this, "TripsFn", {
       ...commonLambdaProps("TripsFn", "trips.ts"),
-      environment: { TABLE_NAME: table.tableName },
+      timeout: cdk.Duration.seconds(25),
+      environment: { TABLE_NAME: table.tableName, BEDROCK_MODEL_ID: bedrockModelId },
     });
+    tripsFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ["bedrock:InvokeModel"], resources: [bedrockFoundationModelArn],
+    }));
     table.grantReadWriteData(tripsFn);
 
     const familyFn = new nodejs.NodejsFunction(this, "FamilyFn", {
@@ -486,7 +490,7 @@ export class JaauKyaStack extends cdk.Stack {
     });
     httpApi.addRoutes({
       path: "/v1/trips/{tripId}/members",
-      methods: [apigwv2.HttpMethod.POST],
+      methods: [apigwv2.HttpMethod.POST, apigwv2.HttpMethod.DELETE],
       integration: tripsIntegration,
     });
     httpApi.addRoutes({

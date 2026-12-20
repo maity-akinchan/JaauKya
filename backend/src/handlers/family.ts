@@ -1,3 +1,4 @@
+import { isVerifiedContact } from "../lib/identity.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
@@ -89,6 +90,8 @@ export function createFamilyHandler(
         const grants = await repo.listParentGrants(auth.sub);
         const inbox = await Promise.all(
           grants.map(async (grant) => {
+            const active = await repo.getParentGrant(grant.tripId, auth.sub);
+            if (!active || active.revoked || active.latestVersion !== grant.latestVersion) return null;
             const candidate = await repo.getFamilyVersion(grant.tripId, grant.latestVersion);
             const latest = candidate?.recipientSub === auth.sub && !candidate.revoked ? candidate : null;
             return latest
@@ -114,8 +117,8 @@ export function createFamilyHandler(
       if (!tripId) throw new HttpError(404, "NOT_FOUND", "Missing tripId.");
 
       if (method === "GET" && path.endsWith("/versions")) {
-        if (!auth.isTraveler || !(await repo.getMemberGrant(tripId, auth.sub))) {
-          throw new HttpError(403, "ACCESS_DENIED", "Only trip members can review proposal history.");
+        if (!auth.isTraveler || (await repo.getMemberGrant(tripId, auth.sub))?.role !== "OWNER") {
+          throw new HttpError(403, "ACCESS_DENIED", "Only trip owners can review proposal history.");
         }
         return jsonResponse(200, { versions: await repo.listFamilyVersions(tripId) });
       }
@@ -126,7 +129,7 @@ export function createFamilyHandler(
           throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can publish family proposals.");
         }
         const member = await repo.getMemberGrant(tripId, auth.sub);
-        if (!member) throw new HttpError(403, "NOT_A_MEMBER", "Not a member of this trip.");
+        if (member?.role !== "OWNER") throw new HttpError(403, "OWNER_ONLY", "Only the organiser can manage family sharing.");
 
         const body = parseJsonBody(event, PublishVersionRequestSchema);
         const current = await repo.getTrip(tripId);
@@ -140,7 +143,7 @@ export function createFamilyHandler(
         const recipient = contacts?.find((contact) =>
           contact.status === "active" && contact.contactSub === body.recipientSub
         );
-        if (!recipient) {
+        if (!recipient || !repo.getProfile || !isVerifiedContact(await repo.getProfile(body.recipientSub), recipient.email)) {
           throw new HttpError(403, "CONTACT_REQUIRED", "Choose a connected person from your circle.");
         }
 
@@ -187,7 +190,7 @@ export function createFamilyHandler(
 
       // GET /v1/trips/{tripId}/versions/{versionNumber}
       if (method === "GET") {
-        const isMember = (await repo.getMemberGrant(tripId, auth.sub)) !== null;
+        const isMember = (await repo.getMemberGrant(tripId, auth.sub))?.role === "OWNER";
         const parentGrant = await repo.getParentGrant(tripId, auth.sub);
         const hasParentAccess = parentGrant !== null && !parentGrant.revoked;
 
@@ -212,19 +215,18 @@ export function createFamilyHandler(
           version,
           previousVersionNumber: previous?.number ?? null,
           diffSincePrevious,
-          updates: await repo.listQuickUpdates(tripId),
+          updates: isMember ? await repo.listQuickUpdates(tripId) : [],
         });
       }
 
       // POST /v1/trips/{tripId}/versions/{versionNumber}/feedback
       if (method === "POST" && path.endsWith("/feedback")) {
-        const isMember = (await repo.getMemberGrant(tripId, auth.sub)) !== null;
         const parentGrant = await repo.getParentGrant(tripId, auth.sub);
-        if (!isMember && (!parentGrant || parentGrant.revoked)) {
+        if (!parentGrant || parentGrant.revoked) {
           throw new HttpError(403, "ACCESS_DENIED", "Parent access has been revoked or was not granted.");
         }
         const version = await repo.getFamilyVersion(tripId, versionNumber);
-        if (!version || version.revoked || (!isMember && version.recipientSub !== auth.sub)) {
+        if (!version || version.revoked || version.recipientSub !== auth.sub) {
           throw new HttpError(404, "VERSION_NOT_FOUND", "Proposal version not found or revoked.");
         }
         const body = parseJsonBody(event, SubmitFeedbackSchema);
@@ -248,7 +250,7 @@ export function createFamilyHandler(
           throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can revoke a shared version.");
         }
         const member = await repo.getMemberGrant(tripId, auth.sub);
-        if (!member) throw new HttpError(403, "NOT_A_MEMBER", "Not a member of this trip.");
+        if (member?.role !== "OWNER") throw new HttpError(403, "OWNER_ONLY", "Only the organiser can manage family sharing.");
         const existing = await repo.getFamilyVersion(tripId, versionNumber);
         if (!existing) throw new HttpError(404, "VERSION_NOT_FOUND", "Version not found.");
         await repo.revokeFamilyVersion(tripId, versionNumber, existing.recipientSub);

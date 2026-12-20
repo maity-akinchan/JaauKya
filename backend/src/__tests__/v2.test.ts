@@ -36,6 +36,7 @@ function mockEvent(opts: {
   groups?: string[];
   name?: string;
   email?: string;
+  emailVerified?: boolean | string;
   pathParameters?: Record<string, string>;
   queryStringParameters?: Record<string, string>;
   body?: unknown;
@@ -82,6 +83,7 @@ function mockEvent(opts: {
               claims: {
                 sub: opts.sub ?? "user-1",
                 email: opts.email ?? `${opts.sub ?? "user-1"}@example.com`,
+                email_verified: opts.emailVerified ?? true,
                 name: opts.name ?? opts.sub ?? "User One",
                 "cognito:username": opts.sub ?? "user-1",
                 "cognito:groups": opts.groups ?? [],
@@ -149,6 +151,43 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(err500.statusCode).toBe(500);
     const env500 = ApiErrorEnvelopeSchema.parse(JSON.parse(err500.body!));
     expect(env500.error.consumerMessage).not.toMatch(/dynamo|aws|crash/i);
+  });
+
+  it("uses the verified identity for circle discovery and ignores editable emails", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const profile = createProfileHandler(repo, { syncUserRoleGroup: async () => {} });
+    const save = (email: string, emailVerified: boolean | string) => profile(mockEvent({
+      method: "PUT", path: "/v1/profile", sub: "friend", email, emailVerified,
+      body: { displayName: "Friend", email: "unrelated@example.com", role: "traveler" },
+    }));
+    const connect = async (email: string) => {
+      const response = await profile(mockEvent({
+        method: "POST", path: "/v1/circle", sub: "organiser",
+        body: { displayName: "Friend", email },
+      })) as APIGatewayProxyStructuredResultV2;
+      expect(response.statusCode).toBe(201);
+      return JSON.parse(response.body!).connection;
+    };
+
+    await save("Friend@example.com", "true");
+    expect((await repo.getProfile("friend"))?.email).toBe("friend@example.com");
+    expect((await connect("unrelated@example.com")).contactSub).toBeUndefined();
+    expect((await connect("friend@example.com")).contactSub).toBe("friend");
+
+    const previous = await repo.getProfile("friend");
+    await save("new@example.com", true);
+    vi.spyOn(repo, "getProfileByEmail").mockResolvedValueOnce(previous);
+    expect((await connect("friend@example.com")).contactSub).toBeUndefined();
+    const contacts = await profile(mockEvent({
+      method: "GET", path: "/v1/circle", sub: "organiser",
+    })) as APIGatewayProxyStructuredResultV2;
+    expect(JSON.parse(contacts.body!).connections).not.toContainEqual(
+      expect.objectContaining({ contactSub: "friend" })
+    );
+
+    await save("new@example.com", "false");
+    expect((await repo.getProfile("friend"))?.email).toBe("");
+    expect((await connect("new@example.com")).contactSub).toBeUndefined();
   });
 
   it("supports profile role fallback on v1 routes, Cognito group sync, and circle email resolution", async () => {

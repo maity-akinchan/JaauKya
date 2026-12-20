@@ -86,7 +86,7 @@ export class AwsBedrockClient implements BedrockClientPort {
   private readonly client: BedrockRuntimeClient;
 
   constructor(
-    modelId: string = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0",
+    modelId: string = process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
     client: BedrockRuntimeClient = new BedrockRuntimeClient({})
   ) {
     this.modelId = modelId;
@@ -157,7 +157,6 @@ export class AwsBedrockClient implements BedrockClientPort {
         },
       ],
       toolConfig: {
-        toolChoice: { tool: { name: "submit_grounded_answer" } },
         tools: [
           {
             toolSpec: {
@@ -323,12 +322,12 @@ export function createAssistantHandler(
           authorizedTrip = await repo.getTrip(tripId);
         } else {
           const parentGrant = await repo.getParentGrant(tripId, auth.sub);
-          if (!memberGrant && (!parentGrant || parentGrant.revoked)) {
+          if (memberGrant?.role !== "OWNER" && (!parentGrant || parentGrant.revoked)) {
             throw new HttpError(403, "ACCESS_DENIED", "Not authorized to query this trip.");
           }
           const version = body.versionNumber ?? parentGrant?.latestVersion;
           const target = version ? await repo.getFamilyVersion(tripId, version) : null;
-          if (!target || target.revoked || (!memberGrant && target.recipientSub !== auth.sub)) {
+          if (!target || target.revoked || (memberGrant?.role !== "OWNER" && target.recipientSub !== auth.sub)) {
             throw new HttpError(404, "VERSION_NOT_FOUND", "No active family proposal available.");
           }
           authorizedTrip = target.trip;
@@ -348,7 +347,7 @@ export function createAssistantHandler(
         } catch (err) {
           logStructured("WARN", "bedrock_fallback_engaged", {
             tripId,
-            reason: err instanceof Error ? err.message : String(err),
+            reason: "assistant_unavailable",
           });
           const fallback = matchConcernLocally(authorizedTrip, body.question, body.language);
           return jsonResponse(200, { analysis: fallback });

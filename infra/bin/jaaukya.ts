@@ -14,7 +14,7 @@ new JaauKyaStack(app, "JaauKyaStack", {
     region: process.env.JAAUKYA_AWS_REGION ?? process.env.AWS_REGION ?? "ap-south-1",
   },
   allowedOrigins,
-  bedrockModelId: process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0",
+  bedrockModelId: process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
   searchApiKey: process.env.SEARCH_API_KEY,
   searchApiProvider: process.env.SEARCH_API_PROVIDER ?? "tavily",
 });

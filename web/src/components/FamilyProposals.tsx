@@ -28,8 +28,8 @@ export function FamilyProposals({
   const [recipientId, setRecipientId] = useState("");
   const [note, setNote] = useState("");
   const [promise, setPromise] = useState("");
-  const [names, setNames] = useState(true);
-  const [costs, setCosts] = useState(true);
+  const [names, setNames] = useState(false);
+  const [costs, setCosts] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
   const [publishedMessage, setPublishedMessage] = useState("");
@@ -135,7 +135,7 @@ export function FamilyProposals({
   return (
     <section aria-labelledby="family-proposals-title" className="mt-5 rounded-[22px] bg-white p-4 shadow-xs [overflow-wrap:anywhere]">
       <h2 id="family-proposals-title" className="text-base font-extrabold text-[#141923]">Share with family</h2>
-      <p className="mt-1 text-xs text-[#6B7280]">Publish a snapshot of this plan to someone in your circle.</p>
+      <p className="mt-1 text-xs text-[#6B7280]">Choose who can see this plan and which details to share.</p>
 
       {circleError ? (
         <p role="alert" className="mt-3 text-xs text-[#B85C14]">
