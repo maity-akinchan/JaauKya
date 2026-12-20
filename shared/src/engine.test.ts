@@ -74,6 +74,14 @@ describe("Jaau Kya? Shared Dependency Engine (parity with Kotlin Model.kt)", () 
     expect(calculateCost({ ...original, dates: "New dates" }).missing).toContain("Rooms");
   });
 
+  it("aggregates per-stop quotes into the trip total", () => {
+    const trip = createSampleManaliTrip();
+    const base = calculateCost(trip).total;
+    const plan = { ...trip.options[trip.selected], itinerary: [{ day: 1, time: "10:00", title: "Fort", cost: 50000 }, { day: 1, time: "12:00", title: "Lunch" }] };
+    const next = { ...trip, options: trip.options.map((o, i) => (i === trip.selected ? plan : o)) };
+    expect(calculateCost(next).total).toBe(base + 50000);
+  });
+
   it("balances group prices and integer-paise remainders cleanly", () => {
     const prices = PRICE_UNITS.map((unit) => ({
       label: unit,

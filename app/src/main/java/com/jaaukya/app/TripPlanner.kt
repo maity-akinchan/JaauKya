@@ -38,8 +38,15 @@ import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.network.LocationSearchPlace
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 
-private val STEP_TITLES = listOf("Route", "Stops", "Review")
+private val STEP_TITLES = listOf("Basics", "Route", "Stops", "Details", "Review")
 
 private fun mapsLink(lat: Double, lng: Double, label: String) =
     "https://maps.google.com/?q=${Uri.encode("$label@$lat,$lng")}"
@@ -57,10 +64,21 @@ internal fun TripPlannerDialog(
     aws: AwsGatewayClient?,
     onUpdate: (Trip) -> Unit,
     onClose: () -> Unit,
+    initialStep: Int = 0,
+    onDelete: (() -> Unit)? = null,
 ) {
-    var step by rememberSaveable(trip.id) { mutableIntStateOf(0) }
+    var step by rememberSaveable(trip.id) { mutableIntStateOf(initialStep.coerceIn(0, STEP_TITLES.lastIndex)) }
+    // All edits happen on a draft and are saved once when the planner is closed.
+    var draft by remember(trip.id) { mutableStateOf(trip) }
+    val original = trip
+    val trip = draft
+    val onDraft: (Trip) -> Unit = { draft = it }
+    val finish = {
+        if (draft != original) onUpdate(draft)
+        onClose()
+    }
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = finish,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(Modifier.fillMaxSize(), color = JaauKyaColors.Canvas) {
@@ -69,7 +87,7 @@ internal fun TripPlannerDialog(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onClose) {
+                    IconButton(onClick = finish) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close planner", tint = JaauKyaColors.Charcoal)
                     }
                     Column(Modifier.weight(1f)) {
@@ -83,9 +101,11 @@ internal fun TripPlannerDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     when (step) {
-                        0 -> RouteStep(trip, aws, onUpdate)
-                        1 -> StopsStep(trip, aws, onUpdate)
-                        else -> ReviewStep(trip, onUpdate)
+                        0 -> BasicsStep(trip, onDraft, onDelete)
+                        1 -> RouteStep(trip, aws, onDraft)
+                        2 -> StopsStep(trip, aws, onDraft)
+                        3 -> DetailsStep(trip, onDraft)
+                        else -> ReviewStep(trip, onDraft)
                     }
                 }
                 Row(
@@ -94,8 +114,8 @@ internal fun TripPlannerDialog(
                 ) {
                     if (step > 0) CoralPillButton("Back", { step -= 1 }, Modifier.weight(1f), soft = true)
                     CoralPillButton(
-                        text = if (step == STEP_TITLES.lastIndex) "Done" else "Next: ${STEP_TITLES[step + 1]}",
-                        onClick = { if (step == STEP_TITLES.lastIndex) onClose() else step += 1 },
+                        text = if (step == STEP_TITLES.lastIndex) "Save & close" else "Next: ${STEP_TITLES[step + 1]}",
+                        onClick = { if (step == STEP_TITLES.lastIndex) finish() else step += 1 },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -214,7 +234,11 @@ private fun RouteStep(trip: Trip, aws: AwsGatewayClient?, onUpdate: (Trip) -> Un
         Text("Destination", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
         Spacer(Modifier.height(6.dp))
         PlaceSearch("Search destination", trip, aws, initial = trip.destination) {
-            onUpdate(trip.copy(destination = it.name, destinationCoords = GeoCoords(it.latitude, it.longitude)))
+            onUpdate(trip.copy(
+                title = if (trip.title.isBlank() || trip.title == trip.destination) it.name else trip.title,
+                destination = it.name,
+                destinationCoords = GeoCoords(it.latitude, it.longitude),
+            ))
         }
         if (trip.destinationCoords != null) PinnedNote(trip.destination)
     }
@@ -250,29 +274,72 @@ private fun StopsStep(trip: Trip, aws: AwsGatewayClient?, onUpdate: (Trip) -> Un
     StepHeading("Add stops one by one", "Search a place, add it to the day, then reorder or remove as needed.")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (1..maxDay).forEach { d ->
-            DarkFilterPill("Day $d · ${plan.itinerary.count { it.day == d }}", day == d, { day = d })
+            DarkFilterPill("${dayLabel(trip, d)} · ${plan.itinerary.count { it.day == d }}", day == d, { day = d })
         }
         DarkFilterPill("＋ Day", false, { day = maxDay + 1 })
     }
     RoutePreview(trip, dayStops.map { it.value })
 
+    var addMode by rememberSaveable { mutableStateOf("search") }
+    fun insertStop(stop: Stop) {
+        val at = dayStops.lastOrNull()?.index?.plus(1) ?: plan.itinerary.indexOfLast { it.day < day } + 1
+        save(plan.itinerary.toMutableList().apply { add(at, stop) })
+    }
+    val nextT = nextTime(dayStops.lastOrNull()?.value?.time)
     Panel {
-        Text("Add a stop to Day $day", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+        Text("Add a stop to ${dayLabel(trip, day)}", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
         Spacer(Modifier.height(6.dp))
-        PlaceSearch("Search a place or attraction", trip, aws, clearOnPick = true) { p ->
-            val stop = Stop(
-                day = day,
-                time = nextTime(dayStops.lastOrNull()?.value?.time),
-                title = p.name,
-                mapUrl = p.mapUrl.ifBlank { mapsLink(p.latitude, p.longitude, p.name) },
-                latitude = p.latitude,
-                longitude = p.longitude,
-                placeId = p.placeId,
-                category = p.category,
-            )
-            // insert after the last stop of this day to preserve step order
-            val at = dayStops.lastOrNull()?.index?.plus(1) ?: plan.itinerary.indexOfLast { it.day < day } + 1
-            save(plan.itinerary.toMutableList().apply { add(at, stop) })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DarkFilterPill("Search", addMode == "search", { addMode = "search" })
+            DarkFilterPill("Manual", addMode == "manual", { addMode = "manual" })
+            DarkFilterPill("Pinned places", addMode == "saved", { addMode = "saved" })
+        }
+        Spacer(Modifier.height(8.dp))
+        when (addMode) {
+            "search" -> PlaceSearch("Search a place or attraction", trip, aws, clearOnPick = true) { p ->
+                insertStop(
+                    Stop(
+                        day = day, time = nextT, title = p.name,
+                        mapUrl = p.mapUrl.ifBlank { mapsLink(p.latitude, p.longitude, p.name) },
+                        latitude = p.latitude, longitude = p.longitude, placeId = p.placeId,
+                        category = stopCategory(p.category),
+                    )
+                )
+            }
+            "manual" -> {
+                var manual by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    value = manual, onValueChange = { manual = it.take(160) },
+                    label = { Text("Stop name (no map pin needed)") }, singleLine = true,
+                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                CoralPillButton("Add stop", {
+                    if (manual.isNotBlank()) { insertStop(Stop(day = day, time = nextT, title = manual.trim())); manual = "" }
+                }, Modifier.fillMaxWidth(), leadingIcon = Icons.Rounded.Add)
+            }
+            else -> {
+                val pins = buildList {
+                    trip.originCoords?.let { add(Triple(trip.origin.ifBlank { "Start" }, it, "")) }
+                    trip.destinationCoords?.let { add(Triple(trip.destination.ifBlank { trip.title }, it, "")) }
+                    plan.places.forEach { p -> if (p.latitude != null && p.longitude != null) add(Triple(p.name, GeoCoords(p.latitude, p.longitude), p.mapUrl)) }
+                }
+                if (pins.isEmpty()) Text("No pinned places yet. Pin your route or attach places to the trip.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                pins.forEach { (name, c, url) ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
+                            insertStop(Stop(day = day, time = nextT, title = name, latitude = c.lat, longitude = c.lng,
+                                mapUrl = url.takeIf { it.startsWith("https://") } ?: mapsLink(c.lat, c.lng, name)))
+                        }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.PushPin, null, tint = JaauKyaColors.Coral)
+                        Spacer(Modifier.width(8.dp))
+                        Text(name, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Icon(Icons.Rounded.Add, "Add")
+                    }
+                }
+            }
         }
     }
 
@@ -304,6 +371,32 @@ private fun StopsStep(trip: Trip, aws: AwsGatewayClient?, onUpdate: (Trip) -> Un
             onRemove = { save(plan.itinerary.filterIndexed { i, _ -> i != idx }) },
             onChange = { save(plan.itinerary.toMutableList().apply { set(idx, it) }) },
         )
+    }
+    StopsTotal(trip)
+}
+
+@Composable
+private fun StopsTotal(trip: Trip) {
+    val stops = trip.plan.itinerary.sumOf { it.cost ?: 0L }
+    val others = (trip.cost.total - stops).coerceAtLeast(0L)
+    Panel(containerColor = JaauKyaColors.PastelSky) {
+        Text("Quoted so far", fontSize = 12.sp, color = JaauKyaColors.Muted)
+        Row(Modifier.fillMaxWidth()) {
+            Text("Stops", Modifier.weight(1f), color = JaauKyaColors.Charcoal)
+            Text(money(stops), fontWeight = FontWeight.Bold)
+        }
+        if (others > 0) Row(Modifier.fillMaxWidth()) {
+            Text("Other quotes (stay, travel…)", Modifier.weight(1f), color = JaauKyaColors.Charcoal)
+            Text(money(others), fontWeight = FontWeight.Bold)
+        }
+        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = JaauKyaColors.Divider)
+        Row(Modifier.fillMaxWidth()) {
+            Text("Total", Modifier.weight(1f), fontWeight = FontWeight.ExtraBold)
+            Text(money(trip.cost.total), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        }
+        trip.cost.shares.firstOrNull()?.let {
+            Text("≈ ${money(it)} each for ${trip.people.size} travelers", fontSize = 12.sp, color = JaauKyaColors.Muted)
+        }
     }
 }
 
@@ -375,10 +468,9 @@ private fun ReviewStep(trip: Trip, onUpdate: (Trip) -> Unit) {
         }) { Text("Remove ${plan.name}", color = JaauKyaColors.StatusRed) }
     }
     RoutePreview(trip, plan.itinerary)
-    val total = plan.itinerary.sumOf { it.cost ?: 0L }
     plan.itinerary.groupBy { it.day }.toSortedMap().forEach { (d, stops) ->
         Panel(padding = 14.dp) {
-            Text("DAY $d", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = JaauKyaColors.CoralDeep)
+            Text(dayLabel(trip, d).uppercase(), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = JaauKyaColors.CoralDeep)
             stops.forEachIndexed { i, s ->
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}.", Modifier.width(24.dp), color = JaauKyaColors.Muted, fontSize = 13.sp)
@@ -392,11 +484,7 @@ private fun ReviewStep(trip: Trip, onUpdate: (Trip) -> Unit) {
         }
     }
     if (plan.itinerary.isEmpty()) Text("No stops added yet. Go back to the Stops step.", color = JaauKyaColors.Muted, fontSize = 13.sp)
-    Panel(containerColor = JaauKyaColors.PastelSky) {
-        Text("Stops estimate", fontSize = 12.sp, color = JaauKyaColors.Muted)
-        Text(money(total), fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = JaauKyaColors.Charcoal)
-        Text("Entered costs for ${plan.name}; add formal quotes under Quoted costs.", fontSize = 11.sp, color = JaauKyaColors.Muted)
-    }
+    StopsTotal(trip)
     val pins = plan.itinerary.filter { it.latitude != null && it.longitude != null }
     if (pins.isNotEmpty()) {
         CoralPillButton("Open route in Google Maps", {
@@ -466,5 +554,210 @@ private fun LegInfo(aws: AwsGatewayClient?, from: Stop, to: Stop, mode: String) 
         Icon(if (mode == "walk") Icons.Rounded.DirectionsWalk else Icons.Rounded.DirectionsCar, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(text + if (exact) "" else " (est.)", fontSize = 12.sp, color = JaauKyaColors.Muted, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+// ---------- dates ----------
+
+internal fun isoToDate(s: String?): LocalDate? = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+private fun dm(d: LocalDate) = "${d.dayOfMonth} ${d.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}"
+
+internal fun formatDateRange(a: LocalDate, b: LocalDate): String = when {
+    a == b -> "${dm(a)} ${a.year}"
+    a.year == b.year && a.month == b.month -> "${a.dayOfMonth}–${dm(b)} ${b.year}"
+    a.year == b.year -> "${dm(a)} – ${dm(b)} ${b.year}"
+    else -> "${dm(a)} ${a.year} – ${dm(b)} ${b.year}"
+}
+
+/** Sets ISO dates, the human label (`dates`, which parents see) and nights on every option. */
+internal fun Trip.withDates(a: LocalDate, b: LocalDate): Trip {
+    val nights = ChronoUnit.DAYS.between(a, b).toInt().coerceIn(1, 999)
+    return copy(
+        startDate = a.toString(), endDate = b.toString(), dates = formatDateRange(a, b),
+        options = options.map { it.copy(nights = nights) },
+    )
+}
+
+internal fun dayLabel(trip: Trip, day: Int): String {
+    val start = isoToDate(trip.startDate) ?: return "Day $day"
+    val d = start.plusDays((day - 1).toLong())
+    return "Day $day · ${dm(d)}"
+}
+
+internal fun stopCategory(raw: String?): String? {
+    val c = raw.orEmpty().lowercase()
+    return when {
+        listOf("food", "restaurant", "cafe", "eat").any { it in c } -> "food"
+        listOf("stay", "hotel", "lodging", "resort").any { it in c } -> "stay"
+        listOf("sight", "attraction", "tourist", "park", "museum", "temple", "viewpoint").any { it in c } -> "sightseeing"
+        listOf("travel", "station", "airport", "transport", "bus").any { it in c } -> "travel"
+        else -> null
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DateRangeField(start: String?, end: String?, onChange: (LocalDate, LocalDate) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val s = isoToDate(start)
+    val e = isoToDate(end)
+    Surface(
+        onClick = { open = true }, shape = RoundedCornerShape(16.dp), color = JaauKyaColors.Canvas,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.CalendarMonth, null, tint = JaauKyaColors.Coral)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Travel dates", fontSize = 11.sp, color = JaauKyaColors.Muted)
+                Text(
+                    if (s != null && e != null) formatDateRange(s, e) else "Select dates",
+                    fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal,
+                )
+            }
+            if (s != null && e != null) {
+                Text("${ChronoUnit.DAYS.between(s, e)} nights", fontSize = 12.sp, color = JaauKyaColors.Muted)
+            }
+        }
+    }
+    if (open) {
+        fun ms(d: LocalDate?) = d?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        fun date(m: Long) = Instant.ofEpochMilli(m).atZone(ZoneOffset.UTC).toLocalDate()
+        val state = rememberDateRangePickerState(initialSelectedStartDateMillis = ms(s), initialSelectedEndDateMillis = ms(e))
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(
+                    enabled = state.selectedStartDateMillis != null && state.selectedEndDateMillis != null,
+                    onClick = {
+                        val a = date(state.selectedStartDateMillis!!)
+                        val b = date(state.selectedEndDateMillis!!)
+                        open = false
+                        onChange(a, b)
+                    },
+                ) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+        ) {
+            DateRangePicker(state, Modifier.height(500.dp), title = { Text("Select travel dates", Modifier.padding(16.dp)) })
+        }
+    }
+}
+
+// ---------- steps: basics & details ----------
+
+@Composable
+private fun BasicsStep(trip: Trip, onUpdate: (Trip) -> Unit, onDelete: (() -> Unit)?) {
+    var deleting by remember { mutableStateOf(false) }
+    var budget by remember {
+        mutableStateOf(trip.budget.takeIf { it > 0 }?.let { BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString() }.orEmpty())
+    }
+    StepHeading("Trip basics", "Name, dates and budget. Everyone you share with sees these.")
+    Panel {
+        OutlinedTextField(
+            value = trip.title, onValueChange = { onUpdate(trip.copy(title = it.take(80))) },
+            label = { Text("Trip name") }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        DateRangeField(trip.startDate, trip.endDate) { a, b -> onUpdate(trip.withDates(a, b)) }
+        if (trip.startDate == null && trip.dates.isNotBlank()) {
+            Text("Current: ${trip.dates} — pick dates to replace it.", fontSize = 11.sp, color = JaauKyaColors.StatusAmber)
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = budget,
+            onValueChange = { v ->
+                budget = v.take(11)
+                val p = budget.trim()
+                if (p.isEmpty()) onUpdate(trip.copy(budget = 0))
+                else if (p.matches(Regex("[0-9]{1,8}(\\.[0-9]{1,2})?"))) {
+                    runCatching { BigDecimal(p).movePointRight(2).longValueExact() }.getOrNull()?.let { onUpdate(trip.copy(budget = it)) }
+                }
+            },
+            label = { Text("Budget per person (₹)") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = trip.reason, onValueChange = { onUpdate(trip.copy(reason = it.take(240))) },
+            label = { Text("Why this trip?") }, shape = RoundedCornerShape(16.dp), minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        Text("Category", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            tripCategories.drop(1).forEach { cat -> DarkFilterPill(cat, trip.category == cat, { onUpdate(trip.copy(category = cat)) }) }
+        }
+    }
+    if (onDelete != null) {
+        TextButton(onClick = { deleting = true }) { Text("Delete trip", color = JaauKyaColors.StatusRed, fontWeight = FontWeight.Bold) }
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete this trip?") },
+            text = { Text("Its plans and drafts will be removed.") },
+            confirmButton = { TextButton(onClick = { onDelete?.invoke() }) { Text("Delete", color = JaauKyaColors.StatusRed) } },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Keep") } },
+        )
+    }
+}
+
+private val CLOCK = Regex("([01]?[0-9]|2[0-3]):[0-5][0-9]")
+
+@Composable
+private fun DetailField(label: String, value: String, modifier: Modifier = Modifier, number: Boolean = false, onValue: (String) -> Unit) {
+    var text by remember { mutableStateOf(value) }
+    OutlinedTextField(
+        value = text, onValueChange = { text = it.take(120); onValue(text) },
+        label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(16.dp), modifier = modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text),
+    )
+}
+
+@Composable
+private fun DetailsStep(trip: Trip, onUpdate: (Trip) -> Unit) {
+    val p = trip.plan
+    fun set(n: Plan) = onUpdate(trip.withPlan(n))
+    StepHeading("Plan details", "Stay, travel and timing for ${p.name}.")
+    Panel {
+        SectionTitle(Icons.Rounded.Hotel, "Stay")
+        DetailField("Stay", p.stay) { set(p.copy(stay = it.trim())) }
+        DetailField("Plan B stay (optional)", p.backupStay) { set(p.copy(backupStay = it.trim())) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DetailField("Rooms", p.rooms.toString(), Modifier.weight(1f), true) { v -> v.toIntOrNull()?.takeIf { it in 1..999 }?.let { set(p.copy(rooms = it)) } }
+            DetailField("Nights", p.nights.toString(), Modifier.weight(1f), true) { v -> v.toIntOrNull()?.takeIf { it in 1..999 }?.let { set(p.copy(nights = it)) } }
+        }
+        if (trip.startDate != null) Text("Nights follow your travel dates; edit them only for exceptions.", fontSize = 11.sp, color = JaauKyaColors.Muted)
+    }
+    Panel {
+        SectionTitle(Icons.Rounded.Landscape, "Activities")
+        DetailField("Main outing", p.outing) { set(p.copy(outing = it.trim())) }
+        DetailField("Backup idea (rain / closed)", p.backup) { set(p.copy(backup = it.trim())) }
+    }
+    Panel {
+        SectionTitle(Icons.Rounded.DirectionsBus, "Return travel & timing")
+        DetailField("Return service", p.bus) { set(p.copy(bus = it.trim())) }
+        DetailField("Backup route / train (optional)", p.backupRoute) { set(p.copy(backupRoute = it.trim())) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DetailField("Departs · HH:mm", p.departure, Modifier.weight(1f)) { v -> if (v.isBlank() || CLOCK.matches(v)) set(p.copy(departure = v.trim())) }
+            DetailField("Last activity ends", p.end, Modifier.weight(1f)) { v -> if (v.isBlank() || CLOCK.matches(v)) set(p.copy(end = v.trim())) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DetailField("Transfer · min", p.transfer.toString(), Modifier.weight(1f), true) { v -> v.toIntOrNull()?.takeIf { it in 0..720 }?.let { set(p.copy(transfer = it)) } }
+            DetailField("Extra time · min", p.buffer.toString(), Modifier.weight(1f), true) { v -> v.toIntOrNull()?.takeIf { it in 0..720 }?.let { set(p.copy(buffer = it)) } }
+        }
+        if ((p.shortBy ?: 0) > 0) {
+            Text("Short by ${p.shortBy} min · finish by ${p.latestEnd}", color = JaauKyaColors.StatusAmber, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+        Icon(icon, null, tint = JaauKyaColors.Coral, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(title, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
     }
 }

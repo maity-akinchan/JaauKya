@@ -54,7 +54,8 @@ fun TripForm(
     var origin by rememberSaveable(t?.id) { mutableStateOf(t?.origin.orEmpty()) }
     var destLat by rememberSaveable(t?.id) { mutableStateOf(t?.destinationCoords?.lat) }
     var destLng by rememberSaveable(t?.id) { mutableStateOf(t?.destinationCoords?.lng) }
-    var dates by rememberSaveable(t?.id) { mutableStateOf(t?.dates.orEmpty()) }
+    var startDate by rememberSaveable(t?.id) { mutableStateOf(t?.startDate) }
+    var endDate by rememberSaveable(t?.id) { mutableStateOf(t?.endDate) }
     var reason by rememberSaveable(t?.id) { mutableStateOf(t?.reason.orEmpty()) }
     var category by rememberSaveable(t?.id) { mutableStateOf(t?.category?.ifBlank { "Winter" } ?: "Winter") }
     var budget by rememberSaveable(t?.id) {
@@ -105,18 +106,20 @@ fun TripForm(
             title = if (t != null && place == t.destination) t.title else place,
             destination = place,
             origin = origin.trim(),
-            dates = dates.trim(),
             reason = reason.trim(),
             budget = paise ?: 0L,
             art = cover,
             category = category,
             destinationCoords = coords,
         )
+        val a = isoToDate(startDate)
+        val b = isoToDate(endDate)
+        val dated = if (a != null && b != null) base.withDates(a, b) else base
         return if (isNew && selectedFriends.isNotEmpty()) {
             val additions = friends.filter { it.contactSub in selectedFriends }
                 .map { Member(name = it.displayName, going = true, consent = false) }
-            base.copy(members = base.members + additions)
-        } else base
+            dated.copy(members = dated.members + additions)
+        } else dated
     }
 
     val stepTitles = listOf(
@@ -237,15 +240,7 @@ fun TripForm(
         }
 
         if (!isNew || step == 1) {
-            OutlinedTextField(
-                value = dates,
-                onValueChange = { dates = it.take(80) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Travel dates") },
-                placeholder = { Text("26–28 Dec") },
-                shape = RoundedCornerShape(16.dp),
-                singleLine = true,
-            )
+            DateRangeField(startDate, endDate) { a, b -> startDate = a.toString(); endDate = b.toString() }
             OutlinedTextField(
                 value = budget,
                 onValueChange = { budget = it.take(11) },

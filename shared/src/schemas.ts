@@ -89,6 +89,9 @@ export const StopSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   placeId: z.string().max(160).optional(),
   category: z.enum(["travel", "stay", "food", "sightseeing", "buffer"]).optional(),
+  /** Quoted cost for this stop, integer paise (whole group). */
+  cost: z.number().int().nonnegative().optional(),
+  notes: z.string().max(400).optional(),
 });
 export type Stop = z.infer<typeof StopSchema>;
 
@@ -183,6 +186,9 @@ export interface Trip {
   origin: string;
   destination: string;
   dates: string;
+  /** ISO yyyy-mm-dd; `dates` stays as the human-readable label derived from these. */
+  startDate?: string;
+  endDate?: string;
   budget: number; // integer paise
   reason: string;
   art: number;
@@ -226,6 +232,8 @@ export const TripSchema: z.ZodType<Trip, unknown> = z.lazy(() =>
     origin: z.string().default(""),
     destination: z.string().default(""),
     dates: z.string().default(""),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     budget: z.number().int().nonnegative().default(0),
     reason: z.string().default(""),
     art: z.number().int().min(0).max(10).default(0),

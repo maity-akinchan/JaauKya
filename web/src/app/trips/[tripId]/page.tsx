@@ -393,7 +393,10 @@ function TripDetailContent({
                       Day {stop.day} · {stop.time}
                     </span>
                     <span className="h-2 w-2 rounded-full bg-[#EE7A44]" />
-                    <span className="font-semibold text-[#141923]">{stop.title}</span>
+                    <span className="flex-1 font-semibold text-[#141923]">{stop.title}</span>
+                    {stop.cost != null && stop.cost > 0 && (
+                      <span className="text-xs font-bold text-[#6B7280]">{formatMoney(stop.cost)}</span>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -412,6 +415,17 @@ function TripDetailContent({
                 {cost.shares[0] ? `${formatMoney(cost.shares[0])} each` : "Quotes pending"}
               </p>
               <div className="divide-y divide-[#F3F4F6] text-sm">
+                {plan.itinerary
+                  .filter((stop) => stop.cost != null && stop.cost > 0)
+                  .map((stop, i) => (
+                    <div key={`stop-${i}`} className="flex items-center justify-between py-2.5">
+                      <div>
+                        <p className="font-bold text-[#141923]">{stop.title}</p>
+                        <p className="text-xs text-[#6B7280]">Stop · Day {stop.day} · whole group</p>
+                      </div>
+                      <span className="font-bold text-[#141923]">{formatMoney(stop.cost as number)}</span>
+                    </div>
+                  ))}
                 {plan.prices.map((pr, i) => (
                   <div key={i} className="flex items-center justify-between py-2.5">
                     <div>

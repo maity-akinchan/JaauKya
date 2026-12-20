@@ -795,7 +795,17 @@ fun JaauKya(
                     }
                 }
 
-                if (editingTrip && !isParentOnly) {
+                if (editingTrip && !isParentOnly && currentTrip != null) {
+                    TripPlannerDialog(
+                        trip = currentTrip,
+                        aws = aws,
+                        onUpdate = { next -> updateTrip(next) },
+                        onClose = { editingTrip = false },
+                        onDelete = {
+                            if (selectedTripId.isNotBlank()) deleteActiveTrip(selectedTripId) else editingTrip = false
+                        },
+                    )
+                } else if (editingTrip && !isParentOnly) {
                     TripForm(
                         t = currentTrip,
                         dismiss = { editingTrip = false },

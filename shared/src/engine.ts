@@ -221,9 +221,11 @@ export function calculateCost(trip: Trip): CostBreakdown {
   const missing: string[] = [];
 
   if (n === 0) missing.push("Travelers");
-  if (plan.prices.length === 0) missing.push("Trip costs");
+  const stopsTotal = plan.itinerary.reduce((sum, s) => sum + (s.cost ?? 0), 0);
+  if (plan.prices.length === 0 && stopsTotal === 0) missing.push("Trip costs");
 
-  let total = 0;
+  // Per-stop quotes are whole-group amounts and aggregate into the total.
+  let total = Number.isSafeInteger(stopsTotal) ? stopsTotal : 0;
   for (const price of plan.prices) {
     const value = calculateAmount(trip, price);
     if (value === null || !Number.isSafeInteger(total + value)) {

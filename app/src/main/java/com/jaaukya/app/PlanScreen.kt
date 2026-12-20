@@ -57,7 +57,7 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
                     onClick = {
                         if (i == t.selected) {
                             compareIndex = -1
-                            edit = "plan"
+                            edit = "planner_details"
                         } else {
                             compareIndex = if (compareIndex == i) -1 else i
                         }
@@ -155,7 +155,7 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
     }
 
     // Active Option Summary Card
-    Panel(containerColor = JaauKyaColors.PastelSky, onClick = { edit = "plan" }) {
+    Panel(containerColor = JaauKyaColors.PastelSky, onClick = { edit = "planner_details" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = plan.name,
@@ -172,6 +172,12 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
             )
         }
         Spacer(Modifier.height(10.dp))
+        PlanLine(
+            icon = Icons.Rounded.CalendarMonth,
+            title = t.dates.ifBlank { "Add travel dates" },
+            subtitle = "${plan.nights} ${if (plan.nights == 1) "night" else "nights"} · ${plan.itinerary.size} stops" +
+                plan.itinerary.sumOf { it.cost ?: 0L }.takeIf { it > 0 }?.let { " · stops ${money(it)}" }.orEmpty(),
+        )
         PlanLine(
             icon = Icons.Rounded.Hotel,
             title = plan.stay.ifBlank { "Add a stay" },
@@ -366,7 +372,8 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
                 close()
             }
         }
-        "planner" -> TripPlannerDialog(t, aws, update, close)
+        "planner" -> TripPlannerDialog(t, aws, update, close, initialStep = 0)
+        "planner_details" -> TripPlannerDialog(t, aws, update, close, initialStep = 3)
         "stop" -> EditStop(plan, index, close, save)
         "price" -> EditPrice(t, index, close, save)
     }

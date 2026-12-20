@@ -231,7 +231,9 @@ data class Trip(
     val versions: List<Version> = emptyList(),
     val checkIns: List<String> = emptyList(),
     val id: String = newId(),
-    val revision: Int = 0
+    val revision: Int = 0,
+    val startDate: String? = null,
+    val endDate: String? = null,
 ) {
     val plan: Plan get() = options[selected]
     val people: List<Member> get() = members.filter { it.going }
@@ -295,8 +297,9 @@ data class Trip(
         val n = people.size
         val missing = mutableListOf<String>()
         if (n == 0) missing += "Travelers"
-        if (plan.prices.isEmpty()) missing += "Trip costs"
-        var total = 0L
+        val stopsTotal = plan.itinerary.sumOf { it.cost ?: 0L }
+        if (plan.prices.isEmpty() && stopsTotal == 0L) missing += "Trip costs"
+        var total = stopsTotal
         for (price in plan.prices) {
             val value = amount(price)
             if (value == null || value > Long.MAX_VALUE - total) missing += price.label
