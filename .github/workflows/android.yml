@@ -9,6 +9,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -19,6 +22,8 @@ jobs:
         run: npm run build --workspace=shared
       - name: Verify Android seed bundle matches shared export
         run: cmp -s shared/dist/jaaukya_seeds.json app/src/main/res/raw/jaaukya_seeds.json
+      - name: Type-check backend
+        run: npm run build --workspace=backend
       - name: Run shared, backend, infra, and web tests
         run: npm test
       - name: Synthesize AWS CDK stack (ap-south-1)
@@ -30,6 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
