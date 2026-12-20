@@ -7,6 +7,7 @@ import {
   computeDiff,
   evaluateTimingShortfall,
   formatNow,
+  getRegionByCode,
   TripSchema,
   withPlan,
   activePlan,
@@ -19,6 +20,15 @@ import {
   type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+
+// A blank ID from a new web draft is valid only at this boundary. Keep the
+// non-empty ID requirement for saved trips, updates and family snapshots.
+const CreateTripBodySchema = z.preprocess(value => {
+  if (value && typeof value === "object" && "id" in value && value.id === "") {
+    return { ...value, id: `trip-${crypto.randomUUID()}` };
+  }
+  return value;
+}, TripSchema);
 
 const UpdateTripBodySchema = z.object({
   expectedRevision: z.number().int().positive(),
@@ -55,6 +65,17 @@ export function createTripsHandler(
       const tripId = event.pathParameters?.tripId;
       const taskId = event.pathParameters?.taskId;
 
+      if (path.endsWith("/planner-counts") && !tripId && method === "GET") {
+        const query = event.queryStringParameters ?? {};
+        const region = getRegionByCode((query.regionCode ?? "").trim().toUpperCase());
+        if (!region || Object.keys(query).length !== 1) {
+          throw new HttpError(400, "INVALID_REGION", "Supply a single region code.");
+        }
+        if (!repo.regionPlannerFloor) throw new HttpError(503, "UNAVAILABLE", "Counts unavailable.");
+        const plannersAtLeast = await repo.regionPlannerFloor(region.code);
+        return jsonResponse(200, { regionCode: region.code, plannersAtLeast });
+      }
+
       if (!auth.isTraveler) {
         throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can manage collaborative trips.");
       }
@@ -70,7 +91,7 @@ export function createTripsHandler(
 
       // POST /v1/trips
       if (method === "POST" && !tripId) {
-        const input = parseJsonBody(event, TripSchema);
+        const input = parseJsonBody(event, CreateTripBodySchema);
         const id = input.id || `trip-${crypto.randomUUID()}`;
         const normalized = withPlan({ ...input, id }, activePlan(input));
         const created = await repo.createTrip(normalized, {
@@ -80,7 +101,7 @@ export function createTripsHandler(
           email: auth.email,
           name: auth.name,
         });
-        logStructured("INFO", "trip_created", { tripId: id, userSub: auth.sub });
+        logStructured("INFO", "trip_created");
         return jsonResponse(201, {
           trip: created,
           cost: calculateCost(created),
@@ -130,7 +151,7 @@ export function createTripsHandler(
         }
         const normalized = withPlan(trip, activePlan(trip));
         const saved = await repo.saveTripOptimistic(normalized, expectedRevision);
-        logStructured("INFO", "trip_updated", { tripId, revision: saved.revision, userSub: auth.sub });
+        logStructured("INFO", "trip_updated");
         return jsonResponse(200, {
           trip: saved,
           cost: calculateCost(saved),

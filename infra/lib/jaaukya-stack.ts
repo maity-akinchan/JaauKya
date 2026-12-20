@@ -461,6 +461,13 @@ export class JaauKyaStack extends cdk.Stack {
     );
     const adminIntegration = new integrations.HttpLambdaIntegration("AdminInt", adminFn);
 
+    // No destination names, dates or party-level filters are accepted for counts.
+    httpApi.addRoutes({
+      path: "/v1/planner-counts",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: tripsIntegration,
+    });
+
     // Trip & Dependency Engine routes (v1)
     httpApi.addRoutes({
       path: "/v1/trips",

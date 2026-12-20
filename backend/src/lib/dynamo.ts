@@ -13,6 +13,7 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
+  getRegionByCode,
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
   type AdminAuditEntry,
@@ -91,6 +92,7 @@ export interface TripMessage {
 }
 
 export interface TripRepositoryPort {
+  regionPlannerFloor?(regionCode: string): Promise<number | null>;
   recentMessages?(tripId: string): Promise<TripMessage[]>;
   postMessage?(tripId: string, message: TripMessage): Promise<void>;
   getTrip(tripId: string): Promise<Trip | null>;
@@ -286,42 +288,90 @@ export class DynamoTripRepository implements FullRepositoryPort {
     return this.readActiveGrant(tripId, `PARENT#${parentSub}`);
   }
 
+  // A cumulative lower bound for unique creators since rollout. No dates,
+  // sub-regions, personal fields, or markers leave the repository.
+  async regionPlannerFloor(regionCode: string): Promise<number | null> {
+    const region = assertValidRegionCode(regionCode);
+    const result = await this.doc.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: "PLANNERS", SK: region.code },
+      ProjectionExpression: "plannerTotal",
+    }));
+    const total = result.Item?.plannerTotal;
+    if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 100) return null;
+    return Math.floor(total / 100) * 100;
+  }
+
   async createTrip(trip: Trip, owner: MemberGrant): Promise<Trip> {
     const initial: Trip = { ...trip, revision: 1 };
-    await this.doc.send(
-      new TransactWriteCommand({
+    const writes = [
+      {
+        Put: {
+          TableName: this.tableName,
+          Item: {
+            PK: `TRIP#${initial.id}`,
+            SK: "META",
+            entityType: "TRIP",
+            revision: initial.revision,
+            data: initial,
+            updatedAt: new Date().toISOString(),
+          },
+          ConditionExpression: "attribute_not_exists(PK)",
+        },
+      },
+      {
+        Put: {
+          TableName: this.tableName,
+          Item: {
+            PK: `TRIP#${initial.id}`,
+            SK: `MEMBER#${owner.userSub}`,
+            GSI1PK: `USER#${owner.userSub}`,
+            GSI1SK: `TRIP#${initial.id}`,
+            entityType: "MEMBER",
+            tripId: initial.id,
+            grant: owner,
+          },
+        },
+      },
+    ];
+    // Only count the authenticated creator at creation. Never classify free text,
+    // count companions, or change historical figures when plans are edited.
+    const region = getRegionByCode((initial.regionCode ?? "").trim().toUpperCase());
+    if (!region || owner.role !== "OWNER") {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: writes }));
+      return initial;
+    }
+
+    // A pseudonymous per-region marker deduplicates the same verified account
+    // across trips without storing its raw identity, trip ID or a timestamp.
+    const marker = crypto.createHash("sha256")
+      .update(JSON.stringify(["planner-v1", region.code, owner.userSub])).digest("hex");
+    try {
+      await this.doc.send(new TransactWriteCommand({
         TransactItems: [
-          {
-            Put: {
-              TableName: this.tableName,
-              Item: {
-                PK: `TRIP#${initial.id}`,
-                SK: "META",
-                entityType: "TRIP",
-                revision: initial.revision,
-                data: initial,
-                updatedAt: new Date().toISOString(),
-              },
-              ConditionExpression: "attribute_not_exists(PK)",
-            },
-          },
-          {
-            Put: {
-              TableName: this.tableName,
-              Item: {
-                PK: `TRIP#${initial.id}`,
-                SK: `MEMBER#${owner.userSub}`,
-                GSI1PK: `USER#${owner.userSub}`,
-                GSI1SK: `TRIP#${initial.id}`,
-                entityType: "MEMBER",
-                tripId: initial.id,
-                grant: owner,
-              },
-            },
-          },
+          ...writes,
+          { Put: {
+            TableName: this.tableName,
+            Item: { PK: "PLANNER#" + marker, SK: "ONCE" },
+            ConditionExpression: "attribute_not_exists(PK)",
+          } },
+          { Update: {
+            TableName: this.tableName,
+            Key: { PK: "PLANNERS", SK: region.code },
+            UpdateExpression: "ADD plannerTotal :one",
+            ExpressionAttributeValues: { ":one": 1 },
+          } },
         ],
-      })
-    );
+      }));
+    } catch (err: unknown) {
+      const failure = err as { name?: string; CancellationReasons?: Array<{ Code?: string }> };
+      if (failure.name !== "TransactionCanceledException" ||
+          failure.CancellationReasons?.[writes.length]?.Code !== "ConditionalCheckFailed") {
+        throw err;
+      }
+      // Already counted. Preserve the trip ID reservation and grant conditions.
+      await this.doc.send(new TransactWriteCommand({ TransactItems: writes }));
+    }
     return initial;
   }
 
