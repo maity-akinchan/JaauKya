@@ -1,5 +1,5 @@
 <resources>
-    <color name="launcher_background">#1741B7</color>
+    <color name="launcher_background">#FFF5DE</color>
     <string name="app_name">Jaau Kya?</string>
     <string name="shortcut_new_trip_short">New trip</string>
     <string name="shortcut_new_trip_long">Plan a new trip</string>
