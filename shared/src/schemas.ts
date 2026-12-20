@@ -92,6 +92,8 @@ export const StopSchema = z.object({
   /** Quoted cost for this stop, integer paise (whole group). */
   cost: z.number().int().nonnegative().optional(),
   notes: z.string().max(400).optional(),
+  /** ISO-8601 instant when the traveller checked in at this stop. */
+  checkedInAt: z.string().datetime().optional(),
 });
 export type Stop = z.infer<typeof StopSchema>;
 

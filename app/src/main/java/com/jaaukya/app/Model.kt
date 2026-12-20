@@ -103,6 +103,8 @@ data class Stop(
     val placeId: String? = null,
     val category: String? = null,
     val cost: Long? = null,
+    val notes: String? = null,
+    val checkedInAt: String? = null,
 )
 
 @Serializable

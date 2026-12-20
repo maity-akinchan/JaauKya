@@ -273,6 +273,8 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
         }
     }
 
+    StopCheckInRow(t, aws, update)
+
     // Itinerary
     PlanHeader("Itinerary", "Add stop") { index = -1; edit = "stop" }
     if (plan.itinerary.isEmpty()) {
@@ -597,6 +599,16 @@ private fun EditPrice(t: Trip, index: Int, close: () -> Unit, save: (Plan) -> Un
         }
     }) {
         if (stale) Text("Plan changed · Enter a fresh quote", color = JaauKyaColors.StatusAmber, fontSize = 12.sp)
+        if (quote == null) {
+            Text("Expense type", color = JaauKyaColors.Muted, fontSize = 12.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                quotePresets.forEach { (name, preset) ->
+                    DarkFilterPill(name, label == name, {
+                        label = name; unit = preset.first; item = preset.second
+                    })
+                }
+            }
+        }
         PlanInput("Name", label) { label = it }
         PlanInput("₹ · blank if unknown", amount, keyboard = KeyboardType.Decimal) { amount = it }
         PricePicker(unit, priceUnits) { unit = it }
@@ -612,3 +624,19 @@ private fun EditPrice(t: Trip, index: Int, close: () -> Unit, save: (Plan) -> Un
         }
     }
 }
+
+/** Common trip expenses: name → (default unit, linked item). */
+private val quotePresets = listOf(
+    "Stay" to ("Per room/night" to "Stay"),
+    "Outbound travel" to ("Per person" to "Other"),
+    "Return travel" to ("Per person" to "Return"),
+    "Local transport / cab" to ("Group" to "Other"),
+    "Food" to ("Per person" to "Other"),
+    "Entry tickets" to ("Per person" to "Outing"),
+    "Activities" to ("Per person" to "Outing"),
+    "Fuel & tolls" to ("Group" to "Other"),
+    "Permits / visa" to ("Per person" to "Other"),
+    "Insurance" to ("Per person" to "Other"),
+    "Shopping" to ("Per person" to "Other"),
+    "Emergency buffer" to ("Group" to "Other"),
+)

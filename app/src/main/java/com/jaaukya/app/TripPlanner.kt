@@ -761,3 +761,94 @@ private fun SectionTitle(icon: androidx.compose.ui.graphics.vector.ImageVector, 
         Text(title, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
     }
 }
+
+// ---------- check-in ----------
+
+/** Horizontal chip row to check in at planned stops; optional opt-in auto check-in when near a stop. */
+@Composable
+internal fun StopCheckInRow(trip: Trip, aws: AwsGatewayClient?, onUpdate: (Trip) -> Unit) {
+    val stops = trip.plan.itinerary
+    if (stops.isEmpty()) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var auto by rememberSaveable(trip.id) { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    val latest by rememberUpdatedState(trip)
+
+    fun mark(index: Int, on: Boolean, coords: GeoCoords? = null, automatic: Boolean = false) {
+        val t = latest
+        val stop = t.plan.itinerary.getOrNull(index) ?: return
+        val stamp = if (on) java.time.Instant.now().toString() else null
+        onUpdate(t.withPlan(t.plan.copy(itinerary = t.plan.itinerary.toMutableList().apply { set(index, stop.copy(checkedInAt = stamp)) })))
+        if (on && aws != null) scope.launch {
+            aws.postRichQuickUpdate(
+                tripId = t.id, message = "Reached ${stop.title}", kind = "arrived",
+                coords = coords, checkpointName = stop.title, autoDetected = automatic,
+            )
+        }
+    }
+
+    fun checkNearby() {
+        val manager = context.getSystemService(android.location.LocationManager::class.java) ?: return
+        val granted = listOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            .any { androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!granted) return
+        val provider = listOf(android.location.LocationManager.FUSED_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.GPS_PROVIDER)
+            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: run { note = "Turn on location for auto check-in."; return }
+        runCatching {
+            androidx.core.location.LocationManagerCompat.getCurrentLocation(
+                manager, provider, android.os.CancellationSignal(),
+                androidx.core.content.ContextCompat.getMainExecutor(context),
+            ) { loc ->
+                if (loc == null) return@getCurrentLocation
+                val here = GeoCoords(loc.latitude, loc.longitude)
+                latest.plan.itinerary.forEachIndexed { i, s ->
+                    val lat = s.latitude; val lng = s.longitude
+                    if (s.checkedInAt == null && lat != null && lng != null && distanceMeters(here, GeoCoords(lat, lng)) <= 200.0) {
+                        mark(i, true, here, automatic = true)
+                    }
+                }
+            }
+        }
+    }
+
+    val perm = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { res ->
+        if (res.values.any { it }) { auto = true; checkNearby() } else { auto = false; note = "Location permission declined. Tap stops to check in manually." }
+    }
+    LaunchedEffect(auto, trip.id) {
+        while (auto) { checkNearby(); kotlinx.coroutines.delay(60_000) }
+    }
+
+    val done = stops.count { it.checkedInAt != null }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Check in · $done/${stops.size}", Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+            DarkFilterPill("Auto", auto, {
+                if (auto) auto = false
+                else perm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+            })
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            stops.forEachIndexed { i, s ->
+                val checked = s.checkedInAt != null
+                AssistChip(
+                    onClick = { mark(i, !checked, coordsOf(s)) },
+                    label = { Text("D${s.day} · ${s.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(18.dp), tint = if (checked) JaauKyaColors.StatusGreen else JaauKyaColors.Muted) },
+                )
+            }
+        }
+        if (note.isNotBlank()) Text(note, fontSize = 11.sp, color = JaauKyaColors.StatusAmber)
+    }
+}
+
+private fun coordsOf(s: Stop): GeoCoords? = s.latitude?.let { la -> s.longitude?.let { GeoCoords(la, it) } }
+
+private fun distanceMeters(a: GeoCoords, b: GeoCoords): Double {
+    val r = 6_371_000.0
+    val dLat = Math.toRadians(b.lat - a.lat); val dLng = Math.toRadians(b.lng - a.lng)
+    val h = Math.sin(dLat / 2).let { it * it } + Math.cos(Math.toRadians(a.lat)) * Math.cos(Math.toRadians(b.lat)) * Math.sin(dLng / 2).let { it * it }
+    return 2 * r * Math.asin(Math.min(1.0, Math.sqrt(h)))
+}
