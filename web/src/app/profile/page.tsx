@@ -335,7 +335,7 @@ function ProfilePageContent({
                         {conn.relation}
                       </span>
                       <span className="rounded-full bg-[#EAF4F4] px-2.5 py-0.5 text-[10px] font-bold capitalize text-[#141923]">
-                        {conn.role}
+                        {conn.role === "parent" ? "guardian" : conn.role}
                       </span>
                     </div>
                     {conn.email && (

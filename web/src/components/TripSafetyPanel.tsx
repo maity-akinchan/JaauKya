@@ -399,7 +399,7 @@ export function TripSafetyPanel({ session, trip, memberView, onTripUpdated }: {
         </select>
       </label>
       {next && <div className="mt-2 flex flex-wrap items-center gap-2">
-        {estimate && <span className="rounded-full bg-[#EAF4F4] px-3 py-1.5 text-xs font-bold text-[#141923]">{formatDistance(estimate.distanceMeters)} {estimate.source === "straight-line" ? "straight-line" : "by road"}{estimate.durationSeconds !== undefined && estimate.source === "aws-location" ? ` · about ${formatDuration(estimate.durationSeconds)}` : ""}</span>}
+        {estimate && <span className="rounded-full bg-[#EAF4F4] px-3 py-1.5 text-xs font-bold text-[#141923]">{formatDistance(estimate.distanceMeters)} {estimate.source === "straight-line" ? "straight-line" : "by road"}{estimate.durationSeconds !== undefined && estimate.source !== "straight-line" ? ` · about ${formatDuration(estimate.durationSeconds)}` : ""}</span>}
         <a className="inline-flex items-center gap-1 text-xs font-bold text-[#9F4B19] underline" href={`https://maps.google.com/?q=${next.latitude},${next.longitude}`} target="_blank" rel="noreferrer noopener"><Navigation className="h-3.5 w-3.5" /> Open planned stop in maps</a>
       </div>}
       <p className="mt-2 text-[11px] text-[#6B7280]">Estimates may change with conditions. A shared location is not a safety guarantee.</p>
