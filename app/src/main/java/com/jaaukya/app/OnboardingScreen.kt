@@ -244,7 +244,7 @@ private fun WelcomeStep() {
             contentAlignment = Alignment.Center,
         ) {
             ArchedArt(
-                artRes = R.drawable.trip0,
+                artRes = R.drawable.region_himachal_pradesh,
                 contentDescription = "Indian travel illustration",
                 modifier = Modifier.size(196.dp),
                 borderWidth = 5.dp,

@@ -42,6 +42,7 @@ Both Android (`RegionArtwork.kt`) and Web (`RegionVectorArt`) render built-in fl
      web/public/regions/<slug>.webp
      ```
    - Example: `himachal-pradesh` → `web/public/regions/himachal-pradesh.webp`
+   - Register bundled slugs in the `illustratedRegions` set in `web/src/components/RegionVectorArt.tsx`. Unregistered regions use vectors and skip requests for missing assets.
 
 ---
 

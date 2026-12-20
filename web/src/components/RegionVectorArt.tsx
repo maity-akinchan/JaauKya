@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useState } from "react";
 import type { IndiaRegion } from "@jaaukya/shared";
+
+const illustratedRegions = new Set(["goa", "himachal-pradesh", "rajasthan", "west-bengal", "kerala", "meghalaya"]);
 
 interface RegionVectorArtProps {
   region: IndiaRegion;
   variant?: "circle" | "arch" | "banner";
   className?: string;
   decorative?: boolean;
-  /** Optional explicit image override URL (defaults to checking /regions/<slug>.webp) */
+  /** Optional explicit image override URL (bundled artwork is selected by region) */
   customArtUrl?: string;
 }
 
@@ -139,11 +141,7 @@ export function RegionVectorArt({
   decorative = true,
   customArtUrl,
 }: RegionVectorArtProps) {
-  const [overrideFailed, setOverrideFailed] = useState(false);
-
-  useEffect(() => {
-    setOverrideFailed(false);
-  }, [region.slug, customArtUrl]);
+  const [failedSrc, setFailedSrc] = useState<string>();
 
   const shapeClass =
     variant === "circle"
@@ -152,14 +150,17 @@ export function RegionVectorArt({
         ? "rounded-t-full rounded-b-3xl border-4 border-white shadow-sm aspect-[4/5]"
         : "rounded-[28px] border-2 border-white shadow-sm aspect-[16/9]";
 
-  const overrideSrc = customArtUrl;
+  const overrideSrc = customArtUrl ?? (illustratedRegions.has(region.slug)
+    ? `/regions/${region.slug}.webp`
+    : undefined);
+  const showIllustration = overrideSrc && failedSrc !== overrideSrc;
 
   return (
     <div
       className={`relative overflow-hidden ${shapeClass} ${className}`}
       style={{ backgroundColor: region.visualTheme.skyHex }}
     >
-      <svg
+      {!showIllustration && <svg
         viewBox="0 0 200 200"
         preserveAspectRatio="xMidYMid slice"
         className="block h-full w-full"
@@ -174,16 +175,16 @@ export function RegionVectorArt({
         <ellipse cx="52" cy="46" rx="22" ry="8" fill="#FFFFFF" opacity="0.55" />
         <ellipse cx="68" cy="42" rx="14" ry="7" fill="#FFFFFF" opacity="0.6" />
         <MotifLayer region={region} />
-      </svg>
+      </svg>}
 
-      {overrideSrc && !overrideFailed && (
+      {showIllustration && (
         <img
           src={overrideSrc}
           alt={decorative ? "" : region.name}
           className="absolute inset-0 h-full w-full object-cover"
-          onError={() => {
-            setOverrideFailed(true);
-          }}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailedSrc(overrideSrc)}
         />
       )}
     </div>

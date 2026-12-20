@@ -16,7 +16,6 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
-  Compass,
   MapPin,
   MessageSquare,
   Plus,
@@ -146,8 +145,10 @@ function HomePageContent({
   return (
     <AppShell session={session} profile={profile} onSignOut={signOut}>
 
-      {/* Concise Consumer Hero */}
-      <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs sm:p-7">
+      {/* Trip planning and family review entry points */}
+      <section className="relative isolate overflow-hidden rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs sm:p-7">
+        <img src="/regions/himachal-pradesh.webp" alt="" className="pointer-events-none absolute inset-y-0 right-0 -z-20 h-full w-2/3 object-cover object-center" fetchPriority="high" />
+        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-r from-[#EAF4F4] from-30% via-[#EAF4F4]/95 via-55% to-[#EAF4F4]/25" />
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
@@ -159,11 +160,10 @@ function HomePageContent({
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
-              href="/explore"
+              href={isParent ? "#family-proposals" : "#my-trips"}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
             >
-              <Compass className="h-4 w-4" aria-hidden="true" />
-              Explore India
+              {isParent ? "Review plans" : "My trips"}
             </Link>
             <Link
               href="/profile"
@@ -187,7 +187,7 @@ function HomePageContent({
 
       {/* Role-aware primary section */}
       {isParent ? (
-        <section className="mt-6">
+        <section id="family-proposals" className="mt-6 scroll-mt-4">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-extrabold text-[#141923]">Shared with you</h2>
             <span className="rounded-full bg-[#141923] px-3 py-1 text-xs font-bold text-white">
@@ -255,7 +255,7 @@ function HomePageContent({
           )}
         </section>
       ) : (
-        <section className="mt-6">
+        <section id="my-trips" className="mt-6 scroll-mt-4">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-extrabold text-[#141923]">My Trips</h2>
             <button

@@ -1,6 +1,6 @@
 # Jaau Kya? 🎒🏔️
 
-**Explore all 36 Indian States & UTs. Plan with friends. Share calmly with family.**
+**Plan with friends. Share a clear trip proposal with family.**
 
 **Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 15 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
 
@@ -43,15 +43,17 @@ JaauKya/
 
 ### 1. TypeScript Packages (`shared`, `backend`, `infra`, `web`)
 ```bash
-npm install
+npm ci
 npm run build --workspace=shared
 npm test                          # Runs shared + backend + infra (+ web vitest)
 npm run synth --workspace=infra   # Synthesizes CloudFormation template for ap-south-1
 npm run build --workspace=web     # Builds Next.js Web App
-npm run dev:web                   # Starts Web App at http://localhost:3000 (Guest Preview ready)
+npm run dev:web                   # Starts the web sign-in screen on port 3000
 ```
 
-### 2. Android App (`app/`) — Requires JDK 21
+Cloud features on both clients require deployed API and Cognito configuration. See the configuration section of the deployment guide.
+
+### 2. Android App (`app/`) — Requires JDK 21 and Android SDK 35
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew testDebugUnitTest assembleDebug
 ```
@@ -64,6 +66,8 @@ See [docs/aws-deployment.md](docs/aws-deployment.md) for `cdk deploy`, `SEARCH_A
 ---
 
 ## Documentation
+- [Product Requirements](docs/product-requirements.md)
+- [Architecture PDF](docs/jaaukya-architecture.pdf)
 - [System Design & Architecture](docs/system-design.md)
 - [API Contracts & Authorization Matrix](docs/api-contracts.md)
 - [AWS Deployment Guide (`ap-south-1`)](docs/aws-deployment.md)
