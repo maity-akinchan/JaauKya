@@ -34,10 +34,13 @@ fun ExploreScreen(
     aws: AwsGatewayClient,
     isSignedIn: Boolean,
     onOpenRegion: (IndiaRegion) -> Unit,
+    onUseFeaturedTrip: ((Trip) -> Unit)? = null,
+    onStartCustomTrip: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    val featuredTemplates = remember { SeedRepository.load(context).tripTemplates.take(6) }
 
     var query by rememberSaveable { mutableStateOf("") }
     var activeFilter by rememberSaveable { mutableStateOf("All") }
@@ -267,6 +270,113 @@ fun ExploreScreen(
                         Text("• ${item.title}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Charcoal, modifier = Modifier.padding(top = 4.dp))
                         if (item.snippet.isNotBlank()) {
                             Text(item.snippet, fontSize = 11.sp, color = JaauKyaColors.Muted, maxLines = 2)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Featured Pre-Planned Trips carousel + Build Custom Trip CTA
+        if (featuredTemplates.isNotEmpty() && query.isBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Featured Pre-Planned Trips",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = JaauKyaColors.Charcoal,
+                        )
+                        Text(
+                            text = "Ready-to-customize plans with stays & checks",
+                            fontSize = 12.sp,
+                            color = JaauKyaColors.Muted,
+                        )
+                    }
+                    if (onStartCustomTrip != null) {
+                        CoralPillButton(
+                            text = "Custom",
+                            leadingIcon = Icons.Rounded.Add,
+                            soft = true,
+                            onClick = onStartCustomTrip,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    featuredTemplates.forEach { tpl ->
+                        val reg = regions.firstOrNull { it.code == tpl.regionCode }
+                        Column(
+                            modifier = Modifier
+                                .width(220.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(JaauKyaColors.SurfaceWhite)
+                                .clickable {
+                                    if (onUseFeaturedTrip != null) {
+                                        onUseFeaturedTrip(SeedRepository.createTripFromRegionTemplate(context, tpl.regionCode))
+                                    } else if (reg != null) {
+                                        onOpenRegion(reg)
+                                    }
+                                }
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (reg != null) {
+                                    RegionVectorArt(region = reg, circular = true, borderWidth = 2.dp, modifier = Modifier.size(44.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    StatusPill(
+                                        text = "Featured",
+                                        backgroundColor = JaauKyaColors.PastelCream,
+                                        contentColor = JaauKyaColors.CoralDeep,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = tpl.trip.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = JaauKyaColors.Charcoal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = tpl.tagline,
+                                fontSize = 12.sp,
+                                color = JaauKyaColors.Muted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${tpl.trip.dates} · ${tpl.trip.tasks.size} checks",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = JaauKyaColors.Charcoal,
+                            )
+                            CoralPillButton(
+                                text = if (onUseFeaturedTrip != null) "Use this plan" else "Explore",
+                                soft = true,
+                                onClick = {
+                                    if (onUseFeaturedTrip != null) {
+                                        onUseFeaturedTrip(SeedRepository.createTripFromRegionTemplate(context, tpl.regionCode))
+                                    } else if (reg != null) {
+                                        onOpenRegion(reg)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }

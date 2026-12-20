@@ -17,12 +17,14 @@ import {
   CheckCircle2,
   ClipboardList,
   Flag,
+  Image as ImageIcon,
   MapPin,
   RefreshCw,
   ShieldCheck,
   Users,
 } from "lucide-react";
 import { DestinationEditor } from "@/components/DestinationEditor";
+import { RegionPosterManager } from "@/components/RegionPosterManager";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import type { AuthSession } from "@/lib/auth";
@@ -38,7 +40,7 @@ import {
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
-type AdminTab = "overview" | "moderation" | "users" | "catalog" | "audit";
+type AdminTab = "overview" | "moderation" | "users" | "catalog" | "posters" | "audit";
 
 function AdminPortalInner({
   session,
@@ -251,6 +253,7 @@ function AdminPortalInner({
               },
               { id: "users", label: `Users (${metrics?.totalUsers ?? 0})`, icon: Users },
               { id: "catalog", label: "Destinations", icon: MapPin },
+              { id: "posters", label: "State Posters", icon: ImageIcon },
               { id: "audit", label: "Audit Log", icon: ClipboardList },
             ] as const
           ).map((item) => {
@@ -676,6 +679,7 @@ function AdminPortalInner({
       )}
 
       {tab === "catalog" && <DestinationEditor session={session} onSaved={loadAll} />}
+      {tab === "posters" && <RegionPosterManager session={session} onSaved={loadAll} />}
 
       {/* AUDIT LOG TAB */}
       {tab === "audit" && (

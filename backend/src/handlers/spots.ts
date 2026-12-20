@@ -80,10 +80,28 @@ export function createSpotsHandler(
       // GET /v1/regions
       if (method === "GET" && path === "/v1/regions") {
         const typeFilter = event.queryStringParameters?.type;
-        const regions =
+        const baseRegions =
           typeFilter === "state" || typeFilter === "ut"
             ? INDIA_REGIONS.filter((r) => r.type === typeFilter)
             : INDIA_REGIONS;
+        const posterOverrides = repo.listRegionPosters ? await repo.listRegionPosters() : [];
+        const posterByCode = new Map(posterOverrides.map((p) => [p.regionCode, p]));
+        const regions = await Promise.all(
+          baseRegions.map(async (r) => {
+            const override = posterByCode.get(r.code);
+            if (!override?.posterMediaId) return r;
+            const mediaRec = await repo.getMediaRecord(override.posterMediaId);
+            if (!mediaRec) return r;
+            const customPosterUrl = await mediaStorage.presignGet({
+              objectKey: mediaRec.objectKey,
+            });
+            return {
+              ...r,
+              customPosterMediaId: override.posterMediaId,
+              customPosterUrl,
+            };
+          })
+        );
         return jsonResponse(200, {
           regions,
           templates: PREDEFINED_TRIP_TEMPLATES,

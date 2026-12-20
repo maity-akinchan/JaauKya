@@ -187,7 +187,13 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
       setSession(next);
       await verifyBackendAndProfile(next);
     } catch (err) {
-      setAuthError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.signInFailed));
+      const msg = toConsumerErrorMessage(err, CONSUMER_MESSAGES.signInFailed);
+      if (msg.toLowerCase().includes("verify your email")) {
+        setAuthNotice(msg);
+        setAuthTab("confirm");
+      } else {
+        setAuthError(msg);
+      }
     } finally {
       setAuthBusy(false);
     }
@@ -327,32 +333,48 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
             </div>
           </div>
 
-          <div className="mt-6 flex gap-2 rounded-full bg-[#FAF8F5] p-1">
-            {(requireAdmin
-              ? [{ id: "signin", label: "Admin sign in" }] as const
-              : [
-                { id: "signin", label: "Sign in" },
-                { id: "signup", label: "Create account" },
-                { id: "confirm", label: "Verify code" },
-              ] as const
-            ).map((tab) => (
+          {authTab === "confirm" ? (
+            <div className="mt-6 flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-[#141923]">Verify your email</h2>
               <button
-                key={tab.id}
                 type="button"
                 onClick={() => {
-                  setAuthTab(tab.id);
+                  setAuthTab("signin");
                   setAuthError("");
+                  setAuthNotice("");
                 }}
-                className={`flex-1 rounded-full py-2 text-xs font-bold transition ${
-                  authTab === tab.id
-                    ? "bg-[#141923] text-white"
-                    : "text-[#6B7280] hover:text-[#141923]"
-                }`}
+                className="text-xs font-bold text-[#EE7A44] hover:underline"
               >
-                {tab.label}
+                Back to Sign in
               </button>
-            ))}
-          </div>
+            </div>
+          ) : (
+            <div className="mt-6 flex gap-2 rounded-full bg-[#FAF8F5] p-1">
+              {(requireAdmin
+                ? ([{ id: "signin", label: "Admin sign in" }] as const)
+                : ([
+                    { id: "signin", label: "Sign in" },
+                    { id: "signup", label: "Create account" },
+                  ] as const)
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setAuthTab(tab.id);
+                    setAuthError("");
+                  }}
+                  className={`flex-1 rounded-full py-2 text-xs font-bold transition ${
+                    authTab === tab.id
+                      ? "bg-[#141923] text-white"
+                      : "text-[#6B7280] hover:text-[#141923]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {authNotice && (
             <div className="mt-4 rounded-2xl bg-[#EAF6F0] px-4 py-3 text-xs font-bold text-[#1D7A56]">

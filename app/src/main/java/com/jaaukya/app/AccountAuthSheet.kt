@@ -141,11 +141,23 @@ fun AccountAuthDialog(
                 color = JaauKyaColors.Muted,
             )
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkFilterPill("Sign in", mode == "signin", { mode = "signin"; error = ""; notice = "" })
-                DarkFilterPill("Sign up", mode == "signup", { mode = "signup"; error = ""; notice = "" })
-                if (mode == "confirm") {
-                    DarkFilterPill("Verify", true, {})
+            if (mode == "confirm") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Verify your email", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                    TextButton(
+                        onClick = { mode = "signin"; error = ""; notice = "" },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("Back to Sign in", color = JaauKyaColors.Coral, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkFilterPill("Sign in", mode == "signin", { mode = "signin"; error = ""; notice = "" })
+                    DarkFilterPill("Sign up", mode == "signup", { mode = "signup"; error = ""; notice = "" })
                 }
             }
 

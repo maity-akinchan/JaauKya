@@ -58,6 +58,7 @@ data class TripChatMessage(
     val topic: String,
     val text: String,
     val sentAt: String,
+    val toolPayload: ChatToolPayload? = null,
 )
 
 @Serializable
@@ -111,6 +112,7 @@ private data class AskRequestPayload(
     val question: String,
     val language: String,
     val versionNumber: Int? = null,
+    val resetConversation: Boolean = false,
 )
 
 @Serializable
@@ -185,6 +187,29 @@ private data class AdminUsersEnvelope(val users: List<UserProfile> = emptyList()
 
 @Serializable
 private data class AdminSingleUserEnvelope(val user: UserProfile)
+
+@Serializable
+private data class PostTripChatPayload(
+    val topic: String,
+    val text: String,
+    val toolPayload: ChatToolPayload? = null,
+)
+
+@Serializable
+private data class RegionsEnvelope(val regions: List<IndiaRegion> = emptyList())
+
+@Serializable
+private data class VotePollPayload(val optionId: String)
+
+@Serializable
+private data class SingleMessageEnvelope(val message: TripChatMessage)
+
+@Serializable
+private data class HelpfulThreadResponse(
+    val threadId: String = "",
+    val likeCount: Int = 0,
+    val likedByUser: Boolean = false,
+)
 
 @Serializable
 private data class AdminAuditEnvelope(val audits: List<AdminAuditEntry> = emptyList())
@@ -486,14 +511,22 @@ class AwsGatewayClient(
         json.decodeFromString<TripChatRoom>(tripRequest("$id/messages"))
     }
 
-    suspend fun postTripChat(id: String, topic: String, text: String): Result<List<TripChatMessage>> =
+    suspend fun postTripChat(
+        id: String,
+        topic: String,
+        text: String,
+        toolPayload: ChatToolPayload? = null,
+    ): Result<List<TripChatMessage>> =
         runSafeCall("Couldn’t send your message.") {
-            val body = buildJsonObject {
-                put("topic", topic)
-                put("text", text.trim())
-            }
-            val result = json.decodeFromString<SentChat>(tripRequest("$id/messages", body.toString()))
+            val payload = PostTripChatPayload(topic = topic, text = text.trim(), toolPayload = toolPayload)
+            val result = json.decodeFromString<SentChat>(tripRequest("$id/messages", json.encodeToString(payload)))
             listOfNotNull(result.message, result.answer)
+        }
+
+    suspend fun voteTripPoll(tripId: String, messageId: String, optionId: String): Result<TripChatMessage> =
+        runSafeCall("Couldn’t record your vote right now.") {
+            val raw = tripRequest("$tripId/messages/$messageId/vote", json.encodeToString(VotePollPayload(optionId)))
+            json.decodeFromString<SingleMessageEnvelope>(raw).message
         }
 
     suspend fun changeTripAccess(id: String, member: TripChatMember, add: Boolean): Result<Unit> =
@@ -640,12 +673,16 @@ class AwsGatewayClient(
         question: String,
         language: String = "en-IN",
         versionNumber: Int? = null,
+        resetConversation: Boolean = false,
     ): Result<ConcernAnalysis> = runSafeCall("Unable to check right now, try again later") {
         val token = requireConfiguredToken()
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/trips/${trip.id}/ask")
             .addHeader("Authorization", "Bearer $token")
-            .post(json.encodeToString(AskRequestPayload(question, language, versionNumber)).toRequestBody(jsonMedia))
+            .post(
+                json.encodeToString(AskRequestPayload(question, language, versionNumber, resetConversation))
+                    .toRequestBody(jsonMedia),
+            )
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
@@ -1124,6 +1161,81 @@ class AwsGatewayClient(
                 json.decodeFromString<SingleSpotEnvelope>(body).spot
             }
         }
+
+    suspend fun fetchRegions(): Result<List<IndiaRegion>> =
+        runSafeCall("Unable to fetch regions right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/regions")
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch regions right now, try again later")
+                json.decodeFromString<RegionsEnvelope>(body).regions
+            }
+        }
+
+    suspend fun toggleThreadHelpful(threadId: String): Result<Pair<Int, Boolean>> =
+        runSafeCall("Couldn't update right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/threads/$threadId/helpful")
+                .addHeader("Authorization", "Bearer $token")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't update right now, try again later")
+                val parsed = json.decodeFromString<HelpfulThreadResponse>(body)
+                parsed.likeCount to parsed.likedByUser
+            }
+        }
+
+    suspend fun enrichPlace(
+        name: String,
+        city: String = "",
+        regionCode: String? = null,
+        kind: String = "stay",
+    ): Result<EnrichPlaceResponse> = runSafeCall("Unable to fetch public reviews right now, try again later") {
+        val token = requireConfiguredToken()
+        val payload = EnrichPlaceRequest(
+            name = name.trim(),
+            city = city.trim(),
+            regionCode = regionCode?.takeIf { it.isNotBlank() },
+            kind = kind,
+        )
+        val req = Request.Builder()
+            .url("$apiBaseUrl/v1/places/enrich")
+            .addHeader("Authorization", "Bearer $token")
+            .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+            .build()
+        http.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch public reviews right now, try again later")
+            json.decodeFromString<EnrichPlaceResponse>(body)
+        }
+    }
+
+    suspend fun updateAdminRegionPoster(
+        regionCode: String,
+        posterMediaId: String?,
+        reason: String,
+    ): Result<Boolean> = runSafeCall("Couldn't update state poster right now, try again later") {
+        val token = requireConfiguredToken()
+        val payload = AdminUpdateRegionPosterRequest(posterMediaId = posterMediaId, reason = reason)
+        val req = Request.Builder()
+            .url("$apiBaseUrl/v1/admin/regions/$regionCode/poster")
+            .addHeader("Authorization", "Bearer $token")
+            .put(json.encodeToString(payload).toRequestBody(jsonMedia))
+            .build()
+        http.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't update state poster right now, try again later")
+            true
+        }
+    }
 
     suspend fun fetchAdminAudit(limit: Int = 100): Result<List<AdminAuditEntry>> =
         runSafeCall("Unable to load audit log, try again later") {

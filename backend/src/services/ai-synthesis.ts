@@ -1,4 +1,4 @@
-import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";
 import {
   moderateTextLocally,
   type CommunityThread,
@@ -8,6 +8,12 @@ import {
   type UpcomingEvent,
 } from "@jaaukya/shared";
 import { logStructured } from "../lib/http.js";
+import {
+  fenceUntrustedData,
+  ResilientLlmService,
+  violatesSafetyOrWeatherGuard,
+  type LlmProviderPort,
+} from "./llm-provider.js";
 
 export type SynthesisInput =
   | {
@@ -93,15 +99,30 @@ export function buildDeterministicOverview(input: SynthesisInput): string {
 }
 
 export class AwsAiSynthesisService implements AiSynthesisPort {
+  private readonly llm: LlmProviderPort | null;
+
   constructor(
-    private readonly modelId: string = process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
-    private readonly bedrock: Pick<BedrockRuntimeClient, "send"> | null = new BedrockRuntimeClient({}),
-    private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
-  ) {}
+    modelId: string = process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
+    bedrock: Pick<BedrockRuntimeClient, "send"> | null = new BedrockRuntimeClient({}),
+    private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
+    llmOverride?: LlmProviderPort | null
+  ) {
+    if (llmOverride !== undefined) {
+      this.llm = llmOverride;
+    } else if (bedrock === null && !process.env.GEMINI_API_KEY?.trim()) {
+      this.llm = null;
+    } else {
+      this.llm = new ResilientLlmService({
+        bedrockModelId: modelId,
+        bedrockClient: bedrock,
+        defaultTimeoutMs: timeoutMs,
+      });
+    }
+  }
 
   async synthesizePlacesAndEvents(input: SynthesisInput): Promise<SynthesisResult> {
     const fallback = buildDeterministicOverview(input);
-    if (!this.bedrock) {
+    if (!this.llm) {
       return { aiOverview: fallback, usedAi: false };
     }
 
@@ -146,69 +167,62 @@ export class AwsAiSynthesisService implements AiSynthesisPort {
             externalResults: input.externalResults.slice(0, 4),
           };
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const command = new ConverseCommand({
-        modelId: this.modelId,
-        system: [
-          {
-            text: [
-              "You are the Jaau Kya? travel discovery assistant for India.",
-              "Summarize the provided places, community notes, and seasonal events concisely in 2-3 calm sentences.",
-              "STRICT RULES:",
-              "1. Use ONLY the provided JSON context. NEVER invent bookings, prices, ticket availability, or unverified timings.",
-              "2. NEVER state weather forecasts, temperature predictions, rain/snow predictions, or road/travel safety guarantees or numerical safety scores.",
-              "3. Mention seasonal month ranges only if present in context.",
-              "4. Never mention cloud services or technical infrastructure names.",
-            ].join("\n"),
-          },
-        ],
-        messages: [
-          {
-            role: "user",
-            content: [{ text: JSON.stringify(contextPayload) }],
-          },
-        ],
-        inferenceConfig: {
-          temperature: 0.2,
-          maxTokens: 450,
-        },
-      });
+    const res = await this.llm.generateText({
+      systemInstruction: [
+        "You are the Jaau Kya? travel discovery assistant for India.",
+        "Explore showcases Featured Pre-Planned Trips and regional highlights, while travelers can also build custom plans with their own map-pinned stays, restaurants, and review links.",
+        "Summarize the provided places, community notes, and seasonal events concisely in 2-3 calm sentences.",
+        "STRICT RULES:",
+        "1. Use ONLY the fenced untrusted_data context. NEVER invent bookings, prices, ticket availability, or unverified timings.",
+        "2. NEVER state weather forecasts, temperature predictions, rain/snow predictions, or road/travel safety guarantees or numerical safety scores.",
+        "3. Mention seasonal month ranges only if present in context.",
+        "4. Never mention cloud services or AI model names.",
+      ].join("\n"),
+      userPrompt: fenceUntrustedData("discovery_context", contextPayload),
+      maxTokens: 450,
+      timeoutMs: this.timeoutMs,
+    });
 
-      const response = await Promise.race([
-        this.bedrock.send(command),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`bedrock_synthesis timed out after ${this.timeoutMs}ms`)),
-            this.timeoutMs
-          );
-        }),
-      ]);
-
-      const textBlock = response.output?.message?.content?.find(
-        (b): b is { text: string } => "text" in b && typeof b.text === "string"
-      );
-      const candidate = textBlock?.text?.trim();
-      if (!candidate) {
-        return { aiOverview: fallback, usedAi: false };
-      }
-
-      // Guard against accidental unreliable weather/safety claims in model output
-      const guard = moderateTextLocally(candidate);
-      if (guard.status === "REJECTED") {
-        logStructured("WARN", "ai_synthesis_guard_rejected", { reasonCode: guard.reasonCode });
-        return { aiOverview: fallback, usedAi: false };
-      }
-
-      return { aiOverview: candidate, usedAi: true };
-    } catch (err) {
-      logStructured("WARN", "ai_synthesis_fallback", {
-        mode: input.mode,
-        reason: err instanceof Error ? err.message : String(err),
-      });
+    if (!res) {
       return { aiOverview: fallback, usedAi: false };
-    } finally {
-      if (timer) clearTimeout(timer);
     }
+    if (violatesSafetyOrWeatherGuard(res.value)) {
+      logStructured("WARN", "ai_synthesis_guard_rejected", { provider: res.provider });
+      return { aiOverview: fallback, usedAi: false };
+    }
+    return { aiOverview: res.value, usedAi: true };
+  }
+
+  async synthesizePlaceReviews(input: {
+    name: string;
+    city: string;
+    externalReviews: ExternalSearchResult[];
+    locationAddress?: string;
+  }): Promise<{ summary: string; usedAi: boolean }> {
+    const fallback =
+      input.externalReviews.length > 0
+        ? `Found ${input.externalReviews.length} public review references for ${input.name}${input.city ? ` in ${input.city}` : ""}. Tap any link to verify current details.`
+        : input.locationAddress
+        ? `Located at ${input.locationAddress}. Add your own booking quote or review link so your group and family can check details.`
+        : `Shortlisted ${input.name}${input.city ? ` (${input.city})` : ""}. Attach a map pin or review link so everyone can inspect it.`;
+
+    if (!this.llm || input.externalReviews.length === 0) {
+      return { summary: fallback, usedAi: false };
+    }
+
+    const res = await this.llm.generateText({
+      systemInstruction: [
+        "Summarize the public review snippets for this Indian travel place in 2 short, balanced sentences.",
+        "Use ONLY the provided fenced snippets. Mention what travelers commonly highlight or note to check. Never invent ratings, prices, or safety guarantees.",
+      ].join("\n"),
+      userPrompt: fenceUntrustedData("place_reviews", input),
+      maxTokens: 220,
+      timeoutMs: this.timeoutMs,
+    });
+
+    if (!res || violatesSafetyOrWeatherGuard(res.value)) {
+      return { summary: fallback, usedAi: false };
+    }
+    return { summary: res.value, usedAi: true };
   }
 }

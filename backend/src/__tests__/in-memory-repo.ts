@@ -5,7 +5,9 @@ import {
   type CommunityThread,
   type ContentReport,
   type ContentStatus,
+  type EnrichPlaceResponse,
   type Feedback,
+  type RegionPosterOverride,
   type Spot,
   type SpotCategory,
   type Trip,
@@ -15,6 +17,7 @@ import {
 import {
   findSeededSpot,
   findSeededThread,
+  type ConversationTurn,
   type FullRepositoryPort,
   type MemberGrant,
   type ParentGrant,
@@ -541,6 +544,12 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return clone;
   }
 
+  private readonly messages = new Map<string, TripMessage[]>();
+  private readonly conversations = new Map<string, ConversationTurn[]>();
+  private readonly threadHelpful = new Set<string>();
+  private readonly regionPosters = new Map<string, RegionPosterOverride>();
+  private readonly enrichCache = new Map<string, EnrichPlaceResponse>();
+
   async listAdminAudits(limit = 100): Promise<AdminAuditEntry[]> {
     return this.audits.slice(0, limit).map((a) => structuredClone(a));
   }
@@ -550,5 +559,107 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     const audits = this.audits.slice(offset, offset + limit).map(entry => structuredClone(entry));
     const next = offset + audits.length;
     return { audits, ...(next < this.audits.length ? { nextCursor: Buffer.from(String(next)).toString("base64url") } : {}) };
+  }
+
+  async voteOnMessagePoll(
+    tripId: string,
+    messageId: string,
+    optionId: string,
+    userSub: string
+  ): Promise<TripMessage | null> {
+    const key = `${tripId}#${messageId}`;
+    const msg = this.chatMessages.get(key);
+    if (!msg || !msg.toolPayload || msg.toolPayload.type !== "poll") return null;
+    const updated: TripMessage & { tripId: string } = {
+      ...msg,
+      tripId,
+      toolPayload: {
+        ...msg.toolPayload,
+        options: msg.toolPayload.options.map((opt) =>
+          opt.id !== optionId
+            ? opt
+            : {
+                ...opt,
+                votes: opt.votes.includes(userSub)
+                  ? opt.votes.filter((v) => v !== userSub)
+                  : [...opt.votes, userSub],
+              }
+        ),
+      },
+    };
+    this.chatMessages.set(key, updated);
+    const { tripId: _t, ...clean } = updated;
+    return structuredClone(clean);
+  }
+
+  async getConversationTurns(tripId: string, userSub: string): Promise<ConversationTurn[]> {
+    return structuredClone(this.conversations.get(`${tripId}#${userSub}`) ?? []);
+  }
+
+  async appendConversationTurns(
+    tripId: string,
+    userSub: string,
+    turns: ConversationTurn[]
+  ): Promise<void> {
+    const key = `${tripId}#${userSub}`;
+    const merged = [...(this.conversations.get(key) ?? []), ...turns].slice(-12);
+    this.conversations.set(key, structuredClone(merged));
+  }
+
+  async toggleThreadHelpful(input: {
+    threadId: string;
+    userSub: string;
+    fallbackThread?: CommunityThread;
+  }): Promise<{ thread: CommunityThread; helpful: boolean }> {
+    let thread = this.threads.get(input.threadId);
+    if (!thread && input.fallbackThread) {
+      thread = await this.materializeThread(input.fallbackThread);
+    }
+    if (!thread) throw new Error("THREAD_NOT_FOUND");
+    const key = `${thread.id}#${input.userSub}`;
+    let helpful: boolean;
+    let delta: number;
+    if (this.threadHelpful.has(key)) {
+      this.threadHelpful.delete(key);
+      helpful = false;
+      delta = -1;
+    } else {
+      this.threadHelpful.add(key);
+      helpful = true;
+      delta = 1;
+    }
+    const updated: CommunityThread = {
+      ...thread,
+      likeCount: Math.max(0, (thread.likeCount ?? 0) + delta),
+    };
+    this.threads.set(thread.id, updated);
+    return { thread: structuredClone(updated), helpful };
+  }
+
+  async getRegionPoster(regionCode: string): Promise<RegionPosterOverride | null> {
+    const found = this.regionPosters.get(regionCode);
+    return found ? structuredClone(found) : null;
+  }
+
+  async listRegionPosters(): Promise<RegionPosterOverride[]> {
+    return [...this.regionPosters.values()].map((p) => structuredClone(p));
+  }
+
+  async putRegionPoster(override: RegionPosterOverride): Promise<RegionPosterOverride> {
+    const clone = structuredClone(override);
+    this.regionPosters.set(clone.regionCode, clone);
+    return clone;
+  }
+
+  async getCachedPlaceEnrichment(cacheKey: string): Promise<EnrichPlaceResponse | null> {
+    const found = this.enrichCache.get(cacheKey);
+    return found ? structuredClone(found) : null;
+  }
+
+  async putCachedPlaceEnrichment(
+    cacheKey: string,
+    response: EnrichPlaceResponse
+  ): Promise<void> {
+    this.enrichCache.set(cacheKey, structuredClone(response));
   }
 }

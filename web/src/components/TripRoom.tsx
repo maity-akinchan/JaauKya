@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { CircleConnection } from "@jaaukya/shared";
+import type { ChatToolPayload, CircleConnection } from "@jaaukya/shared";
 import type { AuthSession } from "@/lib/auth";
-import { addTripFriend, removeTripFriend, fetchRegionSpots, askConcern, fetchCircle, tripRoom, type TripMessage } from "@/lib/api";
+import { addTripFriend, removeTripFriend, fetchRegionSpots, askConcern, fetchCircle, tripRoom, voteTripPoll, type TripMessage } from "@/lib/api";
 
 const prompts = {
   Chat: "Write to the group", Place: "Which destination and why?",
@@ -32,6 +32,12 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
   const [busy,setBusy] = useState(false);
   const [offline,setOffline] = useState(false);
   const [open,setOpen] = useState(false);
+  const [activeTool, setActiveTool] = useState<"" | "poll" | "stay" | "route">("");
+  const [toolTitle, setToolTitle] = useState("");
+  const [toolDetail, setToolDetail] = useState("");
+  const [toolIsBackup, setToolIsBackup] = useState(false);
+  const [pollOpt1, setPollOpt1] = useState("");
+  const [pollOpt2, setPollOpt2] = useState("");
   useEffect(()=>{
     if (!open) return;
     let stopped = false;
@@ -63,24 +69,33 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
     return ()=>{ stopped=true; clearTimeout(timer); };
   },[open,id,session]);
 
-  async function send() {
-    const text = draft.trim();
+  async function send(toolPayload?: ChatToolPayload, overrideText?: string) {
+    const text = (overrideText ?? draft).trim();
     if (busy || !text) return;
     setBusy(true);
     setNotice("");
     try {
-      if (topic==="Private") {
+      if (topic==="Private" && !toolPayload) {
         const result = await askConcern(session,id,text,"en-IN");
         setAnswer(result.answerSummary);
       } else {
-        const {message,answer:reply} = await tripRoom(session,id,{topic,text});
+        const {message,answer:reply} = await tripRoom(session,id,{topic: toolPayload ? "Chat" : topic, text, toolPayload});
         if (message?.moderationStatus === "pending") {
           setNotice("Your message is saved and awaiting moderation before it can be shared.");
         } else if (message) setMessages(old=>[...old.filter(m=>m.id!==message.id && m.id!==reply?.id),message,...(reply?[reply]:[])].slice(-300));
       }
-      setDraft("");
+      if (!toolPayload) setDraft("");
     } catch { setNotice("Couldn’t send. Your draft is still here."); }
     finally { setBusy(false); }
+  }
+
+  async function handleVote(messageId: string, optionId: string) {
+    try {
+      const updated = await voteTripPoll(session, id, messageId, optionId);
+      setMessages((old) => old.map((m) => (m.id === updated.id ? updated : m)));
+    } catch {
+      setNotice("Couldn’t record your vote right now.");
+    }
   }
   return <details className="mt-5 rounded-3xl bg-white p-5" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-bold">Trip chat and planning</summary>
@@ -125,15 +140,147 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
     <ol className="max-h-72 space-y-2 overflow-y-auto">
       {messages.slice().reverse().map(m=><li key={m.id} className="rounded-2xl bg-[#FAF8F5] p-3 text-sm">
         <strong>{m.topic==="Assistant" ? "SafarSaathi · AI reply" : m.author+" · "+(m.topic==="SafarSaathi"?"Asked the guide":m.topic)}</strong>
-        <p className="break-words whitespace-pre-wrap">{m.text}</p>
+        {m.toolPayload ? (
+          <div className="mt-1.5 space-y-2 rounded-xl bg-white p-3">
+            <span className="inline-block rounded-full bg-[#EAF4F4] px-2.5 py-0.5 text-[11px] font-bold text-[#141923]">
+              {m.toolPayload.type === "poll"
+                ? "Group Poll"
+                : m.toolPayload.type === "stay_proposal"
+                  ? m.toolPayload.role === "backup" ? "Plan B Stay" : "Stay Proposal"
+                  : m.toolPayload.type === "route_proposal"
+                    ? m.toolPayload.role === "backup" ? "Backup Route" : "Route Proposal"
+                    : "Planning Card"}
+            </span>
+            <p className="font-bold text-[#141923]">
+              {m.toolPayload.type === "poll"
+                ? m.toolPayload.question
+                : m.toolPayload.type === "stay_proposal"
+                  ? m.toolPayload.name
+                  : m.toolPayload.type === "route_proposal"
+                    ? m.toolPayload.summary
+                    : m.text}
+            </p>
+            {(m.toolPayload.type === "stay_proposal" || m.toolPayload.type === "route_proposal") && m.toolPayload.notes && (
+              <p className="text-xs text-[#6B7280]">{m.toolPayload.notes}</p>
+            )}
+            {m.toolPayload.type === "poll" && m.toolPayload.options && (
+              <div className="space-y-1.5">
+                {m.toolPayload.options.map((opt) => {
+                  const voted = opt.votes.includes(session.sub);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => void handleVote(m.id, opt.id)}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold ${
+                        voted ? "bg-[#FCE0CE] text-[#B85C14]" : "bg-[#FAF8F5] text-[#141923]"
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span>{opt.votes.length} vote{opt.votes.length === 1 ? "" : "s"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="break-words whitespace-pre-wrap">{m.text}</p>
+        )}
       </li>)}
     </ol>
     <div className="my-3 flex flex-wrap gap-2">
+      {(["poll", "stay", "route"] as const).map((tool) => (
+        <button
+          key={tool}
+          type="button"
+          onClick={() => setActiveTool((cur) => (cur === tool ? "" : tool))}
+          className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+            activeTool === tool ? "bg-[#EE7A44] text-white" : "bg-[#FFF4EA] text-[#B85C14]"
+          }`}
+        >
+          {tool === "poll" ? "+ Poll" : tool === "stay" ? "+ Stay / Plan B" : "+ Route / Plan B"}
+        </button>
+      ))}
       {(Object.keys(prompts) as (keyof typeof prompts)[]).map(key=>
         <button key={key} aria-pressed={topic===key} disabled={busy}
-          onClick={()=>{if ((key==="Private") !== (topic==="Private") && draft) { setNotice("Send or clear your draft before switching between private and group chat."); return; } setNotice("");setTopic(key);setPlaces([]);setAnswer("");}}
+          onClick={()=>{if ((key==="Private") !== (topic==="Private") && draft) { setNotice("Send or clear your draft before switching between private and group chat."); return; } setNotice("");setTopic(key);setPlaces([]);setAnswer("");setActiveTool("");}}
           className="rounded-full border px-3 py-2 text-xs aria-pressed:bg-[#141923] aria-pressed:text-white">{key==="Private"?"SafarSaathi · Private":key==="SafarSaathi"?"SafarSaathi · Group":key}</button>)}
     </div>
+    {activeTool && (
+      <div className="my-3 space-y-2 rounded-2xl bg-[#FAF8F5] p-3 text-sm">
+        <p className="text-xs font-extrabold text-[#141923]">
+          {activeTool === "poll" ? "Create live poll" : activeTool === "stay" ? "Propose a stay" : "Propose a route"}
+        </p>
+        <input
+          type="text"
+          value={toolTitle}
+          onChange={(e) => setToolTitle(e.target.value)}
+          placeholder={activeTool === "poll" ? "Poll question" : activeTool === "stay" ? "Hotel or homestay name" : "Bus / train / route name"}
+          className="w-full rounded-xl border bg-white px-3 py-2 text-sm"
+        />
+        {activeTool === "poll" ? (
+          <div className="grid grid-cols-2 gap-2">
+            <input type="text" value={pollOpt1} onChange={(e) => setPollOpt1(e.target.value)} placeholder="Option 1" className="rounded-xl border bg-white px-3 py-2 text-sm" />
+            <input type="text" value={pollOpt2} onChange={(e) => setPollOpt2(e.target.value)} placeholder="Option 2" className="rounded-xl border bg-white px-3 py-2 text-sm" />
+          </div>
+        ) : (
+          <>
+            <input type="text" value={toolDetail} onChange={(e) => setToolDetail(e.target.value)} placeholder="Short note (timing or quote)" className="w-full rounded-xl border bg-white px-3 py-2 text-sm" />
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input type="checkbox" checked={toolIsBackup} onChange={(e) => setToolIsBackup(e.target.checked)} />
+              Mark as Plan B backup
+            </label>
+          </>
+        )}
+        <button
+          type="button"
+          disabled={busy || !toolTitle.trim()}
+          onClick={() => {
+            const title = toolTitle.trim();
+            const payload: ChatToolPayload | null =
+              activeTool === "poll"
+                ? pollOpt1.trim() && pollOpt2.trim()
+                  ? {
+                      type: "poll",
+                      question: title,
+                      kind: "general",
+                      options: [
+                        { id: "opt-1", label: pollOpt1.trim(), votes: [] },
+                        { id: "opt-2", label: pollOpt2.trim(), votes: [] },
+                      ],
+                    }
+                  : null
+                : activeTool === "stay"
+                  ? {
+                      type: "stay_proposal",
+                      role: toolIsBackup ? "backup" : "primary",
+                      name: title,
+                      city: "",
+                      amountPaise: null,
+                      mapUrl: "",
+                      reviewUrl: "",
+                      notes: toolDetail.trim(),
+                    }
+                  : {
+                      type: "route_proposal",
+                      role: toolIsBackup ? "backup" : "primary",
+                      mode: "Bus",
+                      summary: title,
+                      departure: "",
+                      amountPaise: null,
+                      notes: toolDetail.trim(),
+                    };
+            if (!payload) return;
+            void send(payload, title);
+            setToolTitle(""); setToolDetail(""); setPollOpt1(""); setPollOpt2(""); setToolIsBackup(false); setActiveTool("");
+          }}
+          className="rounded-full bg-[#EE7A44] px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-50"
+        >
+          Post to group
+        </button>
+      </div>
+    )}
     {topic==="Budget" && <fieldset className="my-3 grid grid-cols-2 gap-2 text-sm">
       <legend>Split an estimate</legend>
       <label>Total in rupees<input className="w-full rounded-lg border p-2" inputMode="numeric" value={total} onChange={e=>setTotal(e.target.value.replace(/[^0-9]/g,"").slice(0,8))}/></label>
@@ -166,7 +313,7 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
     <textarea aria-label={prompts[topic]} className="w-full rounded-xl border p-3" maxLength={600}
       value={draft} disabled={busy} placeholder={prompts[topic]} onChange={e=>setDraft(e.target.value)}/>
     <button className="rounded-full bg-[#141923] px-4 py-2 text-sm text-white disabled:opacity-50"
-      disabled={busy || !draft.trim()} onClick={send}>{topic==="Private"?"Ask privately":topic==="SafarSaathi"?"Ask in group":"Send to group"}</button>
+      disabled={busy || !draft.trim()} onClick={() => void send()}>{topic==="Private"?"Ask privately":topic==="SafarSaathi"?"Ask in group":"Send to group"}</button>
     {answer && <p className="mt-3 rounded-xl bg-[#FFF4EA] p-3" role="status">{answer}</p>}
     {notice && <p role="status">{notice}</p>}
   </details>;

@@ -102,7 +102,8 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
             "Open" -> JaauKyaColors.PastelSky to JaauKyaColors.Charcoal
             else -> JaauKyaColors.PastelBlush to JaauKyaColors.StatusAmber
         }
-        Panel(onClick = { activeId = task.id }) {
+        val isExpanded = activeId == task.id
+        Panel(onClick = { activeId = if (isExpanded) null else task.id }) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -139,7 +140,7 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
                             contentColor = badgeFg,
                         )
                     }
-                    task.answer?.takeIf { status == "Answered" && it.text.isNotBlank() }?.let { answer ->
+                    task.answer?.takeIf { status == "Answered" && it.text.isNotBlank() && !isExpanded }?.let { answer ->
                         Text(
                             text = answer.text,
                             fontSize = 12.sp,
@@ -149,7 +150,18 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
                         )
                     }
                 }
-                Icon(Icons.Rounded.ChevronRight, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(20.dp))
+                Icon(
+                    if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    null,
+                    tint = JaauKyaColors.Muted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (isExpanded) {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = JaauKyaColors.Canvas)
+                Spacer(Modifier.height(10.dp))
+                InlineCheckAnswerEditor(t = t, task = task, update = update, onDone = { activeId = null })
             }
         }
     }
@@ -159,9 +171,6 @@ fun Checks(t: Trip, update: (Trip) -> Unit) {
             update(t.copy(tasks = t.tasks + task))
             adding = false
         }
-    }
-    t.tasks.find { it.id == activeId }?.let { task ->
-        CheckDetails(t, task, update, close = { activeId = null })
     }
 }
 
@@ -218,7 +227,7 @@ private fun CheckQuestionEditor(task: Task?, close: () -> Unit, save: (Task) -> 
 }
 
 @Composable
-private fun CheckDetails(t: Trip, task: Task, update: (Trip) -> Unit, close: () -> Unit) {
+private fun InlineCheckAnswerEditor(t: Trip, task: Task, update: (Trip) -> Unit, onDone: () -> Unit) {
     var editing by rememberSaveable(task.id) { mutableStateOf(false) }
     var response by rememberSaveable(task.id) { mutableStateOf("") }
     var source by rememberSaveable(task.id) { mutableStateOf("") }
@@ -232,33 +241,15 @@ private fun CheckDetails(t: Trip, task: Task, update: (Trip) -> Unit, close: () 
             update(t.copy(tasks = t.tasks.map { if (it.id == changed.id) changed else it }))
             editing = false
         }
-        return
     }
 
-    Editor(task.question, close, {
-        error = response.isBlank() && result != "Couldn't confirm"
-        badDate = expiry.isNotBlank() && runCatching { LocalDate.parse(expiry.trim()) }.isFailure
-        if (!error && !badDate) {
-            update(t.answer(task, response.trim(), source.trim(), result = result, expiry = expiry.trim()))
-            close()
-        }
-    }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusPill(
-                text = t.status(task),
-                backgroundColor = JaauKyaColors.PastelSky,
-                contentColor = JaauKyaColors.Charcoal,
-            )
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { editing = true }) { Text("Edit", color = JaauKyaColors.Coral) }
-        }
-
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         task.answers.asReversed().forEach { answer ->
             Surface(color = JaauKyaColors.Canvas, shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(answer.text.ifBlank { answer.result }, color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Medium)
+                    Text(answer.text.ifBlank { answer.result }, color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     val details = listOf(answer.owner, answer.source, answer.date).filter { it.isNotBlank() }
-                    Text(details.joinToString(" · "), color = JaauKyaColors.Muted, fontSize = 12.sp)
+                    Text(details.joinToString(" · "), color = JaauKyaColors.Muted, fontSize = 11.sp)
                 }
             }
         }
@@ -284,6 +275,24 @@ private fun CheckDetails(t: Trip, task: Task, update: (Trip) -> Unit, close: () 
             supportingText = if (badDate) ({ Text("Use YYYY-MM-DD") }) else null,
             singleLine = true,
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { editing = true }) { Text("Edit question", color = JaauKyaColors.Muted) }
+            CoralPillButton(
+                text = "Save answer",
+                onClick = {
+                    error = response.isBlank() && result != "Couldn't confirm"
+                    badDate = expiry.isNotBlank() && runCatching { LocalDate.parse(expiry.trim()) }.isFailure
+                    if (!error && !badDate) {
+                        update(t.answer(task, response.trim(), source.trim(), result = result, expiry = expiry.trim()))
+                        onDone()
+                    }
+                },
+            )
+        }
     }
 }
 

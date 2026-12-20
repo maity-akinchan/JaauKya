@@ -1,5 +1,9 @@
 package com.jaaukya.app
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -15,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +35,7 @@ fun AdminPortalScreen(
     session: AwsSession,
     regions: List<IndiaRegion>,
     onSessionExpired: () -> Unit,
+    onRefreshRegions: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!session.isAdmin) {
@@ -44,9 +50,12 @@ fun AdminPortalScreen(
         return
     }
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 Overview, 1 Moderation, 2 Users, 3 Curate, 4 Audit
+    var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 Overview, 1 Moderation, 2 Users, 3 Curate, 4 Posters, 5 Audit
     var loading by remember { mutableStateOf(true) }
+    var posterRegionCode by rememberSaveable { mutableStateOf(regions.firstOrNull()?.code ?: "IN-HP") }
+    var posterBusy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var reason by rememberSaveable { mutableStateOf("") }
@@ -155,6 +164,7 @@ fun AdminPortalScreen(
                     "Moderation (${overview?.metrics?.openReports ?: 0})",
                     "Users (${overview?.metrics?.totalUsers ?: users.size})",
                     "Curate",
+                    "Posters",
                     "Audit",
                 )
                 tabs.forEachIndexed { index, label ->
@@ -538,6 +548,138 @@ fun AdminPortalScreen(
             }
 
             4 -> {
+                val selectedRegion = regions.firstOrNull { it.code == posterRegionCode } ?: regions.firstOrNull()
+                val posterPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+                    if (uri != null && selectedRegion != null) {
+                        posterBusy = true
+                        error = ""
+                        notice = ""
+                        scope.launch {
+                            PhotoPersistenceHelper.copyPickedUri(context, uri)
+                                .onSuccess { (_, bytes) ->
+                                    val presigned = aws.presignMedia(
+                                        scope = "region",
+                                        targetId = selectedRegion.code,
+                                        contentType = "image/jpeg",
+                                        fileSizeBytes = bytes.size,
+                                        fileName = "${selectedRegion.slug}.jpg",
+                                    ).getOrElse { err ->
+                                        error = err.message ?: "Unable to prepare poster upload"
+                                        posterBusy = false
+                                        return@launch
+                                    }
+                                    aws.uploadPhotoBytes(presigned.uploadUrl, "image/jpeg", bytes)
+                                        .onFailure { err ->
+                                            error = err.message ?: "Unable to upload poster"
+                                            posterBusy = false
+                                            return@launch
+                                        }
+                                    aws.updateAdminRegionPoster(
+                                        regionCode = selectedRegion.code,
+                                        posterMediaId = presigned.mediaId,
+                                        reason = effectiveReason("Updated custom poster art for ${selectedRegion.name}"),
+                                    ).onSuccess {
+                                        notice = "Updated poster art for ${selectedRegion.name}."
+                                        onRefreshRegions?.invoke()
+                                        refreshAll()
+                                    }.onFailure { err ->
+                                        error = err.message ?: "Couldn't save poster art"
+                                    }
+                                }
+                                .onFailure { err -> error = err.message ?: "Unable to read selected image" }
+                            posterBusy = false
+                        }
+                    }
+                }
+                Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                    Text(
+                        "State & UT Poster Art (All ${regions.size})",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = JaauKyaColors.Charcoal,
+                    )
+                    Text(
+                        "Configure custom cover artwork for any Indian state or union territory.",
+                        fontSize = 12.sp,
+                        color = JaauKyaColors.Muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        regions.forEach { reg ->
+                            DarkFilterPill(
+                                label = reg.name,
+                                selected = posterRegionCode == reg.code,
+                                onClick = { posterRegionCode = reg.code },
+                            )
+                        }
+                    }
+                    if (selectedRegion != null) {
+                        Spacer(Modifier.height(12.dp))
+                        RegionVectorArt(
+                            region = selectedRegion,
+                            circular = false,
+                            cornerRadius = 20.dp,
+                            borderWidth = 0.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "${selectedRegion.name} (${selectedRegion.code}) · ${if (selectedRegion.customPosterUrl != null) "Custom poster active" else "Default artwork"}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = JaauKyaColors.Charcoal,
+                        )
+                        if (posterBusy) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CoralPillButton(
+                                text = "Upload custom poster",
+                                leadingIcon = Icons.Rounded.PhotoLibrary,
+                                onClick = {
+                                    if (!posterBusy) {
+                                        posterPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selectedRegion.customPosterUrl != null) {
+                                CoralPillButton(
+                                    text = "Reset",
+                                    soft = true,
+                                    onClick = {
+                                        if (posterBusy) return@CoralPillButton
+                                        posterBusy = true
+                                        scope.launch {
+                                            aws.updateAdminRegionPoster(
+                                                regionCode = selectedRegion.code,
+                                                posterMediaId = null,
+                                                reason = effectiveReason("Reset poster art for ${selectedRegion.name} to default"),
+                                            ).onSuccess {
+                                                notice = "Reset ${selectedRegion.name} poster to default artwork."
+                                                onRefreshRegions?.invoke()
+                                                refreshAll()
+                                            }.onFailure { err -> error = err.message ?: "Couldn't reset poster" }
+                                            posterBusy = false
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            5 -> {
                 Panel(containerColor = JaauKyaColors.SurfaceWhite) {
                     Text(
                         "Immutable Audit Log (${audits.size})",

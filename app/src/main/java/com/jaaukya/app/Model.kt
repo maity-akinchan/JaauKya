@@ -50,6 +50,13 @@ data class SuggestedChangePreview(
 )
 
 @Serializable
+data class BackupOptionHighlight(
+    val label: String,
+    val detail: String,
+    val reviewNote: String? = null,
+)
+
+@Serializable
 data class ConcernAnalysis(
     val language: String = "en-IN",
     val groundingStatus: String = "UNCONFIRMED",
@@ -57,6 +64,8 @@ data class ConcernAnalysis(
     val citations: List<ConcernCitation> = emptyList(),
     val suggestedChecklistTask: SuggestedChecklistTask? = null,
     val suggestedChangePreview: SuggestedChangePreview? = null,
+    val backupOptionHighlight: BackupOptionHighlight? = null,
+    val followUpPrompts: List<String> = emptyList(),
     val modelSource: String = "deterministic-fallback",
 )
 
@@ -64,7 +73,28 @@ data class ConcernAnalysis(
 data class Member(val name: String, val going: Boolean = true, val consent: Boolean = false)
 
 @Serializable
-data class Stop(val day: Int, val time: String, val title: String)
+data class PlaceAttachment(
+    val id: String = newId(),
+    val name: String,
+    val kind: String = "stay",
+    val isBackup: Boolean = false,
+    val address: String = "",
+    val mapUrl: String = "",
+    val reviewUrl: String = "",
+    val notes: String = "",
+    val reviewSummary: String? = null,
+    val reviewSourceUrl: String? = null,
+)
+
+@Serializable
+data class Stop(
+    val day: Int,
+    val time: String,
+    val title: String,
+    val mapUrl: String? = null,
+    val reviewUrl: String? = null,
+    val category: String? = null,
+)
 
 @Serializable
 data class Price(
@@ -82,12 +112,15 @@ data class Price(
 data class Plan(
     val name: String = "Option A",
     val stay: String = "",
+    val backupStay: String = "",
     val rooms: Int = 1,
     val nights: Int = 1,
     val bus: String = "",
+    val backupRoute: String = "",
     val departure: String = "",
     val outing: String = "",
     val backup: String = "",
+    val places: List<PlaceAttachment> = emptyList(),
     val itinerary: List<Stop> = emptyList(),
     val prices: List<Price> = emptyList(),
     val end: String = "",

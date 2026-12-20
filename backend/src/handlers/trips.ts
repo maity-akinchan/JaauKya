@@ -5,6 +5,7 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda
 import {
   answerTask,
   calculateCost,
+  ChatToolPayloadSchema,
   matchConcernLocally,
   chooseOption,
   computeDiff,
@@ -139,6 +140,19 @@ export function createTripsHandler(
         throw new HttpError(403, "NOT_A_MEMBER", "You do not have traveler access to this trip.");
       }
 
+      if (path.endsWith("/vote") && method === "POST") {
+        const messageId = event.pathParameters?.messageId;
+        if (!messageId || !repo.voteOnMessagePoll) {
+          throw new HttpError(400, "INVALID_VOTE", "Poll vote is unavailable.");
+        }
+        const voteBody = parseJsonBody(event, z.object({ optionId: z.string().min(1).max(40) }).strict());
+        const updated = await repo.voteOnMessagePoll(tripId, messageId, voteBody.optionId, auth.sub);
+        if (!updated) {
+          throw new HttpError(404, "POLL_NOT_FOUND", "Poll message not found.");
+        }
+        return jsonResponse(200, { message: updated });
+      }
+
       if (path.endsWith("/messages")) {
         if (!repo.recentMessages || !repo.postMessage) throw new HttpError(503, "UNAVAILABLE", "Chat unavailable.");
         if (method === "GET") {
@@ -154,6 +168,7 @@ export function createTripsHandler(
         const body = parseJsonBody(event, z.object({
           topic: z.enum(["Chat", "Place", "Dates", "Budget", "Stay", "Travel", "Food", "Booking", "SafarSaathi"]),
           text: z.string().trim().min(1).max(600),
+          toolPayload: ChatToolPayloadSchema.optional(),
         }).strict());
         let moderationStatus: "active" | "pending" = "active";
         try {

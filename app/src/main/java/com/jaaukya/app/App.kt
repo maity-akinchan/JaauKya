@@ -50,7 +50,7 @@ fun JaauKya(
     val aws = remember(gatewayOverride) { gatewayOverride ?: AwsGatewayClient(context) }
     val scope = rememberCoroutineScope()
 
-    val regions = remember { SeedRepository.regions(context) }
+    var regions by remember { mutableStateOf(SeedRepository.regions(context)) }
 
     var awsSession by remember { mutableStateOf(aws.currentSession()) }
     var profile by remember { mutableStateOf<UserProfile?>(null) }
@@ -123,6 +123,9 @@ fun JaauKya(
             profile = remoteProfile
             val circleRes = aws.fetchCircle()
             circleRes.onSuccess { circle = it }
+            aws.fetchRegions().onSuccess { remoteRegs ->
+                if (remoteRegs.isNotEmpty()) regions = remoteRegs
+            }
 
             val isParentOnly = remoteProfile.isParent && !active.isAdmin
             if (isParentOnly) {
@@ -459,7 +462,7 @@ fun JaauKya(
                                                         .padding(bottom = 28.dp),
                                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                                 ) {
-                                                    PlanScreen(currentTrip, ::updateTrip)
+                                                    PlanScreen(currentTrip, ::updateTrip, aws = aws)
                                                 }
                                                 2 -> Column(
                                                     modifier = Modifier
@@ -481,6 +484,7 @@ fun JaauKya(
                                                             editingTrip = false
                                                             goHome()
                                                         },
+                                                        onApplyPlan = ::updateTrip,
                                                     )
                                                 }
                                                 3 -> Column(
@@ -562,6 +566,8 @@ fun JaauKya(
                                         aws = aws,
                                         isSignedIn = true,
                                         onOpenRegion = { reg -> selectedRegionCode = reg.code },
+                                        onUseFeaturedTrip = if (isParentOnly) null else ({ cloned -> createNewTrip(cloned, openTab = 1) }),
+                                        onStartCustomTrip = if (isParentOnly) null else ({ editingTrip = true }),
                                     )
                                     2 -> CommunityHubScreen(
                                         regions = regions,
@@ -578,6 +584,13 @@ fun JaauKya(
                                             session = activeSession,
                                             regions = regions,
                                             onSessionExpired = { handleSignOut("Please sign in to continue.") },
+                                            onRefreshRegions = {
+                                                scope.launch {
+                                                    aws.fetchRegions().onSuccess { remoteRegs ->
+                                                        if (remoteRegs.isNotEmpty()) regions = remoteRegs
+                                                    }
+                                                }
+                                            },
                                         )
                                     } else {
                                         ProfileScreen(
