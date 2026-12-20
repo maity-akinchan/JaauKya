@@ -326,6 +326,7 @@ class AwsGatewayClient(
         try {
             Result.success(block())
         } catch (e: ConsumerApiException) {
+            android.util.Log.e("AwsGatewayClient", "API error (${e.statusCode}/${e.errorCode}): $fallback", e)
             Result.failure(
                 ConsumerApiException(
                     message = mapNetworkError(e, fallback),
@@ -334,6 +335,7 @@ class AwsGatewayClient(
                 )
             )
         } catch (t: Throwable) {
+            android.util.Log.e("AwsGatewayClient", "Unexpected error: $fallback", t)
             Result.failure(ConsumerApiException(mapNetworkError(t, fallback)))
         }
     }
