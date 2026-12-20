@@ -174,6 +174,15 @@ fun AuthGateScreen(
                         }
                     }
 
+                    if (mode == "signin") {
+                        Image(
+                            painter = painterResource(R.drawable.welcome_winter),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(20.dp)),
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DarkFilterPill(
                             label = "Sign in",

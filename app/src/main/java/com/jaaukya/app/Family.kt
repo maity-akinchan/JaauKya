@@ -107,12 +107,7 @@ fun Family(
     // Hero Show My Family Card
     Panel(containerColor = JaauKyaColors.PastelSky) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            ArchedArt(
-                artRes = art(t.art),
-                contentDescription = t.destination,
-                modifier = Modifier.size(84.dp),
-                borderWidth = 3.dp,
-            )
+            FamilyDestinationArt(t, Modifier.size(84.dp))
             Column(Modifier.weight(1f)) {
                 Text("Show my family", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = JaauKyaColors.Charcoal)
                 Text(
@@ -326,6 +321,19 @@ fun Family(
 }
 
 @Composable
+private fun FamilyDestinationArt(trip: Trip, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val region = remember(context, trip.regionCode) {
+        trip.regionCode?.let { SeedRepository.getRegionByCode(context, it) }
+    }
+    if (region == null) {
+        ArchedArt(art(trip.art), trip.destination, modifier, borderWidth = 3.dp)
+    } else {
+        RegionVectorArt(region, modifier, borderWidth = 3.dp)
+    }
+}
+
+@Composable
 private fun FamilyField(label: String, value: String, change: (String) -> Unit) {
     OutlinedTextField(
         value = value,
@@ -450,7 +458,7 @@ private fun FamilySwipeDeckDialog(
                     when (page) {
                         0 -> {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                ArchedArt(art(trip.art), trip.destination, Modifier.size(168.dp))
+                                FamilyDestinationArt(trip, Modifier.size(168.dp))
                                 Spacer(Modifier.height(16.dp))
                                 StatusPill("Why we want to go", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
                                 Spacer(Modifier.height(10.dp))

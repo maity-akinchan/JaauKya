@@ -57,8 +57,12 @@ fun RegionVectorArt(
     val overrideName = remember(region.slug) {
         "region_" + region.slug.replace('-', '_')
     }
-    val overrideResId = remember(overrideName) {
-        context.resources.getIdentifier(overrideName, "drawable", context.packageName)
+    val overrideResId = remember(context, overrideName, circular) {
+        val thumbnail = if (circular) {
+            context.resources.getIdentifier("${overrideName}_thumb", "drawable", context.packageName)
+        } else 0
+        thumbnail.takeIf { it != 0 }
+            ?: context.resources.getIdentifier(overrideName, "drawable", context.packageName)
     }
 
     val shape = if (circular) CircleShape else RoundedCornerShape(cornerRadius)

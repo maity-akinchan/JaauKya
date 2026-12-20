@@ -3,7 +3,44 @@
 import React, { useState } from "react";
 import type { IndiaRegion } from "@jaaukya/shared";
 
-const illustratedRegions = new Set(["goa", "himachal-pradesh", "rajasthan", "west-bengal", "kerala", "meghalaya"]);
+const illustratedRegions = new Set([
+  "andhra-pradesh",
+  "arunachal-pradesh",
+  "assam",
+  "bihar",
+  "chhattisgarh",
+  "goa",
+  "gujarat",
+  "haryana",
+  "himachal-pradesh",
+  "jharkhand",
+  "karnataka",
+  "kerala",
+  "madhya-pradesh",
+  "maharashtra",
+  "manipur",
+  "meghalaya",
+  "mizoram",
+  "nagaland",
+  "odisha",
+  "punjab",
+  "rajasthan",
+  "sikkim",
+  "tamil-nadu",
+  "telangana",
+  "tripura",
+  "uttar-pradesh",
+  "uttarakhand",
+  "west-bengal",
+  "andaman-and-nicobar-islands",
+  "chandigarh",
+  "dadra-and-nagar-haveli-and-daman-and-diu",
+  "delhi",
+  "jammu-and-kashmir",
+  "ladakh",
+  "lakshadweep",
+  "puducherry",
+]);
 
 interface RegionVectorArtProps {
   region: IndiaRegion;
@@ -154,6 +191,9 @@ export function RegionVectorArt({
     ? `/regions/${region.slug}.webp`
     : undefined);
   const showIllustration = overrideSrc && failedSrc !== overrideSrc;
+  const thumbnail = !customArtUrl && overrideSrc && variant === "circle"
+    ? `/regions/${region.slug}-thumb.webp`
+    : undefined;
 
   return (
     <div
@@ -180,6 +220,8 @@ export function RegionVectorArt({
       {showIllustration && (
         <img
           src={overrideSrc}
+          srcSet={thumbnail ? `${thumbnail} 384w, ${overrideSrc} 960w` : undefined}
+          sizes={thumbnail ? "(max-width: 639px) 144px, 192px" : undefined}
           alt={decorative ? "" : region.name}
           className="absolute inset-0 h-full w-full object-cover"
           loading="lazy"

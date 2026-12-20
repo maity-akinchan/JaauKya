@@ -12,8 +12,8 @@
 
 1. **Unified Onboarding, Profile & Family/Friends Circle**
    - Both **Travelers** and **Parents** onboard cleanly, choose their role and preferred language (`en-IN`, `hi-IN`, `bn-IN`, `hinglish`), manage their Family & Friends circle, and participate across regional discovery and community threads.
-2. **All 28 States & 8 Union Territories (36 Regions) + Bespoke Vector Artwork**
-   - Dedicated screens, seasonal windows, highlights, predefined trip templates (`12+` famous Indian circuits + per-region starter generator), and palette-matched flat-vector scenic art with drop-in custom `.webp` override support (`docs/state-artwork-prompts.md`).
+2. **All 28 States & 8 Union Territories with Landmark Illustrations**
+   - Dedicated screens, seasonal windows, highlights, predefined trip templates (`12+` famous Indian circuits + per-region starter generator), and original landmark covers with lightweight thumbnail variants (`docs/state-artwork-prompts.md`).
 3. **Categorized Visiting Spots, Ratings, Highlights & Cloud Photo Sharing**
    - Hotels, monuments, restaurants, cafes, nature spots, spiritual sites, and markets — seeded across all 36 regions (`77` curated spots), enriched via Amazon Location Places API v2 (`@aws-sdk/client-geo-places`), rated/highlighted by users, and paired with device photo picking + private S3 presigned uploads.
 4. **AI-Moderated Regional Community & Cold-Start Starters**

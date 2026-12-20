@@ -273,7 +273,13 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
   if (!session) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-[#FAF8F5] px-4 py-10">
-        <div className="w-full max-w-md rounded-[32px] bg-white p-7 shadow-sm sm:p-8">
+        <div className="grid w-full max-w-md overflow-hidden rounded-[32px] bg-white shadow-sm lg:max-w-5xl lg:grid-cols-[1.14fr_1fr]">
+          <picture className="relative block h-36 bg-[#DCEBE9] sm:h-44 lg:h-full lg:min-h-[520px]">
+            <source media="(min-width: 1024px)" srcSet="/art/welcome-winter-desktop.webp" />
+            <img src="/art/welcome-winter-mobile.webp" alt="" fetchPriority="high"
+              className="absolute inset-0 h-full w-full object-cover" />
+          </picture>
+          <div className="p-6 sm:p-8 lg:self-center lg:p-10">
           <div className="flex items-center gap-3">
             <img
               src="/trips/ic_jaaukya_logo.webp"
@@ -467,6 +473,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
               </button>
             </form>
           )}
+          </div>
         </div>
       </div>
     );

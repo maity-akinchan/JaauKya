@@ -24,25 +24,43 @@ This guide defines the **Jaau Kya?** visual art direction grounded in the refere
 
 ---
 
-## 2. How to Swap Custom Artwork (Drop-In Instructions)
+## 2. Shipped Artwork and Responsive Crops
 
-Both Android (`RegionArtwork.kt`) and Web (`RegionVectorArt`) render built-in flat-vector scenes automatically using each region's `visualTheme` tokens, and **automatically prefer custom `.webp` artwork** when placed in the target asset paths below:
+Every region in the shared catalog has an original AI-generated, people-free landmark or landscape illustration on Android and web. Large WebP covers are 960 × 640. Their centered 384 × 384 crops serve small region cards. The welcome scene has a wide mobile strip and a taller desktop crop. Landmark illustrations are interpretive.
 
-1. **Android (`app/`)**:
-   - Save a `1024x1024` (or `512x512`) `.webp` image using the region slug with **underscores** (`-` replaced by `_`):
-     ```text
-     app/src/main/res/drawable-nodpi/region_<slug_underscored>.webp
-     ```
-   - Example: `himachal-pradesh` → `app/src/main/res/drawable-nodpi/region_himachal_pradesh.webp`
-   - `RegionVectorArt` (`app/src/main/java/com/jaaukya/app/ui/RegionArtwork.kt`) resolves `context.resources.getIdentifier("region_" + region.slug.replace('-', '_'), "drawable", context.packageName)` automatically with zero code edits required.
+[View all 36 regional illustrations](region-art-gallery.jpg).
 
-2. **Web (`web/`)**:
-   - Save the `.webp` image using the region slug with **hyphens**:
-     ```text
-     web/public/regions/<slug>.webp
-     ```
-   - Example: `himachal-pradesh` → `web/public/regions/himachal-pradesh.webp`
-   - Register bundled slugs in the `illustratedRegions` set in `web/src/components/RegionVectorArt.tsx`. Unregistered regions use vectors and skip requests for missing assets.
+| Surface | Large cover | Thumbnail |
+| --- | --- | --- |
+| Android | `res/drawable-nodpi/region_<slug_underscored>.webp` | `region_<slug_underscored>_thumb.webp` |
+| Web | `public/regions/<slug>.webp` | `<slug>-thumb.webp` |
+
+Android prefers the thumbnail for circular cards and uses the wider image on banners. Web uses a thumbnail and full-size `srcSet` for circular cards and the large version on banners and arches. Keep faces, crowds and words out of replacement artwork. Preserve open space around the landmark for centered cropping. Unrecognized region codes retain vector fallback. Register any new bundled slug in the `illustratedRegions` set in `web/src/components/RegionVectorArt.tsx`.
+
+### Landmark selection in the shipped set
+
+| Region | Subject | Region | Subject |
+| --- | --- | --- | --- |
+| Andhra Pradesh | Visakhapatnam coast | Arunachal Pradesh | Tawang Monastery |
+| Assam | Kaziranga | Bihar | Mahabodhi Temple |
+| Chhattisgarh | Chitrakote Falls | Goa | Basilica of Bom Jesus |
+| Gujarat | Rani ki Vav | Haryana | Brahma Sarovar |
+| Himachal Pradesh | Hadimba Devi Temple | Jharkhand | Hundru Falls |
+| Karnataka | Hampi stone chariot | Kerala | Backwaters houseboat |
+| Madhya Pradesh | Great Stupa of Sanchi | Maharashtra | Gateway of India |
+| Manipur | Loktak Lake | Meghalaya | Living root bridge |
+| Mizoram | Reiek hills | Nagaland | Dzukou Valley |
+| Odisha | Konark Sun Temple | Punjab | Golden Temple |
+| Rajasthan | Hawa Mahal | Sikkim | Alpine lake and Kanchenjunga |
+| Tamil Nadu | Brihadisvara Temple | Telangana | Charminar |
+| Tripura | Neermahal | Uttar Pradesh | Taj Mahal |
+| Uttarakhand | Kedarnath | West Bengal | Darjeeling toy train |
+| Andaman and Nicobar Islands | Radhanagar Beach | Chandigarh | Open Hand Monument |
+| Dadra and Nagar Haveli and Daman and Diu | Diu Fort | Delhi | India Gate |
+| Jammu and Kashmir | Dal Lake | Ladakh | Thiksey Monastery |
+| Lakshadweep | Bangaram atoll | Puducherry | French Quarter |
+
+The prompts below describe additional directions for future replacements.
 
 ---
 
