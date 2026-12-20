@@ -216,7 +216,12 @@ fun TripShelf(
                     color = JaauKyaColors.Charcoal,
                 )
                 Spacer(Modifier.height(10.dp))
-                CoralPillButton(text = "Create trip", onClick = onCreateTrip)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CoralPillButton(text = "Create trip", onClick = onCreateTrip)
+                    if (trips.isEmpty()) {
+                        CoralPillButton(text = "Explore plans", soft = true, onClick = onExploreRegions)
+                    }
+                }
             }
         } else {
             // Featured trip section (Mockup Left)

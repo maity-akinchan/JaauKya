@@ -76,23 +76,15 @@ fun ExploreScreen(
         }
         searching = true
         scope.launch {
-            val localFallback = SeedRepository.searchLocally(
-                context = context,
-                query = q,
-                localSpots = localSpots,
-                localThreads = localThreads,
-            )
-            if (isSignedIn && aws.isConfigured) {
-                aws.searchPlaces(q)
-                    .onSuccess { res -> searchResult = res }
-                    .onFailure {
-                        searchResult = localFallback.copy(
-                            searchNotice = "Unable to fetch live search right now. Showing local regional guides.",
-                        )
-                    }
-            } else {
-                searchResult = localFallback
-            }
+            aws.searchPlaces(q)
+                .onSuccess { res -> searchResult = res }
+                .onFailure { err ->
+                    searchResult = PlaceSearchResponse(
+                        query = q,
+                        aiOverview = "",
+                        searchNotice = err.message ?: "Unable to fetch, try again later",
+                    )
+                }
             searching = false
         }
     }

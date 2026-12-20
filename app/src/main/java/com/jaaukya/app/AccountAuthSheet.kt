@@ -124,8 +124,8 @@ fun AccountAuthDialog(
         StatusPill(
             text = when {
                 session != null -> "Signed in"
-                aws.isConfigured -> "Account ready"
-                else -> "Guest preview"
+                aws.isConfigured -> "Sign in required"
+                else -> "Service unavailable"
             },
             backgroundColor = if (session != null) JaauKyaColors.PastelMint else JaauKyaColors.PastelCream,
             contentColor = if (session != null) JaauKyaColors.StatusGreen else JaauKyaColors.StatusAmber,
@@ -136,7 +136,7 @@ fun AccountAuthDialog(
             Text(session.email, fontSize = 13.sp, color = JaauKyaColors.Muted)
         } else if (!aws.isConfigured) {
             Text(
-                "Account sign-in is unavailable right now. You can continue exploring in guest mode.",
+                "Jaau Kya? is currently unavailable. Please try again later.",
                 fontSize = 13.sp,
                 color = JaauKyaColors.Muted,
             )

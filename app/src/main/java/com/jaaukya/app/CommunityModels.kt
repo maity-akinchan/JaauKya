@@ -52,10 +52,11 @@ val circleRelations = listOf("friend", "parent", "sibling", "guardian", "other")
 
 @Serializable
 data class UserProfile(
-    val userSub: String = "guest-local",
+    val userSub: String = "",
     val displayName: String = "",
     val email: String = "",
     val role: String = "traveler",
+    val accountStatus: String = "active",
     val homeCity: String = "",
     val homeRegionCode: String? = null,
     val preferredLanguage: String = "en-IN",
@@ -64,13 +65,19 @@ data class UserProfile(
     val updatedAt: String = "",
 ) {
     val isParent: Boolean get() = role.equals("parent", ignoreCase = true)
-    val authorType: String get() = if (isParent) "parent" else "traveler"
+    val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
+    val isSuspended: Boolean get() = accountStatus.equals("suspended", ignoreCase = true)
+    val authorType: String get() = when {
+        isAdmin -> "admin"
+        isParent -> "parent"
+        else -> "traveler"
+    }
 }
 
 @Serializable
 data class CircleContact(
     val connectionId: String = UUID.randomUUID().toString(),
-    val ownerSub: String = "guest-local",
+    val ownerSub: String = "",
     val displayName: String,
     val email: String? = null,
     val phone: String? = null,
@@ -144,6 +151,7 @@ data class Spot(
     val authorSub: String? = null,
     val authorName: String? = null,
     val isCuratedStarter: Boolean = false,
+    val moderationStatus: String = "active",
     val createdAt: String = now(),
 )
 
@@ -196,11 +204,12 @@ data class CommunityThread(
     val title: String,
     val body: String,
     val postType: String = "discussion",
-    val authorSub: String = "guest-local",
+    val authorSub: String = "",
     val authorName: String = "Traveler",
     val authorRole: String = "traveler",
     val authorType: String = "traveler",
     val isCuratedStarter: Boolean = false,
+    val moderationStatus: String = "active",
     val spotId: String? = null,
     val spotName: String? = null,
     val mediaIds: List<String> = emptyList(),
@@ -229,7 +238,7 @@ data class CommunityComment(
     val threadId: String,
     val regionCode: String,
     val body: String,
-    val authorSub: String = "guest-local",
+    val authorSub: String = "",
     val authorName: String = "Traveler",
     val authorRole: String = "traveler",
     val authorType: String = "traveler",
@@ -307,6 +316,111 @@ data class ModerationResult(
     val approved: Boolean,
     val reasonCode: String? = null,
     val consumerMessage: String? = null,
+)
+
+@Serializable
+data class InboxProposal(
+    val tripId: String,
+    val latestVersion: Int = 1,
+    val recipient: String = "Family",
+    val date: String = "",
+    val title: String = "",
+    val destination: String = "",
+    val origin: String = "",
+    val dates: String = "",
+    val art: Int = 0,
+    val openQuestions: Int = 0,
+    val travelerCount: Int = 1,
+)
+
+@Serializable
+data class ContentReport(
+    val reportId: String,
+    val targetType: String,
+    val targetId: String,
+    val regionCode: String? = null,
+    val reason: String,
+    val details: String = "",
+    val reporterSub: String = "",
+    val reporterName: String = "",
+    val status: String = "open",
+    val resolutionNote: String? = null,
+    val resolvedBySub: String? = null,
+    val resolvedAt: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class CreateReportRequest(
+    val targetType: String,
+    val targetId: String,
+    val regionCode: String? = null,
+    val reason: String,
+    val details: String = "",
+)
+
+@Serializable
+data class AdminAuditEntry(
+    val auditId: String,
+    val actorSub: String,
+    val actorEmail: String = "",
+    val actorName: String,
+    val action: String,
+    val targetType: String,
+    val targetId: String,
+    val reason: String,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class AdminMetrics(
+    val totalUsers: Int = 0,
+    val activeUsers: Int = 0,
+    val suspendedUsers: Int = 0,
+    val adminUsers: Int = 0,
+    val totalTrips: Int = 0,
+    val totalSpots: Int = 0,
+    val hiddenSpots: Int = 0,
+    val totalThreads: Int = 0,
+    val hiddenThreads: Int = 0,
+    val openReports: Int = 0,
+)
+
+@Serializable
+data class AdminOverviewResponse(
+    val metrics: AdminMetrics = AdminMetrics(),
+    val recentAudit: List<AdminAuditEntry> = emptyList(),
+)
+
+@Serializable
+data class AdminModerationResponse(
+    val reports: List<ContentReport> = emptyList(),
+    val spots: List<Spot> = emptyList(),
+    val threads: List<CommunityThread> = emptyList(),
+)
+
+@Serializable
+data class AdminUpdateUserRequest(
+    val role: String? = null,
+    val accountStatus: String? = null,
+    val reason: String,
+)
+
+@Serializable
+data class AdminModerateContentRequest(
+    val action: String,
+    val reason: String,
+)
+
+@Serializable
+data class AdminCurateSpotRequest(
+    val regionCode: String,
+    val name: String,
+    val category: String,
+    val city: String,
+    val address: String = "",
+    val summary: String,
+    val tags: List<String> = emptyList(),
 )
 
 /**

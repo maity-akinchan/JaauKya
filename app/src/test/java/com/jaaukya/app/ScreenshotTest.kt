@@ -2,9 +2,19 @@ package com.jaaukya.app
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.util.Base64
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import com.jaaukya.app.network.AwsGatewayClient
+import kotlinx.serialization.encodeToString
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,14 +28,19 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class ScreenshotTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = createEmptyComposeRule()
 
-    private fun snap(name: String) {
+    @After
+    fun tearDown() {
+        MainActivity.testGatewayFactory = null
+    }
+
+    private fun snap(activity: MainActivity, name: String) {
         compose.waitForIdle()
         ShadowLooper.idleMainLooper()
         val view = WindowInspector.getGlobalWindowViews()
             .lastOrNull { it.width > 0 && it.height > 0 }
-            ?: compose.activity.window.decorView
+            ?: activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
         val directory = File(requireNotNull(System.getProperty("screenshots.dir"))).apply { mkdirs() }
@@ -34,84 +49,213 @@ class ScreenshotTest {
         }
     }
 
+    private fun makeJwt(payloadJson: String): String {
+        val h = Base64.encodeToString("""{"alg":"RS256"}""".toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val p = Base64.encodeToString(payloadJson.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return "$h.$p.sig"
+    }
+
     @Test
-    fun capturesFullUserJourney() {
-        // 0. Multi-step Onboarding Wizard (Step 1 Welcome -> Step 2 Role -> Step 3 About -> Step 4 Circle)
-        compose.onNodeWithText("Welcome to Jaau Kya?").assertIsDisplayed()
-        snap("onboarding.png")
+    fun capturesFailClosedServiceUnavailableGate() {
+        MainActivity.testGatewayFactory = { ctx ->
+            AwsGatewayClient(context = ctx, apiBaseUrlOverride = "", cognitoClientIdOverride = "")
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText("Service Unavailable").assertIsDisplayed()
+            scenario.onActivity { snap(it, "service_unavailable.png") }
+        }
+    }
 
-        compose.onNodeWithText("Get started").performClick()
-        compose.onNodeWithText("How are you joining?").assertIsDisplayed()
-        snap("onboarding_role.png")
+    @Test
+    fun capturesMandatoryAuthGate() {
+        MainActivity.testGatewayFactory = { ctx ->
+            AwsGatewayClient(
+                context = ctx,
+                apiBaseUrlOverride = "https://api.jaaukya.test",
+                cognitoClientIdOverride = "client-test",
+            ).apply { signOut() }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText("Jaau Kya?").assertIsDisplayed()
+            compose.onAllNodesWithText("Sign in").onFirst().assertIsDisplayed()
+            scenario.onActivity { snap(it, "auth_gate.png") }
+        }
+    }
 
-        compose.onNodeWithText("Continue").performClick()
-        compose.onNodeWithText("A little about you").assertIsDisplayed()
+    @Test
+    fun capturesAuthenticatedJourneyAndAdminPortal() {
+        val apiJson = AwsGatewayClient.createApiJson()
+        val seededProfile = UserProfile(
+            userSub = "admin-1",
+            displayName = "Rohan Verma",
+            email = "ops@jaaukya.in",
+            role = "admin",
+            accountStatus = "active",
+            homeCity = "Bengaluru",
+            homeRegionCode = "IN-KA",
+            preferredLanguage = "en-IN",
+            onboardingCompleted = true,
+            updatedAt = "2026-12-19T12:00:00Z",
+        )
+        val circleList = listOf(
+            CircleContact(
+                connectionId = "c-1",
+                displayName = "Maa",
+                phone = "+91 9811122233",
+                relation = "parent",
+                role = "parent",
+            ),
+            CircleContact(
+                connectionId = "c-2",
+                displayName = "Kabir",
+                phone = "+91 9822233344",
+                relation = "friend",
+                role = "traveler",
+            ),
+        )
 
-        compose.onNodeWithText("Continue").performClick()
-        compose.onNodeWithText("Your circle").assertIsDisplayed()
-        snap("onboarding_circle.png")
+        MainActivity.testGatewayFactory = { ctx ->
+            val seededManali = SeedRepository.createTripFromRegionTemplate(ctx, "IN-HP")
+                .copy(id = "trip-manali-1", revision = 1)
+            val apSpots = SeedRepository.load(ctx).spots.filter { it.regionCode == "IN-AP" }
+            val apThreads = SeedRepository.load(ctx).communityThreads.filter { it.regionCode == "IN-AP" }
+            val apEvents = SeedRepository.eventsForRegion(ctx, "IN-AP")
 
-        compose.onNodeWithText("Start exploring").performClick()
+            val mockHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val path = req.url.encodedPath
+                    val bodyJson = when {
+                        path == "/v1/profile" -> """{"profile":${apiJson.encodeToString(seededProfile)},"exists":true}"""
+                        path == "/v1/circle" -> """{"connections":${apiJson.encodeToString(circleList)}}"""
+                        path == "/v1/trips" -> """{"trips":[${apiJson.encodeToString(seededManali)}]}"""
+                        path == "/v1/regions/IN-AP/spots" -> """{"spots":${apiJson.encodeToString(apSpots)}}"""
+                        path == "/v1/regions/IN-AP/threads" -> """{"threads":${apiJson.encodeToString(apThreads)}}"""
+                        path.startsWith("/v1/regions/") && path.endsWith("/threads") -> """{"threads":${apiJson.encodeToString(apThreads)}}"""
+                        path == "/v1/events" -> apiJson.encodeToString(
+                            UpcomingEventsResponse(
+                                regionCode = "IN-AP",
+                                regionName = "Andhra Pradesh",
+                                events = apEvents,
+                            )
+                        )
+                        path == "/v1/admin/overview" -> apiJson.encodeToString(
+                            AdminOverviewResponse(
+                                metrics = AdminMetrics(
+                                    totalUsers = 14,
+                                    activeUsers = 13,
+                                    suspendedUsers = 1,
+                                    adminUsers = 1,
+                                    totalTrips = 6,
+                                    totalSpots = 77,
+                                    hiddenSpots = 1,
+                                    totalThreads = 72,
+                                    hiddenThreads = 0,
+                                    openReports = 1,
+                                ),
+                                recentAudit = listOf(
+                                    AdminAuditEntry(
+                                        auditId = "aud-1",
+                                        actorSub = "admin-1",
+                                        actorEmail = "ops@jaaukya.in",
+                                        actorName = "Rohan Verma",
+                                        action = "REPORT_HIDE",
+                                        targetType = "thread",
+                                        targetId = "thread-promo-1",
+                                        reason = "Removed commercial tour operator ad",
+                                        createdAt = "2026-12-19T11:30:00Z",
+                                    )
+                                ),
+                            )
+                        )
+                        path == "/v1/admin/moderation" -> apiJson.encodeToString(
+                            AdminModerationResponse(
+                                reports = listOf(
+                                    ContentReport(
+                                        reportId = "rep-1",
+                                        targetType = "thread",
+                                        targetId = "thread-promo-2",
+                                        regionCode = "IN-HP",
+                                        reason = "Commercial promotion",
+                                        details = "External cab agency solicitation",
+                                        reporterSub = "u-2",
+                                        reporterName = "Meera",
+                                        status = "open",
+                                        createdAt = "2026-12-19T11:45:00Z",
+                                    )
+                                ),
+                                spots = apSpots.take(1),
+                                threads = apThreads.take(1),
+                            )
+                        )
+                        path == "/v1/admin/users" -> """{"users":[${apiJson.encodeToString(seededProfile)}]}"""
+                        path == "/v1/admin/audit" -> """{"audits":[]}"""
+                        else -> "{}"
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(bodyJson.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                .build()
 
-        // 1. Home Shelf (Featured trip + My Trips grid + search + dark filter pills)
-        compose.onNodeWithText("Manali").assertIsDisplayed()
-        snap("home.png")
+            val futureExp = (System.currentTimeMillis() / 1000L) + 3600L
+            val adminJwt = makeJwt("""{"sub":"admin-1","email":"ops@jaaukya.in","name":"Rohan Verma","cognito:groups":["admin"],"exp":$futureExp}""")
+            AwsGatewayClient(
+                context = ctx,
+                apiBaseUrlOverride = "https://api.jaaukya.test",
+                cognitoClientIdOverride = "client-test",
+                httpClient = mockHttp,
+            ).apply {
+                saveSession(AwsGatewayClient.buildSessionFromTokens(adminJwt, "acc-token"))
+            }
+        }
 
-        // 2. Trip Detail (Hero art, overlapping sheet, Route Sketch + Trip Snapshot)
-        compose.onAllNodesWithText("Show details").onFirst().performClick()
-        compose.onNodeWithText("Planned route").assertIsDisplayed()
-        compose.onNodeWithText("Trip snapshot").assertIsDisplayed()
-        snap("detail.png")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // 1. Authenticated Home Shelf with realistic Manali Winter Break trip
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Manali Winter Break").fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.onActivity { snap(it, "home.png") }
 
-        // 3. Plan & What Changed? tab
-        compose.onNodeWithText("Plan").performClick()
-        compose.onAllNodesWithText("Stay A").onFirst().assertIsDisplayed()
-        snap("plan.png")
+            // 2. Trip Detail (Hero art, Maps/Calendar/Share pills)
+            compose.onAllNodesWithText("Show details").onFirst().performClick()
+            compose.onNodeWithText("Planned route").assertIsDisplayed()
+            scenario.onActivity { snap(it, "detail.png") }
 
-        // 3b. Open "What changes?" diff dialog comparing Stay A -> Stay B
-        compose.onAllNodesWithText("Stay B").onFirst().performClick()
-        compose.onNodeWithText("What changes?").assertIsDisplayed()
-        snap("plan_diff.png")
-        compose.onNodeWithText("Keep current").performClick()
+            // 3. Return Home -> Explore 36 Indian States & UTs
+            compose.onNodeWithContentDescription("All trips").performClick()
+            compose.onNodeWithText("Explore").performClick()
+            compose.onNodeWithText("Explore India").assertIsDisplayed()
+            scenario.onActivity { snap(it, "explore.png") }
 
-        // 4. Smart Checklist tab
-        compose.onAllNodesWithText("Checks").onLast().performClick()
-        compose.onNodeWithText("Trip checks").assertIsDisplayed()
-        snap("checks.png")
+            // 4. Region Detail & Spots (honest "New" badge, Maps, Share, Report, Save)
+            compose.onNodeWithText("Andhra Pradesh").performClick()
+            compose.onNodeWithText("Amaravati", substring = true).assertIsDisplayed()
+            scenario.onActivity { snap(it, "region_detail.png") }
+            compose.onNodeWithText("Spots", substring = true).performClick()
+            scenario.onActivity { snap(it, "region_spots.png") }
 
-        // 5. Family tab & Swipeable Family Deck
-        compose.onNodeWithText("Family").performClick()
-        compose.onNodeWithText("Show my family").assertIsDisplayed()
-        snap("family.png")
+            // 5. Admin Control Portal (Role-Gated Native Android Control Portal)
+            compose.onNodeWithContentDescription("Back to Explore").performClick()
+            compose.onNodeWithText("Admin").performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("REPORT_HIDE").fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.onActivity { snap(it, "admin_portal.png") }
+            compose.onNodeWithText("Moderation (1)").performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Commercial promotion").fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.onActivity { snap(it, "admin_moderation.png") }
 
-        compose.onNodeWithText("Preview deck").performClick()
-        compose.onNodeWithText("Why we want to go").assertIsDisplayed()
-        snap("family_deck.png")
-        compose.onNodeWithContentDescription("Close deck").performClick()
-
-        // 6. Return Home -> Explore 36 Indian States & UTs
-        compose.onNodeWithContentDescription("All trips").performClick()
-        compose.onNodeWithText("Explore").performClick()
-        compose.onNodeWithText("Explore India").assertIsDisplayed()
-        snap("explore.png")
-
-        // 7. Dedicated Region Detail Screen (Andhra Pradesh)
-        compose.onNodeWithText("Andhra Pradesh").performClick()
-        compose.onNodeWithText("Amaravati", substring = true).assertIsDisplayed()
-        snap("region_detail.png")
-
-        compose.onNodeWithText("Spots", substring = true).performClick()
-        snap("region_spots.png")
-
-        // 8. Community Hub Screen
-        compose.onNodeWithContentDescription("Back to Explore").performClick()
-        compose.onNodeWithText("Community").performClick()
-        compose.onNodeWithText("All 36 regions").assertIsDisplayed()
-        snap("community.png")
-
-        // 9. Profile & Family/Friends Circle Screen
-        compose.onNodeWithText("Profile").performClick()
-        compose.onNodeWithText("Family & Friends").assertIsDisplayed()
-        snap("profile.png")
+            // 6. Profile Screen (Signed in, Admin Portal CTA, Family & Friends with Call/SMS)
+            compose.onNodeWithText("Profile").performClick()
+            compose.onNodeWithText("Family & Friends").assertIsDisplayed()
+            scenario.onActivity { snap(it, "profile.png") }
+        }
     }
 }

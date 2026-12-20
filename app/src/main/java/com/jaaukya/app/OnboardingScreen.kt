@@ -31,14 +31,25 @@ fun OnboardingScreen(
     initialProfile: UserProfile,
     initialCircle: List<CircleContact>,
     regions: List<IndiaRegion>,
-    onCompleteGuest: (UserProfile, List<CircleContact>) -> Unit,
-    onOpenSignIn: (UserProfile, List<CircleContact>) -> Unit,
+    isAdmin: Boolean = false,
+    busy: Boolean = false,
+    errorMessage: String = "",
+    onCompleteSetup: (UserProfile, List<CircleContact>) -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
-    var role by rememberSaveable { mutableStateOf(initialProfile.role.ifBlank { "traveler" }) }
-    var displayName by rememberSaveable { mutableStateOf(initialProfile.displayName.ifBlank { "Aanya" }) }
-    var homeCity by rememberSaveable { mutableStateOf(initialProfile.homeCity.ifBlank { "Delhi" }) }
+    var role by rememberSaveable {
+        mutableStateOf(
+            when {
+                isAdmin -> "admin"
+                initialProfile.role == "parent" -> "parent"
+                else -> "traveler"
+            }
+        )
+    }
+    var displayName by rememberSaveable { mutableStateOf(initialProfile.displayName) }
+    var homeCity by rememberSaveable { mutableStateOf(initialProfile.homeCity) }
     var homeRegionCode by rememberSaveable { mutableStateOf(initialProfile.homeRegionCode ?: "IN-DL") }
     var language by rememberSaveable { mutableStateOf(initialProfile.preferredLanguage.ifBlank { "en-IN" }) }
     var circle by remember { mutableStateOf(initialCircle) }
@@ -62,9 +73,9 @@ fun OnboardingScreen(
     val selectedRegion = regions.firstOrNull { it.code == homeRegionCode } ?: regions.firstOrNull()
 
     fun buildProfile(): UserProfile = initialProfile.copy(
-        displayName = displayName.trim().ifBlank { "Traveler" },
-        role = role,
-        homeCity = homeCity.trim().ifBlank { selectedRegion?.capital ?: "India" },
+        displayName = displayName.trim().ifBlank { "Member" },
+        role = if (isAdmin) "admin" else if (role == "parent") "parent" else "traveler",
+        homeCity = homeCity.trim().ifBlank { selectedRegion?.capital ?: "" },
         homeRegionCode = selectedRegion?.code,
         preferredLanguage = language,
         onboardingCompleted = true,
@@ -78,7 +89,7 @@ fun OnboardingScreen(
             .background(JaauKyaColors.Canvas)
             .padding(horizontal = 24.dp, vertical = 18.dp),
     ) {
-        // Minimal top navigation: Back (when step > 0), step indicator dots, and Skip
+        // Minimal top navigation: Back (when step > 0), step indicator dots, and Sign out
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -116,9 +127,18 @@ fun OnboardingScreen(
                 }
             }
 
-            TextButton(onClick = { onCompleteGuest(buildProfile(), circle) }) {
-                Text("Skip", color = JaauKyaColors.Muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            TextButton(onClick = onSignOut) {
+                Text("Sign out", color = JaauKyaColors.Muted, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             }
+        }
+
+        if (errorMessage.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            StatusPill(errorMessage, JaauKyaColors.CoralSoft, JaauKyaColors.CoralDeep)
+        }
+        if (busy) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
         }
 
         // Focused single-task step content
@@ -177,27 +197,15 @@ fun OnboardingScreen(
             }
         }
 
-        // Clean bottom action area
+        // Clean bottom action area (persists directly to backend; zero guest bypass)
         Spacer(Modifier.height(12.dp))
         when (step) {
             0 -> {
                 CoralPillButton(
                     text = "Get started",
-                    onClick = { step = 1 },
+                    onClick = { step = if (isAdmin) 2 else 1 },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
-                TextButton(
-                    onClick = { onOpenSignIn(buildProfile(), circle) },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text(
-                        text = "Already have an account? Sign in",
-                        color = JaauKyaColors.Charcoal,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                    )
-                }
             }
             1, 2 -> {
                 CoralPillButton(
@@ -205,21 +213,12 @@ fun OnboardingScreen(
                     onClick = { step += 1 },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
             }
             else -> {
                 CoralPillButton(
-                    text = "Start exploring",
-                    leadingIcon = Icons.Rounded.Explore,
-                    onClick = { onCompleteGuest(buildProfile(), circle) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                CoralPillButton(
-                    text = "Sign in or create account",
-                    soft = true,
-                    leadingIcon = Icons.Rounded.Person,
-                    onClick = { onOpenSignIn(buildProfile(), circle) },
+                    text = if (busy) "Saving profile…" else "Finish setup",
+                    leadingIcon = Icons.Rounded.CheckCircle,
+                    onClick = { if (!busy) onCompleteSetup(buildProfile(), circle) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

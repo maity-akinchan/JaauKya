@@ -286,28 +286,39 @@ fun RegionDetailScreen(
                                 spot = spot,
                                 userRating = userRatings[spot.id],
                                 onRate = { stars ->
-                                    userRatings = profileStore.saveUserRating(spot.id, stars)
-                                    onLocalDataChanged()
-                                    if (isSignedIn && aws.isConfigured) {
-                                        scope.launch {
-                                            aws.rateSpot(spot.id, stars, spot = spot)
-                                                .onSuccess { updated ->
-                                                    remoteSpots = (listOf(updated) + remoteSpots).distinctBy { it.id }
-                                                }
-                                                .onFailure { statusNotice = it.message ?: "Couldn't save your changes, try again later" }
-                                        }
+                                    scope.launch {
+                                        aws.rateSpot(spot.id, stars, spot = spot)
+                                            .onSuccess { updated ->
+                                                userRatings = userRatings + (spot.id to stars)
+                                                remoteSpots = (listOf(updated) + remoteSpots).distinctBy { it.id }
+                                                statusNotice = ""
+                                            }
+                                            .onFailure { statusNotice = it.message ?: "Couldn't save your changes, try again later" }
                                     }
                                 },
                                 onToggleHighlight = {
-                                    userHighlights = profileStore.toggleUserHighlight(spot.id)
-                                    onLocalDataChanged()
-                                    if (isSignedIn && aws.isConfigured) {
-                                        scope.launch {
-                                            aws.toggleSpotHighlight(spot.id, spot = spot)
-                                                .onSuccess { updated ->
-                                                    remoteSpots = (listOf(updated) + remoteSpots).distinctBy { it.id }
-                                                }
-                                                .onFailure { statusNotice = it.message ?: "Couldn't save your changes, try again later" }
+                                    scope.launch {
+                                        aws.toggleSpotHighlight(spot.id, spot = spot)
+                                            .onSuccess { updated ->
+                                                remoteSpots = (listOf(updated) + remoteSpots).distinctBy { it.id }
+                                                statusNotice = ""
+                                            }
+                                            .onFailure { statusNotice = it.message ?: "Couldn't save your changes, try again later" }
+                                    }
+                                },
+                                onReport = {
+                                    scope.launch {
+                                        aws.submitReport(
+                                            CreateReportRequest(
+                                                targetType = "spot",
+                                                targetId = spot.id,
+                                                regionCode = region.code,
+                                                reason = "Flagged by community member for admin review",
+                                            ),
+                                        ).onSuccess {
+                                            statusNotice = "Thank you — flagged for admin review."
+                                        }.onFailure { err ->
+                                            statusNotice = err.message ?: "Couldn't submit report right now"
                                         }
                                     }
                                 },
@@ -328,6 +339,22 @@ fun RegionDetailScreen(
                             thread = thread,
                             regionName = region.name,
                             onOpen = { activeThread = thread },
+                            onReport = {
+                                scope.launch {
+                                    aws.submitReport(
+                                        CreateReportRequest(
+                                            targetType = "thread",
+                                            targetId = thread.id,
+                                            regionCode = region.code,
+                                            reason = "Flagged by community member for admin review",
+                                        ),
+                                    ).onSuccess {
+                                        statusNotice = "Thank you — flagged for admin review."
+                                    }.onFailure { err ->
+                                        statusNotice = err.message ?: "Couldn't submit report right now"
+                                    }
+                                }
+                            },
                         )
                     }
                 }
@@ -394,12 +421,7 @@ fun RegionDetailScreen(
             isSignedIn = isSignedIn,
             onDismiss = { showAddSpot = false },
             onCreated = { created ->
-                val updated = listOf(created) + localSpots
-                localSpots = updated
-                profileStore.saveLocalSpots(updated)
-                if (!isSignedIn || !aws.isConfigured) {
-                    userHighlights = profileStore.toggleUserHighlight(created.id)
-                }
+                remoteSpots = (listOf(created) + remoteSpots).distinctBy { it.id }
                 onLocalDataChanged()
                 showAddSpot = false
             },
@@ -414,9 +436,7 @@ fun RegionDetailScreen(
             isSignedIn = isSignedIn,
             onDismiss = { showAddThread = false },
             onCreated = { created ->
-                val updated = listOf(created) + localThreads
-                localThreads = updated
-                profileStore.saveLocalThreads(updated)
+                remoteThreads = (listOf(created) + remoteThreads).distinctBy { it.id }
                 onLocalDataChanged()
                 showAddThread = false
             },
@@ -445,6 +465,7 @@ private fun SpotCard(
     userRating: Int?,
     onRate: (Int) -> Unit,
     onToggleHighlight: () -> Unit,
+    onReport: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -480,11 +501,21 @@ private fun SpotCard(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                text = "★ ${"%.1f".format(spot.averageRating)} (${spot.ratingCount})",
+                text = if (spot.ratingCount > 0) "★ ${"%.1f".format(spot.averageRating)} (${spot.ratingCount})" else "New",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = JaauKyaColors.Charcoal,
+                color = if (spot.ratingCount > 0) JaauKyaColors.Charcoal else JaauKyaColors.Muted,
             )
+            if (onReport != null) {
+                IconButton(onClick = onReport, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flag,
+                        contentDescription = "Report ${spot.name}",
+                        tint = JaauKyaColors.Muted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(spot.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
@@ -578,6 +609,7 @@ fun CommunityThreadCard(
     thread: CommunityThread,
     regionName: String,
     onOpen: () -> Unit,
+    onReport: (() -> Unit)? = null,
 ) {
     val badgeText = when {
         thread.isCuratedStarter || thread.authorType == "curated_starter" -> when (thread.postType) {
@@ -627,6 +659,16 @@ fun CommunityThreadCard(
                 color = JaauKyaColors.Muted,
                 modifier = Modifier.weight(1f),
             )
+            if (onReport != null) {
+                IconButton(onClick = onReport, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flag,
+                        contentDescription = "Report post",
+                        tint = JaauKyaColors.Muted,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
             Text("Open replies ›", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Coral)
         }
     }
@@ -715,45 +757,21 @@ private fun AddSpotDialog(
                     mediaIds += presigned.mediaId
                 }
 
-                if (isSignedIn && aws.isConfigured) {
-                    aws.createSpot(
-                        CreateSpotRequest(
-                            regionCode = region.code,
-                            name = name.trim(),
-                            category = category,
-                            city = city.trim(),
-                            address = address.trim(),
-                            summary = summary.trim(),
-                            mediaIds = mediaIds,
-                        )
-                    ).onSuccess { remote ->
-                        val mergedPhotos = (remote.photoUrls + photoUrls).distinct()
-                        onCreated(remote.copy(photoUrls = mergedPhotos))
-                    }.onFailure { err ->
-                        error = err.message ?: "Couldn't save your changes, try again later"
-                    }
-                } else {
-                    onCreated(
-                        Spot(
-                            id = "spot-local-${UUID.randomUUID()}",
-                            regionCode = region.code,
-                            name = name.trim(),
-                            category = category,
-                            city = city.trim(),
-                            address = address.trim(),
-                            summary = summary.trim(),
-                            source = "community",
-                            averageRating = 5.0,
-                            ratingCount = 1,
-                            ratingSum = 5,
-                            highlightCount = 0,
-                            highlightedByUser = false,
-                            photoUrls = photoUrls,
-                            authorSub = profile.userSub,
-                            authorName = profile.displayName.ifBlank { "Traveler" },
-                            isCuratedStarter = false,
-                        )
+                aws.createSpot(
+                    CreateSpotRequest(
+                        regionCode = region.code,
+                        name = name.trim(),
+                        category = category,
+                        city = city.trim(),
+                        address = address.trim(),
+                        summary = summary.trim(),
+                        mediaIds = mediaIds,
                     )
+                ).onSuccess { remote ->
+                    val mergedPhotos = (remote.photoUrls + photoUrls).distinct()
+                    onCreated(remote.copy(photoUrls = mergedPhotos))
+                }.onFailure { err ->
+                    error = err.message ?: "Couldn't save your changes, try again later"
                 }
                 busy = false
             }
@@ -901,36 +919,18 @@ fun AddThreadDialog(
                     mediaIds += presigned.mediaId
                 }
 
-                if (isSignedIn && aws.isConfigured) {
-                    aws.createThread(
-                        CreateThreadRequest(
-                            regionCode = region.code,
-                            title = title.trim(),
-                            body = body.trim(),
-                            postType = postType,
-                            mediaIds = mediaIds,
-                        )
-                    ).onSuccess { remote ->
-                        onCreated(remote.copy(photoUrls = (remote.photoUrls + photoUrls).distinct()))
-                    }.onFailure { err ->
-                        error = err.message ?: "Couldn't save your changes, try again later"
-                    }
-                } else {
-                    onCreated(
-                        CommunityThread(
-                            id = "thread-local-${UUID.randomUUID()}",
-                            regionCode = region.code,
-                            title = title.trim(),
-                            body = body.trim(),
-                            postType = postType,
-                            authorSub = profile.userSub,
-                            authorName = profile.displayName.ifBlank { if (profile.isParent) "Parent" else "Traveler" },
-                            authorRole = profile.role,
-                            authorType = profile.authorType,
-                            isCuratedStarter = false,
-                            photoUrls = photoUrls,
-                        )
+                aws.createThread(
+                    CreateThreadRequest(
+                        regionCode = region.code,
+                        title = title.trim(),
+                        body = body.trim(),
+                        postType = postType,
+                        mediaIds = mediaIds,
                     )
+                ).onSuccess { remote ->
+                    onCreated(remote.copy(photoUrls = (remote.photoUrls + photoUrls).distinct()))
+                }.onFailure { err ->
+                    error = err.message ?: "Couldn't save your changes, try again later"
                 }
                 busy = false
             }
@@ -1023,30 +1023,15 @@ fun ThreadCommentsDialog(
             busy = true
             error = ""
             scope.launch {
-                if (isSignedIn && aws.isConfigured) {
-                    aws.createComment(thread.id, trimmed)
-                        .onSuccess { created ->
-                            remoteComments = remoteComments + created
-                            replyText = ""
-                        }
-                        .onFailure { err ->
-                            error = err.message ?: "Couldn't save your changes, try again later"
-                        }
-                } else {
-                    onCommentAdded(
-                        CommunityComment(
-                            threadId = thread.id,
-                            regionCode = thread.regionCode,
-                            body = trimmed,
-                            authorSub = profile.userSub,
-                            authorName = profile.displayName.ifBlank { if (profile.isParent) "Parent" else "Traveler" },
-                            authorRole = profile.role,
-                            authorType = profile.authorType,
-                            isCuratedStarter = false,
-                        )
-                    )
-                    replyText = ""
-                }
+                aws.createComment(thread.id, trimmed)
+                    .onSuccess { created ->
+                        remoteComments = remoteComments + created
+                        onCommentAdded(created)
+                        replyText = ""
+                    }
+                    .onFailure { err ->
+                        error = err.message ?: "Couldn't save your changes, try again later"
+                    }
                 busy = false
             }
         },

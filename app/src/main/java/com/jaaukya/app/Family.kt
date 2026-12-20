@@ -247,18 +247,24 @@ fun Family(
                 val message = "${value.trim()} · ${now()}"
                 update(t.copy(checkIns = t.checkIns + message))
                 val nextIso = if (scheduleReminder) Instant.now().plus(2, ChronoUnit.HOURS).toString() else null
-                if (scheduleReminder) {
-                    AndroidIntegrations.postCheckInNotification(
-                        context = context,
-                        title = "Check-in reminder set",
-                        body = "Remember to send an update home about ${t.title} in 2 hours.",
-                    )
-                }
                 scope.launch {
                     aws.postQuickUpdate(t.id, value.trim(), if (scheduleReminder) "away" else "custom", nextIso)
+                        .onSuccess {
+                            update(t.copy(checkIns = t.checkIns + message))
+                            if (scheduleReminder) {
+                                AndroidIntegrations.postCheckInNotification(
+                                    context = context,
+                                    title = "Check-in reminder set",
+                                    body = "Remember to send an update home about ${t.title} in 2 hours.",
+                                )
+                            }
+                            checkIn = false
+                            context.shareNote(message)
+                        }
+                        .onFailure { err ->
+                            context.tell(err.message ?: "Couldn't send update right now, try again later")
+                        }
                 }
-                checkIn = false
-                context.shareNote(message)
             }
         }, confirmLabel = "Send") {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -647,7 +653,11 @@ private fun FamilySwipeDeckDialog(
                                         if (askText.isNotBlank()) {
                                             asking = true
                                             scope.launch {
-                                                analysis = aws.askConcern(trip, askText.trim(), lang, version.number)
+                                                aws.askConcern(trip, askText.trim(), lang, version.number)
+                                                    .onSuccess { analysis = it }
+                                                    .onFailure { err ->
+                                                        context.tell(err.message ?: "Unable to check right now, try again later")
+                                                    }
                                                 asking = false
                                             }
                                         }
@@ -662,7 +672,11 @@ private fun FamilySwipeDeckDialog(
                                             askText = sample
                                             asking = true
                                             scope.launch {
-                                                analysis = aws.askConcern(trip, sample, lang, version.number)
+                                                aws.askConcern(trip, sample, lang, version.number)
+                                                    .onSuccess { analysis = it }
+                                                    .onFailure { err ->
+                                                        context.tell(err.message ?: "Unable to check right now, try again later")
+                                                    }
                                                 asking = false
                                             }
                                         },

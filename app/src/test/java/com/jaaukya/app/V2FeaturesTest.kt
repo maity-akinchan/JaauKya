@@ -5,12 +5,19 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.util.Base64
 import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.network.ConsumerApiException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -345,5 +352,98 @@ class V2FeaturesTest {
         assertEquals(1, loaded.size)
         assertEquals("Maa", loaded.first().displayName)
         assertEquals("+91 9811122233", loaded.first().phone)
+    }
+
+    @Test
+    fun seedsHaveHonestZeroRatingsLikesAndNoFabricatedAnswers() {
+        val bundle = SeedRepository.load(context)
+        assertTrue(bundle.spots.all { it.ratingCount == 0 && it.ratingSum == 0 && it.highlightCount == 0 })
+        assertTrue(bundle.communityThreads.all { it.likeCount == 0 && it.commentCount == 0 })
+        assertTrue(bundle.tripTemplates.all { tpl ->
+            tpl.trip.members.map { it.name } == listOf("You") &&
+                tpl.trip.tasks.all { it.answers.isEmpty() }
+        })
+    }
+
+    @Test
+    fun gatewayFailsClosedWithoutBackendOrSessionAndParsesJwtAdminClaims() = runBlocking {
+        // Unconfigured client fails closed with 503 BACKEND_UNAVAILABLE
+        val unconfigured = AwsGatewayClient(
+            context = context,
+            apiBaseUrlOverride = "",
+            cognitoClientIdOverride = "",
+        )
+        assertFalse(unconfigured.isConfigured)
+        val unconfTrips = unconfigured.fetchTrips()
+        assertTrue(unconfTrips.isFailure)
+        val unconfErr = unconfTrips.exceptionOrNull() as? ConsumerApiException
+        assertEquals(503, unconfErr?.statusCode)
+        assertEquals("BACKEND_UNAVAILABLE", unconfErr?.errorCode)
+
+        // Build a valid JWT with admin group and a future expiry
+        fun makeJwt(payloadJson: String): String {
+            val h = Base64.encodeToString("""{"alg":"RS256"}""".toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val p = Base64.encodeToString(payloadJson.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            return "$h.$p.sig"
+        }
+
+        val futureExp = (System.currentTimeMillis() / 1000L) + 3600L
+        val adminJwt = makeJwt("""{"sub":"admin-1","email":"ops@jaaukya.in","name":"Ops Lead","cognito:groups":["admin"],"exp":$futureExp}""")
+        val adminSession = AwsGatewayClient.buildSessionFromTokens(adminJwt, "acc")
+        assertTrue(adminSession.isAdmin)
+        assertFalse(adminSession.isExpired())
+        assertEquals("admin-1", adminSession.sub)
+
+        val pastExp = (System.currentTimeMillis() / 1000L) - 60L
+        val expiredJwt = makeJwt("""{"sub":"u-1","email":"old@example.com","exp":$pastExp}""")
+        val expiredSession = AwsGatewayClient.buildSessionFromTokens(expiredJwt, "acc")
+        assertTrue(expiredSession.isExpired())
+
+        // Mock OkHttp client testing admin overview, reports, and 401 auto-sign-out
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                val (code, jsonBody) = when {
+                    path == "/v1/admin/overview" -> 200 to """{"metrics":{"totalUsers":8,"activeUsers":7,"suspendedUsers":1,"adminUsers":1,"totalTrips":4,"totalSpots":77,"hiddenSpots":0,"totalThreads":72,"hiddenThreads":0,"openReports":2},"recentAudit":[]}"""
+                    path == "/v1/reports" -> 201 to """{"report":{"reportId":"rep-9","targetType":"spot","targetId":"spot-1","reason":"Closed venue","details":"","reporterSub":"admin-1","reporterName":"Ops Lead","status":"open","createdAt":"2026-12-19T10:00:00Z"}}"""
+                    path == "/v1/trips" -> 401 to """{"error":{"code":"UNAUTHORIZED","message":"expired","consumerMessage":"Please sign in to continue."}}"""
+                    else -> 404 to "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val configured = AwsGatewayClient(
+            context = context,
+            apiBaseUrlOverride = "https://api.jaaukya.test",
+            cognitoClientIdOverride = "client-test",
+            httpClient = mockHttp,
+        )
+        configured.signOut()
+        // Without session -> 401 UNAUTHORIZED
+        val noSessionRes = configured.fetchAdminOverview()
+        assertTrue(noSessionRes.isFailure)
+        assertEquals(401, (noSessionRes.exceptionOrNull() as? ConsumerApiException)?.statusCode)
+
+        // With valid admin session -> admin overview and reporting succeed
+        configured.saveSession(adminSession)
+        val ov = configured.fetchAdminOverview().getOrThrow()
+        assertEquals(8, ov.metrics.totalUsers)
+        assertEquals(2, ov.metrics.openReports)
+
+        val rep = configured.submitReport(CreateReportRequest("spot", "spot-1", "IN-HP", "Closed venue")).getOrThrow()
+        assertEquals("rep-9", rep.reportId)
+
+        // HTTP 401 evicts stored session immediately
+        val unauthTrips = configured.fetchTrips()
+        assertTrue(unauthTrips.isFailure)
+        assertNull(configured.currentSession())
     }
 }

@@ -1,6 +1,7 @@
 package com.jaaukya.app.network
 
 import android.content.Context
+import android.util.Base64
 import com.jaaukya.app.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,6 +10,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -22,21 +25,40 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ConsumerApiException(message: String) : IllegalStateException(message)
+class ConsumerApiException(
+    message: String,
+    val statusCode: Int = 0,
+    val errorCode: String? = null,
+) : IllegalStateException(message)
 
 @Serializable
 data class AwsSession(
     val idToken: String,
     val accessToken: String,
+    val refreshToken: String? = null,
+    val sub: String = "",
     val email: String,
     val name: String,
-)
+    val groups: List<String> = emptyList(),
+    val expiresAtEpochSec: Long = 0L,
+) {
+    val isAdmin: Boolean get() = groups.any { it.equals("admin", ignoreCase = true) }
+    val isParentGroup: Boolean get() = groups.any { it.equals("parent", ignoreCase = true) }
+
+    fun isExpired(skewSeconds: Long = 30L): Boolean {
+        if (expiresAtEpochSec <= 0L) return false
+        return (System.currentTimeMillis() / 1000L) >= (expiresAtEpochSec - skewSeconds)
+    }
+}
 
 @Serializable
 private data class TripsEnvelope(val trips: List<Trip> = emptyList())
 
 @Serializable
 private data class TripEnvelope(val trip: Trip)
+
+@Serializable
+private data class ProposalsEnvelope(val proposals: List<InboxProposal> = emptyList())
 
 @Serializable
 private data class UpdateTripPayload(val expectedRevision: Int, val trip: Trip)
@@ -82,6 +104,7 @@ private data class SingleCircleEnvelope(val connection: CircleContact)
 private data class CreateCirclePayload(
     val displayName: String,
     val email: String? = null,
+    val phone: String? = null,
     val relation: String,
     val role: String,
 )
@@ -105,20 +128,39 @@ private data class CommentsEnvelope(val comments: List<CommunityComment> = empty
 private data class SingleCommentEnvelope(val comment: CommunityComment)
 
 @Serializable
+private data class SingleReportEnvelope(val report: ContentReport)
+
+@Serializable
 private data class SearchPlacesPayload(
     val query: String,
     val regionCode: String? = null,
     val category: String? = null,
 )
 
+@Serializable
+private data class AdminUsersEnvelope(val users: List<UserProfile> = emptyList())
+
+@Serializable
+private data class AdminSingleUserEnvelope(val user: UserProfile)
+
+@Serializable
+private data class AdminAuditEnvelope(val audits: List<AdminAuditEntry> = emptyList())
+
 /**
- * Backend API and account authentication client for Jaau Kya?.
- * Seamlessly supports guest preview mode when cloud configuration is absent.
+ * Strictly backend-enforced API and account authentication client for Jaau Kya?.
+ * Zero guest mode, zero offline write fallbacks: every request requires a configured backend
+ * and a valid, non-expired JWT session.
  */
-class AwsGatewayClient(context: Context) {
-    private val prefs = context.getSharedPreferences("jaaukya_aws_session", Context.MODE_PRIVATE)
+class AwsGatewayClient(
+    context: Context,
+    private val apiBaseUrlOverride: String? = null,
+    private val cognitoClientIdOverride: String? = null,
+    private val awsRegionOverride: String? = null,
+    httpClient: OkHttpClient? = null,
+) {
+    private val prefs = context.getSharedPreferences("jaaukya_auth_session_v2", Context.MODE_PRIVATE)
     internal val json: Json = createApiJson()
-    private val http = OkHttpClient.Builder()
+    private val http: OkHttpClient = httpClient ?: OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
@@ -126,16 +168,25 @@ class AwsGatewayClient(context: Context) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val idpMedia = "application/x-amz-json-1.1".toMediaType()
 
-    val apiBaseUrl: String get() = BuildConfig.API_BASE_URL.trimEnd('/')
-    val awsRegion: String get() = BuildConfig.AWS_REGION.ifBlank { "ap-south-1" }
-    val cognitoClientId: String get() = BuildConfig.COGNITO_CLIENT_ID
+    val apiBaseUrl: String get() = (apiBaseUrlOverride ?: BuildConfig.API_BASE_URL).trim().trimEnd('/')
+    val awsRegion: String get() = (awsRegionOverride ?: BuildConfig.AWS_REGION).trim().ifBlank { "ap-south-1" }
+    val cognitoClientId: String get() = (cognitoClientIdOverride ?: BuildConfig.COGNITO_CLIENT_ID).trim()
 
     val isConfigured: Boolean
         get() = apiBaseUrl.isNotBlank() && cognitoClientId.isNotBlank()
 
     fun currentSession(): AwsSession? {
         val raw = prefs.getString("session", null) ?: return null
-        return runCatching { json.decodeFromString<AwsSession>(raw) }.getOrNull()
+        val decoded = runCatching { json.decodeFromString<AwsSession>(raw) }.getOrNull() ?: return null
+        if (decoded.idToken.isBlank() || decoded.isExpired()) {
+            signOut()
+            return null
+        }
+        return decoded
+    }
+
+    internal fun saveSession(session: AwsSession) {
+        prefs.edit().putString("session", json.encodeToString(session)).apply()
     }
 
     fun signOut() {
@@ -153,29 +204,65 @@ class AwsGatewayClient(context: Context) {
     ): Result<T> = withContext(Dispatchers.IO) {
         try {
             Result.success(block())
+        } catch (e: ConsumerApiException) {
+            Result.failure(
+                ConsumerApiException(
+                    message = mapNetworkError(e, fallback),
+                    statusCode = e.statusCode,
+                    errorCode = e.errorCode,
+                )
+            )
         } catch (t: Throwable) {
             Result.failure(ConsumerApiException(mapNetworkError(t, fallback)))
         }
     }
 
-    private fun requireConfiguredToken(unconfiguredMsg: String, unsignedMsg: String): String {
-        if (!isConfigured) throw ConsumerApiException(unconfiguredMsg)
-        return currentSession()?.idToken?.takeIf { it.isNotBlank() }
-            ?: throw ConsumerApiException(unsignedMsg)
+    private fun requireConfiguredToken(): String {
+        if (!isConfigured) {
+            throw ConsumerApiException(
+                "Jaau Kya? is currently unavailable. Please try again later.",
+                statusCode = 503,
+                errorCode = "BACKEND_UNAVAILABLE",
+            )
+        }
+        val session = currentSession()
+        if (session == null || session.idToken.isBlank()) {
+            throw ConsumerApiException(
+                "Please sign in to continue.",
+                statusCode = 401,
+                errorCode = "UNAUTHORIZED",
+            )
+        }
+        return session.idToken
     }
+
+    private fun throwForStatus(statusCode: Int, body: String, fallback: String): Nothing {
+        if (statusCode == 401) {
+            signOut()
+            throw ConsumerApiException("Please sign in to continue.", statusCode = 401, errorCode = "UNAUTHORIZED")
+        }
+        val parsedCode = parseErrorCode(body)
+        val message = parseConsumerError(statusCode, body, fallback)
+        throw ConsumerApiException(message, statusCode = statusCode, errorCode = parsedCode)
+    }
+
+    // ---- Account Auth (Strictly Requires Configured Backend) ----
 
     suspend fun signInCognito(email: String, password: String): Result<AwsSession> =
         runSafeCall("Unable to sign in. Please check your email and password.") {
             if (!isConfigured) {
                 throw ConsumerApiException(
-                    "Account sign-in is unavailable right now. You can continue exploring in guest mode."
+                    "Jaau Kya? is currently unavailable. Please try again later.",
+                    statusCode = 503,
+                    errorCode = "BACKEND_UNAVAILABLE",
                 )
             }
+            val normalizedEmail = email.trim().lowercase()
             val payload = buildJsonObject {
                 put("AuthFlow", "USER_PASSWORD_AUTH")
                 put("ClientId", cognitoClientId)
                 put("AuthParameters", buildJsonObject {
-                    put("USERNAME", email.trim())
+                    put("USERNAME", normalizedEmail)
                     put("PASSWORD", password)
                 })
             }
@@ -188,20 +275,25 @@ class AwsGatewayClient(context: Context) {
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     throw ConsumerApiException(
-                        mapAuthError(body, "Unable to sign in. Please check your email and password.")
+                        mapAuthError(body, "Unable to sign in. Please check your email and password."),
+                        statusCode = res.code,
                     )
                 }
                 val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                     ?: throw ConsumerApiException("Unable to sign in. Please check your email and password.")
                 val auth = obj["AuthenticationResult"]?.jsonObject
                     ?: throw ConsumerApiException("Unable to sign in. Please check your email and password.")
-                val session = AwsSession(
-                    idToken = auth["IdToken"]?.jsonPrimitive?.content.orEmpty(),
+                val idToken = auth["IdToken"]?.jsonPrimitive?.content.orEmpty()
+                if (idToken.isBlank()) {
+                    throw ConsumerApiException("Unable to sign in. Please check your email and password.")
+                }
+                val session = buildSessionFromTokens(
+                    idToken = idToken,
                     accessToken = auth["AccessToken"]?.jsonPrimitive?.content.orEmpty(),
-                    email = email.trim(),
-                    name = email.trim().substringBefore('@'),
+                    refreshToken = auth["RefreshToken"]?.jsonPrimitive?.content,
+                    emailFallback = normalizedEmail,
                 )
-                prefs.edit().putString("session", json.encodeToString(session)).apply()
+                saveSession(session)
                 session
             }
         }
@@ -213,19 +305,22 @@ class AwsGatewayClient(context: Context) {
     ): Result<Boolean> = runSafeCall("Unable to create your account right now. Please try again.") {
         if (!isConfigured) {
             throw ConsumerApiException(
-                "Account sign-up is unavailable right now. You can continue exploring in guest mode."
+                "Jaau Kya? is currently unavailable. Please try again later.",
+                statusCode = 503,
+                errorCode = "BACKEND_UNAVAILABLE",
             )
         }
+        val normalizedEmail = email.trim().lowercase()
         val payload = buildJsonObject {
             put("ClientId", cognitoClientId)
-            put("Username", email.trim())
+            put("Username", normalizedEmail)
             put("Password", password)
             put(
                 "UserAttributes",
                 buildJsonArray {
                     add(buildJsonObject {
                         put("Name", "email")
-                        put("Value", email.trim())
+                        put("Value", normalizedEmail)
                     })
                     if (displayName.isNotBlank()) {
                         add(buildJsonObject {
@@ -245,7 +340,8 @@ class AwsGatewayClient(context: Context) {
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
                 throw ConsumerApiException(
-                    mapAuthError(body, "Unable to create your account right now. Please try again.")
+                    mapAuthError(body, "Unable to create your account right now. Please try again."),
+                    statusCode = res.code,
                 )
             }
             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
@@ -257,12 +353,14 @@ class AwsGatewayClient(context: Context) {
         runSafeCall("Verification code didn't match or expired. Please try again.") {
             if (!isConfigured) {
                 throw ConsumerApiException(
-                    "Account verification is unavailable right now. You can continue exploring in guest mode."
+                    "Jaau Kya? is currently unavailable. Please try again later.",
+                    statusCode = 503,
+                    errorCode = "BACKEND_UNAVAILABLE",
                 )
             }
             val payload = buildJsonObject {
                 put("ClientId", cognitoClientId)
-                put("Username", email.trim())
+                put("Username", email.trim().lowercase())
                 put("ConfirmationCode", code.trim())
             }
             val req = Request.Builder()
@@ -274,7 +372,8 @@ class AwsGatewayClient(context: Context) {
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     throw ConsumerApiException(
-                        mapAuthError(body, "Verification code didn't match or expired. Please try again.")
+                        mapAuthError(body, "Verification code didn't match or expired. Please try again."),
+                        statusCode = res.code,
                     )
                 }
                 true
@@ -284,11 +383,11 @@ class AwsGatewayClient(context: Context) {
     suspend fun resendConfirmationCodeCognito(email: String): Result<Boolean> =
         runSafeCall("Unable to resend verification code right now. Try again later.") {
             if (!isConfigured) {
-                throw ConsumerApiException("Account verification is unavailable right now.")
+                throw ConsumerApiException("Jaau Kya? is currently unavailable. Please try again later.", 503)
             }
             val payload = buildJsonObject {
                 put("ClientId", cognitoClientId)
-                put("Username", email.trim())
+                put("Username", email.trim().lowercase())
             }
             val req = Request.Builder()
                 .url(idpEndpoint())
@@ -299,15 +398,18 @@ class AwsGatewayClient(context: Context) {
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     throw ConsumerApiException(
-                        mapAuthError(body, "Unable to resend verification code right now. Try again later.")
+                        mapAuthError(body, "Unable to resend verification code right now. Try again later."),
+                        statusCode = res.code,
                     )
                 }
                 true
             }
         }
 
+    // ---- Trips & Family Proposals (Strictly Backend-Enforced) ----
+
     suspend fun fetchTrips(): Result<List<Trip>> = runSafeCall("Unable to fetch, try again later") {
-        val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in to refresh trips")
+        val token = requireConfiguredToken()
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/trips")
             .addHeader("Authorization", "Bearer $token")
@@ -315,17 +417,44 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
             json.decodeFromString<TripsEnvelope>(body).trips
         }
     }
 
+    suspend fun fetchFamilyInbox(): Result<List<InboxProposal>> =
+        runSafeCall("Unable to fetch, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/family/trips")
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
+                json.decodeFromString<ProposalsEnvelope>(body).proposals
+            }
+        }
+
+    suspend fun createTrip(trip: Trip): Result<Trip> =
+        runSafeCall("Couldn't save your changes, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/trips")
+                .addHeader("Authorization", "Bearer $token")
+                .post(json.encodeToString(trip).toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
+                json.decodeFromString<TripEnvelope>(body).trip
+            }
+        }
+
     suspend fun saveTripOptimistic(trip: Trip): Result<Trip> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = currentSession()?.idToken
-            if (!isConfigured || token.isNullOrBlank()) return@runSafeCall trip
+            val token = requireConfiguredToken()
             val isNew = trip.revision <= 0
             val url = if (isNew) "$apiBaseUrl/v1/trips" else "$apiBaseUrl/v1/trips/${trip.id}"
             val rawBody = if (isNew) {
@@ -343,21 +472,30 @@ class AwsGatewayClient(context: Context) {
             }
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (res.code == 409) {
-                    throw ConsumerApiException(
-                        parseConsumerError(
-                            res.code,
-                            body,
-                            "This trip was updated elsewhere. Refresh to see the latest changes.",
-                        )
-                    )
-                }
                 if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
+                    val fallback = if (res.code == 409) {
+                        "This trip was updated elsewhere. Refresh to see the latest changes."
+                    } else {
+                        "Couldn't save your changes, try again later"
+                    }
+                    throwForStatus(res.code, body, fallback)
                 }
                 json.decodeFromString<TripEnvelope>(body).trip
+            }
+        }
+
+    suspend fun deleteTrip(tripId: String): Result<Boolean> =
+        runSafeCall("Couldn't delete this trip right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/trips/$tripId")
+                .addHeader("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't delete this trip right now, try again later")
+                true
             }
         }
 
@@ -366,28 +504,17 @@ class AwsGatewayClient(context: Context) {
         question: String,
         language: String = "en-IN",
         versionNumber: Int? = null,
-    ): ConcernAnalysis = withContext(Dispatchers.IO) {
-        val token = currentSession()?.idToken
-        if (!isConfigured || token.isNullOrBlank()) {
-            return@withContext matchConcernLocally(trip, question, language)
-        }
-        runCatching {
-            val req = Request.Builder()
-                .url("$apiBaseUrl/v1/trips/${trip.id}/ask")
-                .addHeader("Authorization", "Bearer $token")
-                .post(json.encodeToString(AskRequestPayload(question, language, versionNumber)).toRequestBody(jsonMedia))
-                .build()
-            http.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Unable to check right now, try again later")
-                    )
-                }
-                json.decodeFromString<AskResponseEnvelope>(body).analysis
-            }
-        }.getOrElse {
-            matchConcernLocally(trip, question, language)
+    ): Result<ConcernAnalysis> = runSafeCall("Unable to check right now, try again later") {
+        val token = requireConfiguredToken()
+        val req = Request.Builder()
+            .url("$apiBaseUrl/v1/trips/${trip.id}/ask")
+            .addHeader("Authorization", "Bearer $token")
+            .post(json.encodeToString(AskRequestPayload(question, language, versionNumber)).toRequestBody(jsonMedia))
+            .build()
+        http.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to check right now, try again later")
+            json.decodeFromString<AskResponseEnvelope>(body).analysis
         }
     }
 
@@ -396,21 +523,24 @@ class AwsGatewayClient(context: Context) {
         message: String,
         kind: String = "custom",
         nextUpdateAtIso: String? = null,
-    ): Result<Boolean> = runSafeCall("Couldn't save your changes, try again later") {
-        val token = currentSession()?.idToken
-        if (!isConfigured || token.isNullOrBlank()) return@runSafeCall false
+    ): Result<Boolean> = runSafeCall("Couldn't send update right now, try again later") {
+        val token = requireConfiguredToken()
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/trips/$tripId/updates")
             .addHeader("Authorization", "Bearer $token")
             .post(json.encodeToString(QuickUpdatePayload(message, kind, nextUpdateAtIso)).toRequestBody(jsonMedia))
             .build()
         http.newCall(req).execute().use { res ->
-            res.isSuccessful
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't send update right now, try again later")
+            true
         }
     }
 
+    // ---- Profile & Family/Friends Circle ----
+
     suspend fun fetchProfile(): Result<UserProfile> = runSafeCall("Unable to fetch, try again later") {
-        val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in to view your profile")
+        val token = requireConfiguredToken()
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/profile")
             .addHeader("Authorization", "Bearer $token")
@@ -418,9 +548,7 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
             runCatching { json.decodeFromString<ProfileEnvelope>(body).profile }
                 .getOrElse { json.decodeFromString<UserProfile>(body) }
         }
@@ -428,12 +556,13 @@ class AwsGatewayClient(context: Context) {
 
     suspend fun saveProfile(profile: UserProfile): Result<UserProfile> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = currentSession()?.idToken
-            if (!isConfigured || token.isNullOrBlank()) return@runSafeCall profile
+            val token = requireConfiguredToken()
+            // Never send admin role in self-edit payload
+            val safeRole = if (profile.role.equals("parent", ignoreCase = true)) "parent" else "traveler"
             val payload = UpdateProfilePayload(
-                displayName = profile.displayName.ifBlank { "Traveler" },
+                displayName = profile.displayName.ifBlank { "Member" },
                 email = profile.email,
-                role = profile.role,
+                role = safeRole,
                 homeCity = profile.homeCity,
                 homeRegionCode = profile.homeRegionCode,
                 preferredLanguage = profile.preferredLanguage,
@@ -446,18 +575,14 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 runCatching { json.decodeFromString<ProfileEnvelope>(body).profile }
                     .getOrElse { json.decodeFromString<UserProfile>(body) }
             }
         }
 
     suspend fun fetchCircle(): Result<List<CircleContact>> = runSafeCall("Unable to fetch, try again later") {
-        val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in to load your circle")
+        val token = requireConfiguredToken()
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/circle")
             .addHeader("Authorization", "Bearer $token")
@@ -465,9 +590,7 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
             json.decodeFromString<CircleEnvelope>(body).connections
         }
     }
@@ -475,15 +598,18 @@ class AwsGatewayClient(context: Context) {
     suspend fun addCircleContact(
         displayName: String,
         email: String?,
+        phone: String? = null,
         relation: String,
         role: String,
     ): Result<CircleContact> = runSafeCall("Couldn't save your changes, try again later") {
-        val token = requireConfiguredToken("Couldn't save your changes, try again later", "Sign in to manage your circle")
+        val token = requireConfiguredToken()
+        val safeRole = if (role.equals("parent", ignoreCase = true)) "parent" else "traveler"
         val payload = CreateCirclePayload(
             displayName = displayName.trim(),
             email = email?.trim()?.takeIf { it.isNotBlank() },
+            phone = phone?.trim()?.takeIf { it.isNotBlank() },
             relation = relation,
-            role = role,
+            role = safeRole,
         )
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/circle")
@@ -492,40 +618,33 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(
-                    parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                )
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
             json.decodeFromString<SingleCircleEnvelope>(body).connection
         }
     }
 
     suspend fun removeCircleContact(connectionId: String): Result<Boolean> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = currentSession()?.idToken
-            if (!isConfigured || token.isNullOrBlank()) return@runSafeCall true
+            val token = requireConfiguredToken()
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/circle/$connectionId")
                 .addHeader("Authorization", "Bearer $token")
                 .delete()
                 .build()
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) {
-                    val body = res.body?.string().orEmpty()
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
-                }
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 true
             }
         }
+
+    // ---- Spots, Community, Media, Search & Reports ----
 
     suspend fun fetchRegionSpots(
         regionCode: String,
         discover: Boolean = false,
     ): Result<List<Spot>> = runSafeCall("Unable to fetch, try again later") {
-        val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in to discover live places")
+        val token = requireConfiguredToken()
         val url = ("$apiBaseUrl/v1/regions/$regionCode/spots".toHttpUrlOrNull()
             ?: throw ConsumerApiException("Unable to fetch, try again later"))
             .newBuilder()
@@ -538,16 +657,14 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
             json.decodeFromString<SpotsEnvelope>(body).spots
         }
     }
 
     suspend fun createSpot(request: CreateSpotRequest): Result<Spot> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = requireConfiguredToken("Couldn't save your changes, try again later", "Sign in to share spots online")
+            val token = requireConfiguredToken()
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/regions/${request.regionCode}/spots")
                 .addHeader("Authorization", "Bearer $token")
@@ -555,11 +672,7 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 json.decodeFromString<SingleSpotEnvelope>(body).spot
             }
         }
@@ -570,7 +683,7 @@ class AwsGatewayClient(context: Context) {
         note: String? = null,
         spot: Spot? = null,
     ): Result<Spot> = runSafeCall("Couldn't save your changes, try again later") {
-        val token = requireConfiguredToken("Couldn't save your changes, try again later", "Sign in to rate online")
+        val token = requireConfiguredToken()
         val payload = encodeRateSpotPayload(rating, note, spot)
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/spots/$spotId/rate")
@@ -579,18 +692,14 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(
-                    parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                )
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
             json.decodeFromString<SingleSpotEnvelope>(body).spot
         }
     }
 
     suspend fun toggleSpotHighlight(spotId: String, spot: Spot? = null): Result<Spot> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = requireConfiguredToken("Couldn't save your changes, try again later", "Sign in to highlight online")
+            val token = requireConfiguredToken()
             val payload = json.encodeToString(HighlightSpotRequest(spot = spot))
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/spots/$spotId/highlight")
@@ -599,18 +708,14 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 json.decodeFromString<SingleSpotEnvelope>(body).spot
             }
         }
 
     suspend fun fetchRegionThreads(regionCode: String): Result<List<CommunityThread>> =
         runSafeCall("Unable to fetch, try again later") {
-            val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in to refresh discussions")
+            val token = requireConfiguredToken()
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/regions/$regionCode/threads")
                 .addHeader("Authorization", "Bearer $token")
@@ -618,16 +723,14 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
                 json.decodeFromString<ThreadsEnvelope>(body).threads
             }
         }
 
     suspend fun createThread(request: CreateThreadRequest): Result<CommunityThread> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = requireConfiguredToken("Couldn't save your changes, try again later", "Sign in to post online")
+            val token = requireConfiguredToken()
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/regions/${request.regionCode}/threads")
                 .addHeader("Authorization", "Bearer $token")
@@ -635,18 +738,14 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 json.decodeFromString<SingleThreadEnvelope>(body).thread
             }
         }
 
     suspend fun fetchThreadComments(threadId: String): Result<List<CommunityComment>> =
         runSafeCall("Unable to fetch, try again later") {
-            val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in to refresh replies")
+            val token = requireConfiguredToken()
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/threads/$threadId/comments")
                 .addHeader("Authorization", "Bearer $token")
@@ -654,16 +753,14 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
                 json.decodeFromString<CommentsEnvelope>(body).comments
             }
         }
 
     suspend fun createComment(threadId: String, bodyText: String): Result<CommunityComment> =
         runSafeCall("Couldn't save your changes, try again later") {
-            val token = requireConfiguredToken("Couldn't save your changes, try again later", "Sign in to reply online")
+            val token = requireConfiguredToken()
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/threads/$threadId/comments")
                 .addHeader("Authorization", "Bearer $token")
@@ -671,12 +768,23 @@ class AwsGatewayClient(context: Context) {
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    throw ConsumerApiException(
-                        parseConsumerError(res.code, body, "Couldn't save your changes, try again later")
-                    )
-                }
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 json.decodeFromString<SingleCommentEnvelope>(body).comment
+            }
+        }
+
+    suspend fun submitReport(request: CreateReportRequest): Result<ContentReport> =
+        runSafeCall("Couldn't submit report right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/reports")
+                .addHeader("Authorization", "Bearer $token")
+                .post(json.encodeToString(request).toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't submit report right now, try again later")
+                json.decodeFromString<SingleReportEnvelope>(body).report
             }
         }
 
@@ -687,10 +795,7 @@ class AwsGatewayClient(context: Context) {
         fileSizeBytes: Int,
         fileName: String? = null,
     ): Result<PresignMediaResponse> = runSafeCall("Unable to upload photo right now, try again later") {
-        val token = requireConfiguredToken(
-            "Unable to upload photo right now, try again later",
-            "Sign in to upload photos",
-        )
+        val token = requireConfiguredToken()
         val payload = PresignMediaRequest(scope, targetId, contentType, fileSizeBytes, fileName)
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/media/presign")
@@ -699,11 +804,7 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(
-                    parseConsumerError(res.code, body, "Unable to upload photo right now, try again later")
-                )
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to upload photo right now, try again later")
             json.decodeFromString<PresignMediaResponse>(body)
         }
     }
@@ -719,7 +820,7 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) {
-                throw ConsumerApiException("Unable to upload photo right now, try again later")
+                throw ConsumerApiException("Unable to upload photo right now, try again later", res.code)
             }
         }
     }
@@ -729,7 +830,7 @@ class AwsGatewayClient(context: Context) {
         regionCode: String? = null,
         category: String? = null,
     ): Result<PlaceSearchResponse> = runSafeCall("Unable to fetch, try again later") {
-        val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in for live place search")
+        val token = requireConfiguredToken()
         val payload = SearchPlacesPayload(
             query = query.trim(),
             regionCode = regionCode?.takeIf { it.isNotBlank() },
@@ -742,9 +843,7 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-            }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
             json.decodeFromString<PlaceSearchResponse>(body)
         }
     }
@@ -753,7 +852,7 @@ class AwsGatewayClient(context: Context) {
         regionCode: String,
         query: String? = null,
     ): Result<UpcomingEventsResponse> = runSafeCall("Unable to fetch, try again later") {
-        val token = requireConfiguredToken("Unable to fetch, try again later", "Sign in for live events")
+        val token = requireConfiguredToken()
         val url = ("$apiBaseUrl/v1/events".toHttpUrlOrNull()
             ?: throw ConsumerApiException("Unable to fetch, try again later"))
             .newBuilder()
@@ -767,12 +866,143 @@ class AwsGatewayClient(context: Context) {
             .build()
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                throw ConsumerApiException(parseConsumerError(res.code, body, "Unable to fetch, try again later"))
-            }
-            json.decodeFromString<UpcomingEventsResponse>(body).let { it }
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to fetch, try again later")
+            json.decodeFromString<UpcomingEventsResponse>(body)
         }
     }
+
+    // ---- Admin Control Portal APIs (Strictly Admin-Role Guarded) ----
+
+    suspend fun fetchAdminOverview(): Result<AdminOverviewResponse> =
+        runSafeCall("Unable to load admin overview, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/admin/overview")
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to load admin overview, try again later")
+                json.decodeFromString<AdminOverviewResponse>(body)
+            }
+        }
+
+    suspend fun fetchAdminUsers(role: String? = null, query: String? = null): Result<List<UserProfile>> =
+        runSafeCall("Unable to load users, try again later") {
+            val token = requireConfiguredToken()
+            val url = ("$apiBaseUrl/v1/admin/users".toHttpUrlOrNull()
+                ?: throw ConsumerApiException("Unable to load users, try again later"))
+                .newBuilder()
+                .apply {
+                    if (!role.isNullOrBlank() && role != "all") addQueryParameter("role", role)
+                    if (!query.isNullOrBlank()) addQueryParameter("q", query.trim())
+                }
+                .build()
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to load users, try again later")
+                json.decodeFromString<AdminUsersEnvelope>(body).users
+            }
+        }
+
+    suspend fun updateAdminUser(userSub: String, request: AdminUpdateUserRequest): Result<UserProfile> =
+        runSafeCall("Couldn't update user right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/admin/users/$userSub")
+                .addHeader("Authorization", "Bearer $token")
+                .put(json.encodeToString(request).toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't update user right now, try again later")
+                json.decodeFromString<AdminSingleUserEnvelope>(body).user
+            }
+        }
+
+    suspend fun fetchAdminModeration(): Result<AdminModerationResponse> =
+        runSafeCall("Unable to load moderation queue, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/admin/moderation")
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to load moderation queue, try again later")
+                json.decodeFromString<AdminModerationResponse>(body)
+            }
+        }
+
+    suspend fun resolveAdminReport(reportId: String, request: AdminModerateContentRequest): Result<ContentReport> =
+        runSafeCall("Couldn't resolve report right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/admin/moderation/reports/$reportId/resolve")
+                .addHeader("Authorization", "Bearer $token")
+                .post(json.encodeToString(request).toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't resolve report right now, try again later")
+                json.decodeFromString<SingleReportEnvelope>(body).report
+            }
+        }
+
+    suspend fun moderateAdminContent(
+        targetType: String,
+        targetId: String,
+        request: AdminModerateContentRequest,
+    ): Result<Boolean> = runSafeCall("Couldn't update content right now, try again later") {
+        val token = requireConfiguredToken()
+        val req = Request.Builder()
+            .url("$apiBaseUrl/v1/admin/content/$targetType/$targetId/moderate")
+            .addHeader("Authorization", "Bearer $token")
+            .post(json.encodeToString(request).toRequestBody(jsonMedia))
+            .build()
+        http.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't update content right now, try again later")
+            true
+        }
+    }
+
+    suspend fun createAdminCuratedSpot(request: AdminCurateSpotRequest): Result<Spot> =
+        runSafeCall("Couldn't publish curated spot right now, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/admin/spots")
+                .addHeader("Authorization", "Bearer $token")
+                .post(json.encodeToString(request).toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't publish curated spot right now, try again later")
+                json.decodeFromString<SingleSpotEnvelope>(body).spot
+            }
+        }
+
+    suspend fun fetchAdminAudit(limit: Int = 100): Result<List<AdminAuditEntry>> =
+        runSafeCall("Unable to load audit log, try again later") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/admin/audit?limit=$limit")
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Unable to load audit log, try again later")
+                json.decodeFromString<AdminAuditEnvelope>(body).audits
+            }
+        }
 
     internal fun encodeRateSpotPayload(rating: Int, note: String?, spot: Spot?): String =
         json.encodeToString(RateSpotRequest(rating = rating, note = note, spot = spot))
@@ -791,11 +1021,63 @@ class AwsGatewayClient(context: Context) {
             RegexOption.IGNORE_CASE,
         )
 
-        /**
-         * Safely extracts consumer-safe error copy from API error envelopes without ever throwing
-         * SerializationException on HTML/empty/non-JSON responses. Preserves `error.consumerMessage`
-         * on 409 and 422 responses and returns calm consumer copy otherwise.
-         */
+        fun buildSessionFromTokens(
+            idToken: String,
+            accessToken: String,
+            refreshToken: String? = null,
+            emailFallback: String = "",
+            nameFallback: String = "",
+        ): AwsSession {
+            val claims = decodeJwtClaims(idToken)
+            val groups = parseGroups(claims["cognito:groups"])
+            val sub = (claims["sub"] as? JsonPrimitive)?.content.orEmpty()
+            val email = (claims["email"] as? JsonPrimitive)?.content?.trim()?.lowercase()
+                ?.takeIf { it.isNotBlank() } ?: emailFallback.trim().lowercase()
+            val name = (claims["name"] as? JsonPrimitive)?.content?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: (claims["cognito:username"] as? JsonPrimitive)?.content?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                ?: nameFallback.trim().takeIf { it.isNotBlank() }
+                ?: email.substringBefore('@').ifBlank { "Member" }
+            val exp = (claims["exp"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+            return AwsSession(
+                idToken = idToken,
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                sub = sub.ifBlank { email },
+                email = email,
+                name = name,
+                groups = groups,
+                expiresAtEpochSec = exp,
+            )
+        }
+
+        private fun decodeJwtClaims(jwt: String): Map<String, kotlinx.serialization.json.JsonElement> {
+            return runCatching {
+                val parts = jwt.split(".")
+                if (parts.size < 2) return emptyMap()
+                val decoded = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                safeJson.parseToJsonElement(String(decoded, Charsets.UTF_8)).jsonObject
+            }.getOrDefault(emptyMap())
+        }
+
+        private fun parseGroups(element: kotlinx.serialization.json.JsonElement?): List<String> = when (element) {
+            is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content?.trim() }.filter { it.isNotBlank() }
+            is JsonPrimitive -> element.content
+                .removePrefix("[")
+                .removeSuffix("]")
+                .split(Regex("[,\\s]+"))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            else -> emptyList()
+        }
+
+        fun parseErrorCode(rawBody: String): String? {
+            val root = runCatching { safeJson.parseToJsonElement(rawBody).jsonObject }.getOrNull() ?: return null
+            val errObj = runCatching { root["error"]?.jsonObject }.getOrNull() ?: return null
+            return errObj["code"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+        }
+
         fun parseConsumerError(statusCode: Int, rawBody: String, fallback: String): String {
             val root = runCatching { safeJson.parseToJsonElement(rawBody).jsonObject }.getOrNull()
                 ?: return fallback
@@ -832,7 +1114,10 @@ class AwsGatewayClient(context: Context) {
             val root = runCatching { safeJson.parseToJsonElement(rawBody).jsonObject }.getOrNull()
                 ?: return fallback
             val type = root["__type"]?.jsonPrimitive?.content.orEmpty()
+            val msg = root["message"]?.jsonPrimitive?.content.orEmpty()
             return when {
+                type.contains("NotAuthorizedException") && msg.contains("disabled", ignoreCase = true) ->
+                    "Your account has been suspended. Please contact support."
                 type.contains("NotAuthorizedException") || type.contains("UserNotFoundException") ->
                     "Unable to sign in. Please check your email and password."
                 type.contains("UserNotConfirmedException") ->

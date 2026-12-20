@@ -24,12 +24,12 @@ fun ProfileScreen(
     profile: UserProfile,
     circle: List<CircleContact>,
     regions: List<IndiaRegion>,
-    session: AwsSession?,
+    session: AwsSession,
     statusNotice: String,
     onSaveProfile: (UserProfile) -> Unit,
     onAddCircleContact: (displayName: String, email: String?, phone: String?, relation: String, role: String) -> Unit,
     onRemoveCircleContact: (String) -> Unit,
-    onOpenAccountDialog: () -> Unit,
+    onOpenAdminPortal: (() -> Unit)? = null,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -114,8 +114,17 @@ fun ProfileScreen(
                         color = JaauKyaColors.Charcoal,
                     )
                     Text(
-                        text = "${if (role == "parent") "Parent" else "Traveler"} · ${homeCity.ifBlank { selectedRegion?.name ?: "India" }}",
+                        text = "${when {
+                            session.isAdmin -> "Admin"
+                            role == "parent" -> "Parent"
+                            else -> "Traveler"
+                        }} · ${homeCity.ifBlank { selectedRegion?.name ?: "India" }}",
                         fontSize = 13.sp,
+                        color = JaauKyaColors.Muted,
+                    )
+                    Text(
+                        text = session.email,
+                        fontSize = 11.sp,
                         color = JaauKyaColors.Muted,
                     )
                 }
@@ -127,27 +136,22 @@ fun ProfileScreen(
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (session != null) {
+                if (session.isAdmin && onOpenAdminPortal != null) {
                     CoralPillButton(
-                        text = session.email.substringBefore('@'),
-                        soft = true,
-                        onClick = onOpenAccountDialog,
+                        text = "Admin Portal",
+                        leadingIcon = Icons.Rounded.AdminPanelSettings,
+                        onClick = onOpenAdminPortal,
                         modifier = Modifier.weight(1f),
                     )
-                    CoralPillButton(text = "Sign out", onClick = onSignOut)
                 } else {
-                    CoralPillButton(
-                        text = "Sign in",
-                        leadingIcon = Icons.Rounded.Person,
-                        onClick = onOpenAccountDialog,
-                        modifier = Modifier.weight(1f),
-                    )
                     CoralPillButton(
                         text = "Edit profile",
                         soft = true,
                         onClick = { editingProfile = true },
+                        modifier = Modifier.weight(1f),
                     )
                 }
+                CoralPillButton(text = "Sign out", soft = session.isAdmin, onClick = onSignOut)
             }
         }
 
@@ -233,15 +237,19 @@ fun ProfileScreen(
         Panel {
             Text("Preferences", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkFilterPill("Traveler", role == "traveler", {
-                    role = "traveler"
-                    persistProfile(nextRole = "traveler")
-                })
-                DarkFilterPill("Parent", role == "parent", {
-                    role = "parent"
-                    persistProfile(nextRole = "parent")
-                })
+            if (session.isAdmin) {
+                StatusPill("Admin access active", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkFilterPill("Traveler", role == "traveler", {
+                        role = "traveler"
+                        persistProfile(nextRole = "traveler")
+                    })
+                    DarkFilterPill("Parent", role == "parent", {
+                        role = "parent"
+                        persistProfile(nextRole = "parent")
+                    })
+                }
             }
             Spacer(Modifier.height(12.dp))
             Row(

@@ -74,7 +74,7 @@ object SeedRepository {
         val starterPlan = Plan(
             name = "${region.capital} Option",
             stay = "$first Courtyard Stay",
-            rooms = 2,
+            rooms = 1,
             nights = 2,
             bus = "${region.capital} Return Express",
             departure = "17:30",
@@ -88,7 +88,7 @@ object SeedRepository {
                 Stop(3, "17:30", "Depart ${region.capital}"),
             ),
             prices = listOf(
-                Price("Rooms", 200000L, "Per room/night", item = "Stay", party = 3),
+                Price("Rooms", 200000L, "Per room/night", item = "Stay", party = 0),
                 Price("Return travel", 120000L, "Per person", item = "Return"),
                 Price("Outbound travel", 120000L, "Per person"),
                 Price("Food and local travel", 180000L, "Per person"),
@@ -111,8 +111,6 @@ object SeedRepository {
             templateId = "tpl-${region.code.lowercase(Locale.ROOT)}",
             members = listOf(
                 Member("You", going = true, consent = true),
-                Member("Friend 1", going = true, consent = true),
-                Member("Friend 2", going = true, consent = true),
             ),
             options = listOf(starterPlan),
             selected = 0,

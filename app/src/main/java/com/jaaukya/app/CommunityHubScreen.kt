@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.ui.*
+import kotlinx.coroutines.launch
 
 @Composable
 fun CommunityHubScreen(
@@ -30,15 +31,15 @@ fun CommunityHubScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var filterType by rememberSaveable { mutableStateOf("all") }
     var selectedRegionCode by rememberSaveable { mutableStateOf("ALL") }
     var showRegionMenu by remember { mutableStateOf(false) }
     var showNewPost by rememberSaveable { mutableStateOf(false) }
     var activeThread by remember { mutableStateOf<CommunityThread?>(null) }
+    var statusNotice by remember { mutableStateOf("") }
 
-    var localThreads by remember { mutableStateOf(profileStore.loadLocalThreads()) }
     var remoteThreads by remember { mutableStateOf<List<CommunityThread>>(emptyList()) }
-    var localComments by remember { mutableStateOf(profileStore.loadLocalComments()) }
 
     val targetRegion = remember(selectedRegionCode, regions, profile) {
         regions.firstOrNull { it.code == selectedRegionCode }
@@ -46,17 +47,20 @@ fun CommunityHubScreen(
             ?: regions.first()
     }
 
-    LaunchedEffect(selectedRegionCode, isSignedIn, targetRegion.code) {
-        if (isSignedIn && aws.isConfigured) {
-            val codeToFetch = if (selectedRegionCode == "ALL") targetRegion.code else selectedRegionCode
-            aws.fetchRegionThreads(codeToFetch).onSuccess { fetched ->
+    LaunchedEffect(selectedRegionCode, targetRegion.code) {
+        val codeToFetch = if (selectedRegionCode == "ALL") targetRegion.code else selectedRegionCode
+        aws.fetchRegionThreads(codeToFetch)
+            .onSuccess { fetched ->
                 remoteThreads = (fetched + remoteThreads).distinctBy { it.id }
+                statusNotice = ""
             }
-        }
+            .onFailure { err ->
+                statusNotice = err.message ?: "Unable to fetch, try again later"
+            }
     }
 
-    val allThreads = remember(localThreads, remoteThreads, localComments) {
-        val base = SeedRepository.allThreads(context, localThreads, localComments)
+    val allThreads = remember(remoteThreads) {
+        val base = SeedRepository.allThreads(context, emptyList(), emptyMap())
         (remoteThreads + base).distinctBy { it.id }
     }
 
@@ -141,6 +145,10 @@ fun CommunityHubScreen(
             DarkFilterPill("Discussions", filterType == "discussion", { filterType = "discussion" })
         }
 
+        if (statusNotice.isNotBlank()) {
+            StatusPill(statusNotice, JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
+        }
+
         filtered.take(40).forEach { thread ->
             val reg = regions.firstOrNull { it.code == thread.regionCode }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -148,6 +156,22 @@ fun CommunityHubScreen(
                     thread = thread,
                     regionName = reg?.name ?: thread.regionCode,
                     onOpen = { activeThread = thread },
+                    onReport = {
+                        scope.launch {
+                            aws.submitReport(
+                                CreateReportRequest(
+                                    targetType = "thread",
+                                    targetId = thread.id,
+                                    regionCode = thread.regionCode,
+                                    reason = "Flagged by community member for admin review",
+                                ),
+                            ).onSuccess {
+                                statusNotice = "Thank you — flagged for admin review."
+                            }.onFailure { err ->
+                                statusNotice = err.message ?: "Couldn't submit report right now"
+                            }
+                        }
+                    },
                 )
                 if (reg != null) {
                     Text(
@@ -173,9 +197,7 @@ fun CommunityHubScreen(
             isSignedIn = isSignedIn,
             onDismiss = { showNewPost = false },
             onCreated = { created ->
-                val next = listOf(created) + localThreads
-                localThreads = next
-                profileStore.saveLocalThreads(next)
+                remoteThreads = (listOf(created) + remoteThreads).distinctBy { it.id }
                 onLocalDataChanged()
                 showNewPost = false
             },
@@ -186,12 +208,14 @@ fun CommunityHubScreen(
         ThreadCommentsDialog(
             thread = thread,
             profile = profile,
-            localComments = localComments[thread.id].orEmpty(),
+            localComments = emptyList(),
             aws = aws,
             isSignedIn = isSignedIn,
             onDismiss = { activeThread = null },
-            onCommentAdded = { comment ->
-                localComments = profileStore.addLocalComment(comment)
+            onCommentAdded = {
+                remoteThreads = remoteThreads.map {
+                    if (it.id == thread.id) it.copy(commentCount = it.commentCount + 1) else it
+                }
                 onLocalDataChanged()
             },
         )
