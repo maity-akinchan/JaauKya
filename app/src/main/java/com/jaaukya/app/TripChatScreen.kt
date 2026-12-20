@@ -26,10 +26,6 @@ import com.jaaukya.app.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal enum class ChatAudience(val title: String) {
-    GROUP("Trip chat"), TOGETHER("Ask together"), PRIVATE("Ask privately")
-}
-
 internal fun inviteChoices(circle: List<CircleContact>, self: String, members: List<TripChatMember>) =
     circle.mapNotNull { contact ->
         val sub = contact.contactSub?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -53,11 +49,8 @@ internal fun TripChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     var room by remember { mutableStateOf<TripChatRoom?>(null) }
-    var mode by remember { mutableStateOf(ChatAudience.GROUP) }
     var topic by remember { mutableStateOf("Chat") }
-    // Never persist private history or reuse a private draft in the group composer.
-    val drafts = remember { mutableStateMapOf<ChatAudience, String>() }
-    val privateLines = remember { mutableStateListOf<Pair<String, String>>() }
+    var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("") }
@@ -80,8 +73,7 @@ internal fun TripChatScreen(
         if (code != 401 && code != 403 && code != 404) return false
         if (code == 404 && error.errorCode != "TRIP_NOT_FOUND") return false
         room = null
-        drafts.clear()
-        privateLines.clear()
+        draft = ""
         onAccessLost(error)
         return true
     }
@@ -101,48 +93,28 @@ internal fun TripChatScreen(
     }
 
     fun send(toolPayload: ChatToolPayload? = null, customText: String? = null) {
-        val target = mode
-        val input = (customText ?: drafts[target].orEmpty()).trim()
+        val input = (customText ?: draft).trim()
         if (busy || input.isBlank() || room == null) return
         busy = true
         notice = ""
         scope.launch {
             try {
-                if (target == ChatAudience.PRIVATE && toolPayload == null) {
-                    aws.askConcern(trip, input, language)
-                        .onSuccess { answer ->
-                            drafts.remove(target)
-                            privateLines.add("You" to input)
-                            privateLines.add("SafarSaathi" to answer.answerSummary)
-                        }
-                        .onFailure { if (!denied(it)) notice = "Couldn’t answer. Your question is still here." }
-                } else {
-                    val kind = if (target == ChatAudience.TOGETHER && toolPayload == null) "SafarSaathi" else topic
-                    aws.postTripChat(trip.id, kind, input, toolPayload)
-                        .onSuccess { sent ->
-                            if (toolPayload == null) drafts.remove(target)
-                            room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(60)) }
-                        }
-                        .onFailure { if (!denied(it)) notice = "Check the latest messages before trying again." }
-                }
+                aws.postTripChat(trip.id, if (toolPayload == null) topic else "Chat", input, toolPayload)
+                    .onSuccess { sent ->
+                        if (toolPayload == null) draft = ""
+                        room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(60)) }
+                    }
+                    .onFailure { if (!denied(it)) notice = "Check the latest messages before trying again." }
             } finally { busy = false }
         }
     }
 
     val current = room
+    val mentionsGuide = remember(draft) { Regex("@safarsaathi\\b", RegexOption.IGNORE_CASE).containsMatchIn(draft) }
 
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChatAudience.entries.forEach { option ->
-                DarkFilterPill(option.title, mode == option, { if (!busy) { mode = option; notice = ""; activeTool = "" } })
-            }
-        }
         Text(
-            when (mode) {
-                ChatAudience.GROUP -> "Plan together with live polls, stay & route proposals. Keep personal details out."
-                ChatAudience.TOGETHER -> "Your question and SafarSaathi’s answer will appear in the group."
-                ChatAudience.PRIVATE -> "Only you see these replies. SafarSaathi uses this trip plan. Leaving Chat clears this conversation."
-            },
+            "Plan together with polls, stay & route proposals, or mention @SafarSaathi. For 1-on-1 chat, open SafarSaathi at the top of Chats.",
             color = JaauKyaColors.Muted, fontSize = 12.sp,
         )
 
@@ -206,63 +178,55 @@ internal fun TripChatScreen(
         }
         if (notice.isNotBlank()) Text(notice, fontSize = 12.sp, color = JaauKyaColors.CoralDeep, fontWeight = FontWeight.SemiBold)
 
-        key(mode == ChatAudience.PRIVATE) {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-                if (mode == ChatAudience.PRIVATE) {
-                    items(privateLines.asReversed()) { (name, body) ->
-                        MessageCard(label = name, body = body, assistant = name == "SafarSaathi")
-                    }
-                } else {
-                    items(current?.messages.orEmpty().asReversed(), key = { it.id }) { message ->
-                        val assistant = message.topic == "Assistant"
-                        val title = if (assistant) "SafarSaathi" else "${message.author} · ${message.topic}"
-                        MessageCard(
-                            label = title,
-                            body = message.text,
-                            assistant = assistant,
-                            toolPayload = message.toolPayload,
-                            userSub = userSub,
-                            onVote = { optionId ->
-                                scope.launch {
-                                    aws.voteTripPoll(trip.id, message.id, optionId)
-                                        .onSuccess { updated ->
-                                            room?.let { r ->
-                                                room = r.copy(messages = r.messages.map { if (it.id == updated.id) updated else it })
-                                            }
-                                        }
-                                        .onFailure { notice = it.message ?: "Couldn’t record vote." }
-                                }
-                            },
-                            onApplyTool = if (onApplyPlan != null) { payload ->
-                                val titleText = payload.displayTitle
-                                when (payload.type) {
-                                    "stay_proposal" -> {
-                                        val nextPlan = if (payload.isBackup) trip.plan.copy(backupStay = titleText) else trip.plan.copy(stay = titleText)
-                                        onApplyPlan(trip.withPlan(nextPlan))
-                                        notice = if (payload.isBackup) "Saved \"$titleText\" as Plan B stay." else "Updated stay to \"$titleText\"."
-                                    }
-                                    "route_proposal" -> {
-                                        val nextPlan = if (payload.isBackup) trip.plan.copy(backupRoute = titleText) else trip.plan.copy(bus = titleText)
-                                        onApplyPlan(trip.withPlan(nextPlan))
-                                        notice = if (payload.isBackup) "Saved \"$titleText\" as Backup route." else "Updated return route to \"$titleText\"."
-                                    }
-                                    "check_assign" -> {
-                                        onApplyPlan(trip.copy(tasks = trip.tasks + Task(titleText, payload.linkedItem ?: "Plan")))
-                                        notice = "Added check: $titleText"
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            items(current?.messages.orEmpty().asReversed(), key = { it.id }) { message ->
+                val assistant = message.topic == "Assistant"
+                val title = if (assistant) "SafarSaathi" else "${message.author} · ${message.topic}"
+                MessageCard(
+                    label = title,
+                    body = message.text,
+                    assistant = assistant,
+                    toolPayload = message.toolPayload,
+                    userSub = userSub,
+                    onVote = { optionId ->
+                        scope.launch {
+                            aws.voteTripPoll(trip.id, message.id, optionId)
+                                .onSuccess { updated ->
+                                    room?.let { r ->
+                                        room = r.copy(messages = r.messages.map { if (it.id == updated.id) updated else it })
                                     }
                                 }
-                            } else null,
-                        )
-                    }
-                }
+                                .onFailure { notice = it.message ?: "Couldn’t record vote." }
+                        }
+                    },
+                    onApplyTool = if (onApplyPlan != null) { payload ->
+                        val titleText = payload.displayTitle
+                        when (payload.type) {
+                            "stay_proposal" -> {
+                                val nextPlan = if (payload.isBackup) trip.plan.copy(backupStay = titleText) else trip.plan.copy(stay = titleText)
+                                onApplyPlan(trip.withPlan(nextPlan))
+                                notice = if (payload.isBackup) "Saved \"$titleText\" as Plan B stay." else "Updated stay to \"$titleText\"."
+                            }
+                            "route_proposal" -> {
+                                val nextPlan = if (payload.isBackup) trip.plan.copy(backupRoute = titleText) else trip.plan.copy(bus = titleText)
+                                onApplyPlan(trip.withPlan(nextPlan))
+                                notice = if (payload.isBackup) "Saved \"$titleText\" as Backup route." else "Updated return route to \"$titleText\"."
+                            }
+                            "check_assign" -> {
+                                onApplyPlan(trip.copy(tasks = trip.tasks + Task(titleText, payload.linkedItem ?: "Plan")))
+                                notice = "Added check: $titleText"
+                            }
+                        }
+                    } else null,
+                )
             }
         }
 
         // Inline Planning Tools Drawer (no popup dialogs!)
-        if (mode == ChatAudience.GROUP && activeTool.isNotBlank()) {
+        if (activeTool.isNotBlank()) {
             Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 20.dp, padding = 12.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -369,23 +333,23 @@ internal fun TripChatScreen(
             }
         }
 
-        if (mode == ChatAudience.GROUP) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DarkFilterPill("+ Poll", activeTool == "poll", { activeTool = if (activeTool == "poll") "" else "poll" })
-                DarkFilterPill("+ Stay", activeTool == "stay", { activeTool = if (activeTool == "stay") "" else "stay" })
-                DarkFilterPill("+ Route", activeTool == "route", { activeTool = if (activeTool == "route") "" else "route" })
-                planningTopics.forEach { label ->
-                    DarkFilterPill(label, topic == label && activeTool.isBlank(), { if (!busy) { topic = label; activeTool = "" } })
-                }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DarkFilterPill("+ Poll", activeTool == "poll", { activeTool = if (activeTool == "poll") "" else "poll" })
+            DarkFilterPill("+ Stay", activeTool == "stay", { activeTool = if (activeTool == "stay") "" else "stay" })
+            DarkFilterPill("+ Route", activeTool == "route", { activeTool = if (activeTool == "route") "" else "route" })
+            DarkFilterPill("@SafarSaathi", mentionsGuide, {
+                activeTool = ""
+                if (!mentionsGuide) draft = "@SafarSaathi $draft".take(600)
+            })
+            planningTopics.forEach { label ->
+                DarkFilterPill(label, topic == label && activeTool.isBlank(), { if (!busy) { topic = label; activeTool = "" } })
             }
         }
-        key(mode) {
-            OutlinedTextField(
-                value = drafts[mode].orEmpty(), onValueChange = { drafts[mode] = it.take(600) },
-                label = { Text(if (mode == ChatAudience.GROUP) "Message the group" else "Ask SafarSaathi") },
-                enabled = !busy && current != null, maxLines = 3, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        OutlinedTextField(
+            value = draft, onValueChange = { draft = it.take(600) },
+            label = { Text("Message group (mention @SafarSaathi)") },
+            enabled = !busy && current != null, maxLines = 3, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             if (current?.owner == true) {
                 TextButton(onClick = { showAccessInline = !showAccessInline }, enabled = !busy) {
@@ -395,7 +359,7 @@ internal fun TripChatScreen(
                 TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Refresh") }
             }
             CoralPillButton(
-                text = if (mode == ChatAudience.PRIVATE) "Ask privately" else "Send",
+                text = if (mentionsGuide) "Ask @SafarSaathi" else "Send",
                 onClick = { send() },
             )
         }

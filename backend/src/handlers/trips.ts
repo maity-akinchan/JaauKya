@@ -186,22 +186,24 @@ export function createTripsHandler(
         const message = { ...body, id: crypto.randomUUID(), sentAt: new Date().toISOString(),
           author: /@|^safarsaathi$/i.test(auth.name.trim()) ? "Trip member" : auth.name || "Trip member",
           moderationStatus };
-        if (body.topic === "SafarSaathi") {
+        const mentionsGuide = /@safarsaathi\b/i.test(body.text);
+        if (body.topic === "SafarSaathi" || mentionsGuide) {
           if (moderationStatus === "pending") {
             await repo.postMessage(tripId, message, auth.sub);
             return jsonResponse(202, { message, pendingReview: true });
           }
           const trip = await repo.getTrip(tripId);
           if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+          const cleanQuestion = body.text.replace(/@safarsaathi\b/gi, "").trim() || body.text;
           // A group answer sees only this question and shared facts, never private exchanges.
           const shared = { ...trip, versions: [], checkIns: [], tasks: trip.tasks.filter(t => t.visible) };
-          const language = /[\u0980-\u09ff]/.test(body.text) ? "bn-IN" : /[\u0900-\u097f]/.test(body.text) ? "hi-IN" : "en-IN";
+          const language = /[\u0980-\u09ff]/.test(cleanQuestion) ? "bn-IN" : /[\u0900-\u097f]/.test(cleanQuestion) ? "hi-IN" : "en-IN";
           let summary: string;
           await enforceUserQuota(repo, auth.sub, "trip_assistant");
           try {
-            summary = (await guide.askGrounded({trip:shared, language, question:body.text})).answerSummary;
+            summary = (await guide.askGrounded({trip:shared, language, question:cleanQuestion})).answerSummary;
           } catch {
-            summary = matchConcernLocally(shared, body.text, language).answerSummary;
+            summary = matchConcernLocally(shared, cleanQuestion, language).answerSummary;
           }
           const answer = { id: crypto.randomUUID(), sentAt: new Date().toISOString(),
             topic: "Assistant", author: "SafarSaathi", text: summary.slice(0, 1600) };

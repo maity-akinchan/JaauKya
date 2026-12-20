@@ -436,4 +436,35 @@ describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters &
     expect(JSON.parse((enrich2 as { body: string }).body).sourcesUsed.cached).toBe(true);
     expect(webSearchSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("activates SafarSaathi in trip group chat when mentioned with @SafarSaathi", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "trav-1", role: "OWNER" });
+    const askGrounded = vi.fn(async (input: Parameters<AwsBedrockClient["askGrounded"]>[0]) =>
+      matchConcernLocally(input.trip, input.question, input.language)
+    );
+    const handler = createTripsHandler(
+      repo,
+      { askGrounded },
+      {
+        moderateContent: async () => ({ status: "APPROVED", provider: "bedrock" as const }),
+      }
+    );
+    const res = await handler(
+      makeEvent({
+        method: "POST",
+        path: `/v1/trips/${trip.id}/messages`,
+        sub: "trav-1",
+        pathParameters: { tripId: trip.id },
+        body: { topic: "Chat", text: "@SafarSaathi is heating available?" },
+      })
+    );
+    expect((res as { statusCode: number }).statusCode).toBe(201);
+    const parsed = JSON.parse((res as { body: string }).body);
+    expect(parsed.answer).toBeDefined();
+    expect(parsed.answer.author).toBe("SafarSaathi");
+    expect(askGrounded).toHaveBeenCalledTimes(1);
+    expect(askGrounded.mock.calls[0][0].question).toBe("is heating available?");
+  });
 });

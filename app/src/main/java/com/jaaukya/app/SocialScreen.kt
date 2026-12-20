@@ -2,6 +2,7 @@ package com.jaaukya.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +38,15 @@ internal fun SocialScreen(
     val scope = rememberCoroutineScope()
     var rooms by remember { mutableStateOf<List<SocialRoom>?>(null) }
     var selected by remember { mutableStateOf<String?>(null) }
+    var guideOpen by remember { mutableStateOf(false) }
+    var taggedTrip by remember { mutableStateOf<Trip?>(null) }
+    var guideDraft by remember { mutableStateOf("") }
+    var guideBusy by remember { mutableStateOf(false) }
+    val guideTurns = remember {
+        mutableStateListOf(
+            Triple("welcome", false, "Namaste! Message me directly anytime. Type #trip to choose a trip to talk about."),
+        )
+    }
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -48,6 +58,10 @@ internal fun SocialScreen(
 
     fun back() {
         if (busy) return
+        if (guideOpen) {
+            guideOpen = false
+            return
+        }
         if (!creating && selected == null) return onClose()
         creating = false
         selected = null
@@ -103,18 +117,101 @@ internal fun SocialScreen(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CircleIconButton(Icons.Rounded.ArrowBackIosNew, "Back", ::back)
             Text(
-                room?.title ?: if (creating) "New chat" else "Chats & invites",
+                when {
+                    guideOpen -> "SafarSaathi"
+                    room != null -> room.title
+                    creating -> "New chat"
+                    else -> "Chats & invites"
+                },
                 Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,
             )
-            if (!creating) CircleIconButton(Icons.Rounded.Refresh, "Refresh", {
+            if (!creating && !guideOpen) CircleIconButton(Icons.Rounded.Refresh, "Refresh", {
                 error = ""
                 refresh++
             })
         }
-        if (busy || (rooms == null && error.isEmpty() && !creating)) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy || (rooms == null && error.isEmpty() && !creating && !guideOpen)) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotEmpty()) Text(error, color = JaauKyaColors.StatusRed)
         when {
+            guideOpen -> {
+                fun sendGuide(raw: String) {
+                    val text = raw.trim()
+                    if (text.isBlank() || guideBusy) return
+                    guideDraft = ""
+                    guideTurns.add(Triple(newId(), true, text))
+                    val wantsPicker = Regex("^#trip\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
+                        (taggedTrip == null && Regex("#trip\\b", RegexOption.IGNORE_CASE).containsMatchIn(text))
+                    val activeTrip = taggedTrip
+                    if (wantsPicker || activeTrip == null) {
+                        guideTurns.add(
+                            Triple(
+                                "pick-${newId()}",
+                                false,
+                                if (trips.isNotEmpty()) "Which trip would you like to talk about? Tap one below."
+                                else "Create or open a trip first, then tag #trip here.",
+                            ),
+                        )
+                        return
+                    }
+                    guideBusy = true
+                    val cleaned = text.replace(Regex("#trip\\b", RegexOption.IGNORE_CASE), "").trim().ifBlank { text }
+                    scope.launch {
+                        aws.askConcern(activeTrip, cleaned, "en-IN")
+                            .onSuccess { ans -> guideTurns.add(Triple(newId(), false, ans.answerSummary)) }
+                            .onFailure {
+                                val fallback = matchConcernLocally(activeTrip, cleaned, "en-IN")
+                                guideTurns.add(Triple(newId(), false, fallback.answerSummary))
+                            }
+                        guideBusy = false
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val currentTag = taggedTrip
+                    if (currentTag != null) {
+                        DarkFilterPill("#${currentTag.title} ×", true, { taggedTrip = null })
+                    } else {
+                        DarkFilterPill("#trip · Select trip", false, { sendGuide("#trip") })
+                    }
+                    trips.forEach { t ->
+                        if (t.id != currentTag?.id) {
+                            DarkFilterPill("#${t.title}", false, {
+                                taggedTrip = t
+                                guideTurns.add(Triple(newId(), false, "Got it — we're talking about ${t.title}. What would you like to check?"))
+                            })
+                        }
+                    }
+                }
+                if (guideBusy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    reverseLayout = true,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(guideTurns.asReversed(), key = { it.first }) { (_, fromUser, body) ->
+                        Panel(containerColor = if (fromUser) JaauKyaColors.PastelMint else JaauKyaColors.SurfaceWhite) {
+                            Text(if (fromUser) "You" else "SafarSaathi", style = MaterialTheme.typography.labelLarge)
+                            Text(body)
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        guideDraft, { if (it.length <= 600) guideDraft = it }, Modifier.weight(1f),
+                        enabled = !guideBusy,
+                        placeholder = { Text(taggedTrip?.let { "Ask about ${it.title}…" } ?: "Type #trip to choose a trip…") },
+                        maxLines = 3,
+                    )
+                    IconButton(
+                        onClick = { sendGuide(guideDraft) },
+                        enabled = !guideBusy && guideDraft.isNotBlank(),
+                    ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
+                }
+            }
             creating -> NewSocialRoom(inviteChoices(circle, self, emptyList()), trips, busy) { params ->
                 submit {
                     val created = aws.createSocialRoom(params).getOrThrow()
@@ -124,6 +221,16 @@ internal fun SocialScreen(
                 }
             }
             room == null -> {
+                // Pinned SafarSaathi DM at the very top of DMs
+                Panel(containerColor = JaauKyaColors.PastelCream, onClick = { guideOpen = true; error = "" }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = JaauKyaColors.CoralDeep)
+                        Column(Modifier.weight(1f)) {
+                            Text("SafarSaathi · Pinned", style = MaterialTheme.typography.titleMedium)
+                            Text("Direct chat · type #trip to tag a trip", color = JaauKyaColors.Muted)
+                        }
+                    }
+                }
                 Button(onClick = { creating = true; error = "" }, modifier = Modifier.fillMaxWidth()) {
                     Text("New chat, group or trip invite")
                 }

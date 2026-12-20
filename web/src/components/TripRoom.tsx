@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import type { ChatToolPayload, CircleConnection } from "@jaaukya/shared";
 import type { AuthSession } from "@/lib/auth";
-import { addTripFriend, removeTripFriend, fetchRegionSpots, askConcern, fetchCircle, tripRoom, voteTripPoll, type TripMessage } from "@/lib/api";
+import { addTripFriend, removeTripFriend, fetchRegionSpots, fetchCircle, tripRoom, voteTripPoll, type TripMessage } from "@/lib/api";
 
 const prompts = {
-  Chat: "Write to the group", Place: "Which destination and why?",
+  Chat: "Write to the group (mention @SafarSaathi to ask the guide)",
+  Place: "Which destination and why?",
   Dates: "When are you free?", Budget: "Suggest a shared spending limit",
   Stay: "Suggest a stay and price", Travel: "Route, date and departure",
   Food: "Food preferences or a place to try", Booking: "What still needs booking?",
-  Private: "Ask SafarSaathi privately", SafarSaathi: "Ask SafarSaathi with the group",
 };
 
 export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;regionCode?:string|null}) {
@@ -23,7 +23,6 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
   const [friends,setFriends] = useState<CircleConnection[]>([]);
   const [topic,setTopic] = useState<keyof typeof prompts>("Chat");
   const [draft,setDraft] = useState("");
-  const [answer,setAnswer] = useState("");
   const [notice,setNotice] = useState("");
   const [total,setTotal] = useState("");
   const [people,setPeople] = useState("");
@@ -58,7 +57,7 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
             setOffline(false);
           }
         }
-      } catch { if (!stopped) { setOffline(true); setMessages([]); setOwner(false); setMembers([]); setAnswer(""); } }
+      } catch { if (!stopped) { setOffline(true); setMessages([]); setOwner(false); setMembers([]); } }
       finally { if (!stopped) timer = setTimeout(refresh,15000); }
     }
     void refresh();
@@ -75,15 +74,10 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
     setBusy(true);
     setNotice("");
     try {
-      if (topic==="Private" && !toolPayload) {
-        const result = await askConcern(session,id,text,"en-IN");
-        setAnswer(result.answerSummary);
-      } else {
-        const {message,answer:reply} = await tripRoom(session,id,{topic: toolPayload ? "Chat" : topic, text, toolPayload});
-        if (message?.moderationStatus === "pending") {
-          setNotice("Your message is saved and awaiting moderation before it can be shared.");
-        } else if (message) setMessages(old=>[...old.filter(m=>m.id!==message.id && m.id!==reply?.id),message,...(reply?[reply]:[])].slice(-300));
-      }
+      const {message,answer:reply} = await tripRoom(session,id,{topic: toolPayload ? "Chat" : topic, text, toolPayload});
+      if (message?.moderationStatus === "pending") {
+        setNotice("Your message is saved and awaiting moderation before it can be shared.");
+      } else if (message) setMessages(old=>[...old.filter(m=>m.id!==message.id && m.id!==reply?.id),message,...(reply?[reply]:[])].slice(-300));
       if (!toolPayload) setDraft("");
     } catch { setNotice("Couldn’t send. Your draft is still here."); }
     finally { setBusy(false); }
@@ -99,7 +93,7 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
   }
   return <details className="mt-5 rounded-3xl bg-white p-5" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-bold">Trip chat and planning</summary>
-    <p className="my-3 text-sm">Plan solo with SafarSaathi or share ideas with trip members. Members can read the group history.</p>
+    <p className="my-3 text-sm">Chat with trip members, run polls, or mention <strong>@SafarSaathi</strong> to bring the guide into the conversation. For 1-on-1 chat, open SafarSaathi at the top of Chats.</p>
     {owner && <details className="mb-3 text-sm">
       <summary className="cursor-pointer font-semibold">Manage trip access</summary>
       {members.map(m=><button key={m.userSub} className="mr-3 py-2 font-bold" disabled={busy} onClick={async()=>{
@@ -202,10 +196,21 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
           {tool === "poll" ? "+ Poll" : tool === "stay" ? "+ Stay / Plan B" : "+ Route / Plan B"}
         </button>
       ))}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setActiveTool("");
+          setDraft((cur) => (/@safarsaathi\b/i.test(cur) ? cur : `@SafarSaathi ${cur}`.slice(0, 600)));
+        }}
+        className="rounded-full bg-[#EAF4F4] px-3 py-1.5 text-xs font-bold text-[#141923]"
+      >
+        @SafarSaathi
+      </button>
       {(Object.keys(prompts) as (keyof typeof prompts)[]).map(key=>
-        <button key={key} aria-pressed={topic===key} disabled={busy}
-          onClick={()=>{if ((key==="Private") !== (topic==="Private") && draft) { setNotice("Send or clear your draft before switching between private and group chat."); return; } setNotice("");setTopic(key);setPlaces([]);setAnswer("");setActiveTool("");}}
-          className="rounded-full border px-3 py-2 text-xs aria-pressed:bg-[#141923] aria-pressed:text-white">{key==="Private"?"SafarSaathi · Private":key==="SafarSaathi"?"SafarSaathi · Group":key}</button>)}
+        <button key={key} aria-pressed={topic===key && !activeTool} disabled={busy}
+          onClick={()=>{setNotice("");setTopic(key);setPlaces([]);setActiveTool("");}}
+          className="rounded-full border px-3 py-2 text-xs aria-pressed:bg-[#141923] aria-pressed:text-white">{key}</button>)}
     </div>
     {activeTool && (
       <div className="my-3 space-y-2 rounded-2xl bg-[#FAF8F5] p-3 text-sm">
@@ -309,12 +314,11 @@ export function TripRoom({session,id,regionCode}:{session:AuthSession;id:string;
       {places.map((p,i)=><button key={i} disabled={!!draft} onClick={()=>setDraft(p.slice(0,600))}
         className="block py-2 text-left text-sm font-semibold">Suggest {p}</button>)}
     </div>}
-    <p className="my-2 text-xs">{topic==="Private"?"Only you see this reply. Uses the trip plan, without group messages.":topic==="SafarSaathi"?"Everyone on the trip sees your question and the reply. Private conversations stay separate.":"Visible to trip members. Leave out private booking details."}</p>
+    <p className="my-2 text-xs">Visible to trip members. Leave out private booking details. Mention @SafarSaathi to ask the guide here.</p>
     <textarea aria-label={prompts[topic]} className="w-full rounded-xl border p-3" maxLength={600}
       value={draft} disabled={busy} placeholder={prompts[topic]} onChange={e=>setDraft(e.target.value)}/>
     <button className="rounded-full bg-[#141923] px-4 py-2 text-sm text-white disabled:opacity-50"
-      disabled={busy || !draft.trim()} onClick={() => void send()}>{topic==="Private"?"Ask privately":topic==="SafarSaathi"?"Ask in group":"Send to group"}</button>
-    {answer && <p className="mt-3 rounded-xl bg-[#FFF4EA] p-3" role="status">{answer}</p>}
+      disabled={busy || !draft.trim()} onClick={() => void send()}>{/@safarsaathi\b/i.test(draft) ? "Ask @SafarSaathi" : "Send to group"}</button>
     {notice && <p role="status">{notice}</p>}
   </details>;
 }
