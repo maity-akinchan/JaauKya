@@ -747,12 +747,13 @@ class AwsGatewayClient(
     }
 
     suspend fun acceptFamilyRequest(
-        trip: Trip, version: Int, feedbackId: String, question: String, item: String,
+        trip: Trip, version: Int, feedbackId: String, question: String, item: String, applyToPlan: Boolean = false,
     ): Result<Trip> = runSafeCall("Couldn’t add this request.") {
         val payload = buildJsonObject {
             put("action", "Accept")
             put("expectedRevision", trip.revision)
             put("feedbackId", feedbackId)
+            put("applyToPlan", applyToPlan)
             put("question", question)
             put("item", item)
         }

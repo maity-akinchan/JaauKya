@@ -286,6 +286,18 @@ describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters &
     expect(await post("owner", accept)).toMatchObject({ statusCode: 200 });
     expect((await repo.getTrip(trip.id))?.tasks.filter(task => task.question === accept.question)).toHaveLength(1);
     expect(version.trip.tasks.some(task => task.question === accept.question)).toBe(false);
+
+    expect(await post("mum", { action: "Change", item: "Return time", text: "18:30" })).toMatchObject({ statusCode: 201 });
+    const request = (await repo.getFamilyVersion(trip.id, 1))!.feedback.at(-1)!;
+    const apply = { ...accept, applyToPlan: true, expectedRevision: 2, question: "18:30", feedbackId: request.id };
+    expect(await post("mum", apply)).toMatchObject({ statusCode: 403 });
+    expect(await post("owner", { ...apply, question: "later" })).toMatchObject({ statusCode: 400 });
+    expect(await post("owner", { ...apply, expectedRevision: 1 })).toMatchObject({ statusCode: 409 });
+    expect(await post("owner", apply)).toMatchObject({ statusCode: 200 });
+    const updated = (await repo.getTrip(trip.id))!;
+    expect(updated.options[updated.selected].departure).toBe("18:30");
+    expect((await repo.getFamilyVersion(trip.id, 1))!.trip.options[0].departure).toBe(version.trip.options[0].departure);
+
   });
 
   it("creates interactive poll messages in Trip Chat and toggles votes atomically", async () => {

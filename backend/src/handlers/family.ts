@@ -5,6 +5,7 @@ import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import {
   computeDiff,
   TaskSchema,
+  draftPlanEdit,
   type Version,
   formatNow,
   projectFamilyVersion,
@@ -37,6 +38,7 @@ function familyDiff(previous: Version, current: Version) {
 
 const SubmitFeedbackSchema = z.union([z.object({
   action: z.literal("Accept"),
+  applyToPlan: z.boolean().optional(),
   feedbackId: z.string().min(1),
   expectedRevision: z.number().int().positive(),
   question: z.string().trim().min(1).max(240),
@@ -235,6 +237,13 @@ export function createFamilyHandler(
           }
           const trip = await repo.getTrip(tripId);
           if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+          if (body.applyToPlan) {
+            const edit = request.action === "Change" && draftPlanEdit(trip, request.item, body.question);
+            if (!edit) throw new HttpError(400, "INVALID_EDIT", "Choose a supported plan change with a valid value.");
+            if (edit.before === edit.value) return jsonResponse(200, { trip: { ...trip, versions: [] } });
+            const saved = await repo.saveTripOptimistic(edit.trip, body.expectedRevision);
+            return jsonResponse(200, { trip: { ...saved, versions: [] } });
+          }
           // Stable IDs make retries idempotent. Only the reviewed checklist
           // wording is added. The original family note stays on its version.
           const id = `family-${versionNumber}-${body.feedbackId}`;

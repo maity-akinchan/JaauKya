@@ -1,5 +1,6 @@
 "use client";
 
+import { draftPlanEdit } from "@jaaukya/shared";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import type { CircleConnection, Trip, Version } from "@jaaukya/shared";
@@ -245,7 +246,13 @@ export function FamilyProposals({
                         trip.tasks.some(task => task.id === `family-${version.number}-${feedback.id}`)
                           ? <p className="mt-2 font-bold text-[#1D7A56]">Added to checklist</p>
                           : <details className="mt-2">
-                              <summary className="cursor-pointer font-bold">Review for group checklist</summary>
+                              <summary className="cursor-pointer font-bold">Review request</summary>
+                              {feedback.action === "Change" && (() => {
+                                const edit = draftPlanEdit(trip, feedback.item, feedback.text);
+                                return edit && <p className="mt-2 text-[#6B7280]">
+                                  Current draft: {edit.before || "Unset"} · Requested: {edit.value}
+                                </p>;
+                              })()}
                               <form onSubmit={async event => {
                                 event.preventDefault();
                                 const question = String(new FormData(event.currentTarget).get("question")).trim();
@@ -253,18 +260,25 @@ export function FamilyProposals({
                                 setAccepting(true);
                                 setHistoryError("");
                                 try {
-                                  await acceptFamilyRequest(session, trip, version.number, feedback.id, question, feedback.item);
+                                  const submitter = (event.nativeEvent as SubmitEvent).submitter;
+                                  const apply = submitter?.getAttribute("value") === "apply";
+                                  await acceptFamilyRequest(session, trip, version.number, feedback.id, question, feedback.item, apply);
                                   await refreshTrip();
                                 } catch (err) {
                                   setHistoryError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
                                   setNeedsReview(true);
                                 } finally { setAccepting(false); }
                               }}>
-                                <label>Edit the wording before sharing with the group (240 characters)
+                                <label>Check wording or new value
                                   <textarea name="question" className={inputClass} defaultValue={feedback.text}
                                     required maxLength={240} rows={3} />
                                 </label>
-                                <button disabled={accepting} className={linkClass}>Accept and add to checklist</button>
+                                <div className="flex flex-wrap gap-3">
+                                  <button disabled={accepting} className={linkClass}>Add to checklist</button>
+                                  {feedback.action === "Change" && draftPlanEdit(trip, feedback.item, feedback.text) && (
+                                    <button type="submit" value="apply" disabled={accepting} className={linkClass}>Apply to draft</button>
+                                  )}
+                                </div>
                               </form>
                             </details>
                       )}
