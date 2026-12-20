@@ -28,27 +28,10 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - name: Resolve updated workspace lock without lifecycle scripts
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          node - <<'NODE'
-          const lock = require("./package-lock.json");
-          for (const item of Object.values(lock.packages)) {
-            if (item.resolved && !item.link && !item.resolved.startsWith("https://registry.npmjs.org/")) throw Error("Unexpected registry");
-          }
-          const data = require("node:zlib").gzipSync(JSON.stringify(lock)).toString("base64");
-          for (const part of data.match(/.{1,3000}/g)) console.log("RegistryLockPart",part);
-          NODE
       - name: Install workspace dependencies
         run: npm ci
-      - name: Report dependency maintenance needs
-        run: |
-          npm audit --json | node -e '
-            const data=JSON.parse(require("fs").readFileSync(0,"utf8"));
-            if (!data.vulnerabilities) throw new Error("No dependency report");
-            for (const [name,v] of Object.entries(data.vulnerabilities))
-              console.log("Dependency",name,v.severity,JSON.stringify(v.fixAvailable));
-          '
+      - name: Check dependencies
+        run: npm audit --audit-level=high
       - name: Build shared package and export canonical seeds
         run: npm run build --workspace=shared
       - name: Verify Android seed bundle matches shared export
@@ -84,7 +67,6 @@ jobs:
           cache: 'npm'
       - name: Install workspace dependencies and sync seeds
         run: |
-          npm install --package-lock-only --ignore-scripts
           npm ci
           npm run build --workspace=shared
           node shared/scripts/export-seeds.mjs app/src/main/res/raw/jaaukya_seeds.json

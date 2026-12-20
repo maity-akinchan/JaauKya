@@ -22,6 +22,7 @@ export function FamilyProposals({
   const [circle, setCircle] = useState<CircleConnection[] | null>(null);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [circleError, setCircleError] = useState("");
+  const [restricted, setRestricted] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [circleRefresh, setCircleRefresh] = useState(0);
   const [historyRefresh, setHistoryRefresh] = useState(0);
@@ -54,13 +55,15 @@ export function FamilyProposals({
 
   useEffect(() => {
     let cancelled = false;
+    setRestricted(false);
     setHistoryError("");
     fetchProposalHistory(session, trip.id)
       .then((history) => {
         if (!cancelled) setVersions(history);
       })
       .catch((err) => {
-        if (!cancelled) setHistoryError(toConsumerErrorMessage(err));
+        if (!cancelled && err instanceof ApiClientError && err.statusCode === 403) setRestricted(true);
+        else if (!cancelled) setHistoryError(toConsumerErrorMessage(err));
       });
     return () => { cancelled = true; };
   }, [session, trip.id, historyRefresh]);
@@ -132,6 +135,7 @@ export function FamilyProposals({
     }
   }
 
+  if (restricted) return <p className="mt-4 text-sm text-[#485565]">The organiser manages family sharing for this trip.</p>;
   return (
     <section aria-labelledby="family-proposals-title" className="mt-5 rounded-[22px] bg-white p-4 shadow-xs [overflow-wrap:anywhere]">
       <h2 id="family-proposals-title" className="text-base font-extrabold text-[#141923]">Share with family</h2>
@@ -187,7 +191,7 @@ export function FamilyProposals({
             disabled={!recipient || publishing || needsReview}
             className="rounded-full bg-[#141923] px-4 py-2.5 font-bold text-white disabled:opacity-50"
           >
-            {publishing ? "Publishing…" : "Publish proposal"}
+            {publishing ? "Sharing…" : "Share with family"}
           </button>
           {publishError && <p role="alert" className="text-[#B85C14]">{publishError}</p>}
           {needsReview && (
@@ -223,7 +227,7 @@ export function FamilyProposals({
                 </Link>
                 {!version.revoked && (
                   <button type="button" disabled={revokingVersion !== null} onClick={() => handleRevoke(version)} className={`${linkClass} disabled:opacity-50`}>
-                    {revokingVersion === version.number ? "Revoking…" : "Revoke access"}
+                    {revokingVersion === version.number ? "Stopping…" : "Stop sharing"}
                   </button>
                 )}
               </div>

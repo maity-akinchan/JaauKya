@@ -81,11 +81,12 @@ fun Family(
     val scope = rememberCoroutineScope()
     var editing by rememberSaveable(t.id) { mutableStateOf(false) }
     var preview by remember(t.id) {
-        mutableStateOf(if (openFirstDeckOnStart) t.publish(note = "").versions.last() else null)
+        mutableStateOf(if (openFirstDeckOnStart) t.publish("Family", "", false, false, "").versions.last() else null)
     }
     var selected by remember(t.id) { mutableStateOf<FamilyReview?>(null) }
     var forwarding by remember(t.id) { mutableStateOf<Feedback?>(null) }
     var checkIn by rememberSaveable(t.id) { mutableStateOf(false) }
+    var restricted by remember(t.id) { mutableStateOf(false) }
     var versions by remember(t.id) { mutableStateOf(emptyList<Version>()) }
     var revoking by remember(t.id) { mutableStateOf<Version?>(null) }
     var busy by remember(t.id) { mutableStateOf(false) }
@@ -97,11 +98,19 @@ fun Family(
         notice = ""
         aws.fetchFamilyVersions(t.id)
             .onSuccess { versions = it.sortedByDescending { v -> v.number } }
-            .onFailure { notice = it.message ?: "Couldn’t load history." }
+            .onFailure {
+                if (it is ConsumerApiException && it.statusCode == 403) restricted = true
+                else notice = it.message ?: "Couldn’t load history."
+            }
         busy = false
     }
     LaunchedEffect(t.id) {
         if (t.revision > 0 && aws.isConfigured) refresh()
+    }
+
+    if (restricted) {
+        Text("The organiser manages family sharing for this trip.")
+        return
     }
 
     // Hero Show My Family Card
@@ -121,11 +130,11 @@ fun Family(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CoralPillButton(
                 text = "Preview draft",
-                onClick = { preview = t.publish(note = "").versions.last() },
+                onClick = { preview = t.publish("Family", "", false, false, "").versions.last() },
                 modifier = Modifier.weight(1f),
             )
             CoralPillButton(
-                text = "Publish…",
+                text = "Share…",
                 onClick = { editing = true },
                 soft = true,
             )
@@ -133,12 +142,12 @@ fun Family(
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Published decks", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        Text("Shared plans", Modifier.weight(1f), fontWeight = FontWeight.Bold)
         TextButton(enabled = !busy, onClick = { scope.launch { refresh() } }) { Text("Refresh feedback") }
     }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (notice.isNotBlank()) Text(notice)
-    else if (!busy && versions.isEmpty()) Text("No decks published yet.", color = JaauKyaColors.Muted)
+    else if (!busy && versions.isEmpty()) Text("No plans shared yet.", color = JaauKyaColors.Muted)
 
     revoking?.let { deck ->
         AlertDialog(
@@ -193,10 +202,10 @@ fun Family(
                             .onFailure { notice = it.message ?: "Couldn’t open this deck." }
                         busy = false
                     }
-                }) { Text("Open deck") }
+                }) { Text("View plan") }
             }
             if (!version.revoked) {
-                TextButton(enabled = !busy, onClick = { revoking = version }) { Text("Revoke access") }
+                TextButton(enabled = !busy, onClick = { revoking = version }) { Text("Stop sharing") }
             }
             version.feedback.forEach { response ->
                 HorizontalDivider(Modifier.padding(vertical = 10.dp), color = JaauKyaColors.Divider)
@@ -251,7 +260,7 @@ fun Family(
         var error by remember { mutableStateOf("") }
         var publishing by remember { mutableStateOf(false) }
         val revision = rememberSaveable(t.id) { t.revision }
-        Editor("Publish to family", { if (!publishing) editing = false }, {
+        Editor("Share with family", { if (!publishing) editing = false }, {
             when {
                 busy || publishing -> Unit
                 contact == null -> error = "Choose a linked contact first."
@@ -283,7 +292,7 @@ fun Family(
                     }
                 }
             }
-        }, confirmLabel = if (publishing) "Publishing…" else "Publish") {
+        }, confirmLabel = if (publishing) "Sharing…" else "Share") {
             if (contacts.isEmpty()) Text("Add a registered family member by email in Profile → Family & Friends to publish.")
             contacts.forEach { person ->
                 FilterChip(
@@ -477,7 +486,7 @@ internal fun FamilySwipeDeckDialog(
                 CircleIconButton(Icons.Rounded.Close, "Close deck", onClose)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = if (draft) "Local draft · Not published" else "For ${version.recipient} · v${version.number}",
+                        text = if (draft) "Private draft" else "For ${version.recipient} · v${version.number}",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp,
                         color = JaauKyaColors.Charcoal,

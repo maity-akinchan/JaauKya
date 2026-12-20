@@ -10,7 +10,7 @@ Open Chat on Android or Trip chat and planning in the web trip preview. Ask priv
 
 Regional totals count distinct creators of new trips since rollout. Totals are hidden below 100 and rounded down to the nearest hundred. They do not measure attendance, bookings or individual attractions.
 
-**Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 15 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
+**Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 16 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
 
 Trip details come from travelers and their sources. Quotes can change. Review outstanding checks before making decisions about weather, access or bookings.
 
