@@ -89,7 +89,9 @@ export function createUpdatesHandler(
 
       if (method === "GET") {
         const isMember = (await repo.getMemberGrant(tripId, auth.sub)) !== null;
-        if (!isMember) {
+        const parentGrant = await repo.getParentGrant(tripId, auth.sub);
+        const isGuardian = parentGrant !== null && !parentGrant.revoked;
+        if (!isMember && !isGuardian) {
           throw new HttpError(403, "ACCESS_DENIED", "Not authorized to read updates for this trip.");
         }
         return jsonResponse(200, { updates: await repo.listQuickUpdates(tripId) });
@@ -110,11 +112,25 @@ export function createUpdatesHandler(
           message: body.message,
           createdAt: nowIso,
           nextUpdateAtIso: body.nextUpdateAtIso,
+          latitude: body.latitude,
+          longitude: body.longitude,
+          accuracyMeters: body.accuracyMeters,
+          checkpointName: body.checkpointName,
+          autoDetected: body.autoDetected,
+          mediaId: body.mediaId,
+          mediaType: body.mediaType,
+          viewOnce: body.viewOnce,
+          viewedBy: body.viewOnce ? [] : undefined,
         };
         await repo.putQuickUpdate(update);
 
+        const subject = body.checkpointName
+          ? `Jaau Kya? · Reached ${body.checkpointName}`
+          : body.kind === "live_location"
+            ? "Jaau Kya? · Location check-in"
+            : "Jaau Kya? · Trip update";
         try {
-          await notifier.publishUpdate("Jaau Kya? · Trip update", "Open Jaau Kya? to read the update.");
+          await notifier.publishUpdate(subject, `${auth.name}: ${body.message.slice(0, 140)}`);
         } catch {
           logStructured("WARN", "update_notification_failed", {});
         }

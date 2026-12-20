@@ -66,6 +66,15 @@ export interface StoredQuickUpdate {
   message: string;
   createdAt: string;
   nextUpdateAtIso?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  checkpointName?: string;
+  autoDetected?: boolean;
+  mediaId?: string;
+  mediaType?: "image" | "video" | "audio";
+  viewOnce?: boolean;
+  viewedBy?: string[];
 }
 
 export interface StoredReminder {
@@ -106,6 +115,8 @@ export interface TripMessage {
   tags?: string[];
   mediaId?: string;
   mediaType?: "image" | "video" | "audio";
+  viewOnce?: boolean;
+  viewedBy?: string[];
   reactions?: Record<string, string[]>;
 }
 
@@ -134,6 +145,11 @@ export interface TripRepositoryPort {
     tripId: string,
     messageId: string,
     reaction: ChatReactionKey,
+    userSub: string
+  ): Promise<TripMessage | null>;
+  markMessageViewed?(
+    tripId: string,
+    messageId: string,
     userSub: string
   ): Promise<TripMessage | null>;
   getConversationTurns?(tripId: string, userSub: string): Promise<ConversationTurn[]>;
@@ -2065,6 +2081,36 @@ export class DynamoTripRepository implements FullRepositoryPort {
       ...msg,
       reactions: applyReactionToggle(msg.reactions, reaction, userSub),
     };
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: { ...row, message: updatedMsg },
+      })
+    );
+    return updatedMsg;
+  }
+
+  async markMessageViewed(
+    tripId: string,
+    messageId: string,
+    userSub: string
+  ): Promise<TripMessage | null> {
+    const PK = "TRIP#" + tripId;
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :trip AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":trip": PK, ":prefix": "CHAT#" },
+        Limit: 100,
+        ScanIndexForward: false,
+        ConsistentRead: true,
+      })
+    );
+    const row = (res.Items ?? []).find((r) => (r.message as TripMessage | undefined)?.id === messageId);
+    if (!row) return null;
+    const msg = row.message as TripMessage;
+    const viewedBy = [...new Set([...(msg.viewedBy ?? []), userSub])];
+    const updatedMsg: TripMessage = { ...msg, viewedBy };
     await this.doc.send(
       new PutCommand({
         TableName: this.tableName,

@@ -1,6 +1,7 @@
 "use client";
 
 import { TripRoom } from "@/components/TripRoom";
+import { TripMapCard } from "@/components/TripMapCard";
 import { EmergencyCard } from "@/components/EmergencyCard";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
@@ -31,6 +32,7 @@ import { ParentCompanionChat } from "@/components/ParentCompanionChat";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import type { AuthSession } from "@/lib/auth";
 import {
+  apiFetch,
   fetchProposalDetail,
   fetchTripPlanForPreview,
   submitParentFeedback,
@@ -245,6 +247,27 @@ function TripDetailContent({
           <p className="mt-1 text-sm font-medium text-[#6B7280]">
             {trip.origin} → {trip.destination} · {trip.dates}
           </p>
+        </div>
+
+        <div className="mt-4">
+          <TripMapCard
+            session={session}
+            trip={trip}
+            canEdit={isPreviewMode}
+            onSaveTrip={
+              isPreviewMode
+                ? async (updated) => {
+                    const res = await apiFetch(session, `/v1/trips/${encodeURIComponent(tripId)}`, {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ expectedRevision: trip.revision, trip: updated }),
+                    });
+                    const payload = await res.json();
+                    if (payload.trip) setData(wrapTripAsPreviewVersion(payload.trip));
+                  }
+                : undefined
+            }
+          />
         </div>
 
         {isPreviewMode && (

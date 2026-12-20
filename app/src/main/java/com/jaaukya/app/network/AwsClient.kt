@@ -62,6 +62,8 @@ data class TripChatMessage(
     val tags: List<String> = emptyList(),
     val mediaId: String? = null,
     val mediaType: String? = null,
+    val viewOnce: Boolean = false,
+    val viewedBy: List<String> = emptyList(),
     val reactions: Map<String, List<String>> = emptyMap(),
 )
 
@@ -200,6 +202,48 @@ private data class PostTripChatPayload(
     val toolPayload: ChatToolPayload? = null,
     val mediaId: String? = null,
     val mediaType: String? = null,
+)
+
+@Serializable
+data class LocationSearchPlace(
+    val placeId: String,
+    val name: String,
+    val city: String = "",
+    val address: String = "",
+    val latitude: Double,
+    val longitude: Double,
+    val mapUrl: String = "",
+    val category: String = "other",
+)
+
+@Serializable
+private data class LocationSearchEnvelope(val places: List<LocationSearchPlace> = emptyList())
+
+@Serializable
+data class RouteEstimateResponse(
+    val distanceKm: Double,
+    val estimatedMinutes: Int,
+    val etaLabel: String,
+    val basis: String = "estimated_road",
+)
+
+@Serializable
+private data class RouteEstimateRequest(
+    val from: GeoCoords,
+    val to: GeoCoords,
+    val mode: String? = null,
+)
+
+@Serializable
+private data class RichQuickUpdatePayload(
+    val message: String,
+    val kind: String = "custom",
+    val nextUpdateAtIso: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val accuracyMeters: Double? = null,
+    val checkpointName: String? = null,
+    val autoDetected: Boolean? = null,
 )
 
 @Serializable
@@ -587,6 +631,53 @@ class AwsGatewayClient(
             val raw = tripRequest("$tripId/messages/$messageId/react", json.encodeToString(ReactMessagePayload(reaction)))
             json.decodeFromString<SingleMessageEnvelope>(raw).message
         }
+
+    suspend fun searchLocationPlaces(query: String, regionCode: String? = null): Result<List<LocationSearchPlace>> =
+        runSafeCall("Couldn’t search places right now.") {
+            if (query.trim().length < 2) return@runSafeCall emptyList()
+            val encodedQ = android.net.Uri.encode(query.trim())
+            val path = buildString {
+                append("location/search?q=").append(encodedQ)
+                if (!regionCode.isNullOrBlank()) append("&regionCode=").append(android.net.Uri.encode(regionCode))
+            }
+            val raw = authenticatedRequest(path)
+            json.decodeFromString<LocationSearchEnvelope>(raw).places
+        }
+
+    suspend fun estimateRoute(from: GeoCoords, to: GeoCoords, mode: String? = null): Result<RouteEstimateResponse> =
+        runSafeCall("Couldn’t estimate route right now.") {
+            val raw = authenticatedRequest(
+                "location/route",
+                json.encodeToString(RouteEstimateRequest(from, to, mode)),
+            )
+            json.decodeFromString<RouteEstimateResponse>(raw)
+        }
+
+    suspend fun postRichQuickUpdate(
+        tripId: String,
+        message: String,
+        kind: String,
+        coords: GeoCoords? = null,
+        accuracyMeters: Double? = null,
+        checkpointName: String? = null,
+        autoDetected: Boolean? = null,
+    ): Result<Unit> = runSafeCall("Couldn’t send update right now.") {
+        tripRequest(
+            "$tripId/updates",
+            json.encodeToString(
+                RichQuickUpdatePayload(
+                    message = message,
+                    kind = kind,
+                    latitude = coords?.lat,
+                    longitude = coords?.lng,
+                    accuracyMeters = accuracyMeters,
+                    checkpointName = checkpointName,
+                    autoDetected = autoDetected,
+                ),
+            ),
+        )
+        Unit
+    }
 
     suspend fun voteTripPoll(tripId: String, messageId: String, optionId: String): Result<TripChatMessage> =
         runSafeCall("Couldn’t record your vote right now.") {

@@ -468,6 +468,7 @@ private fun CompactTripGridCard(
 fun TripDetailScreen(
     trip: Trip,
     region: IndiaRegion? = null,
+    aws: com.jaaukya.app.network.AwsGatewayClient? = null,
     onBack: () -> Unit,
     onEditTrip: () -> Unit,
     onUpdate: (Trip) -> Unit,
@@ -575,6 +576,11 @@ fun TripDetailScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            // First-page interactive Trip Map & live check-in card
+            if (aws != null) {
+                TripMapCard(trip = trip, aws = aws, onUpdateTrip = onUpdate)
             }
 
             // Two side-by-side compact info cards (Route Sketch + Trip Snapshot — zero weather APIs)

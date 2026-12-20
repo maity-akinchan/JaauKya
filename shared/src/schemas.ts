@@ -85,6 +85,9 @@ export const StopSchema = z.object({
   title: z.string().min(1).max(160),
   mapUrl: SafeHttpsUrlSchema.optional(),
   reviewUrl: SafeHttpsUrlSchema.optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  placeId: z.string().max(160).optional(),
   category: z.enum(["travel", "stay", "food", "sightseeing", "buffer"]).optional(),
 });
 export type Stop = z.infer<typeof StopSchema>;
@@ -188,6 +191,8 @@ export interface Trip {
   isPredefined?: boolean;
   templateId?: string;
   heroPhotoUrl?: string;
+  originCoords?: { lat: number; lng: number };
+  destinationCoords?: { lat: number; lng: number };
   lifecycle?: TripLifecycle;
   members: Member[];
   options: Plan[];
@@ -229,6 +234,8 @@ export const TripSchema: z.ZodType<Trip, unknown> = z.lazy(() =>
     isPredefined: z.boolean().default(false),
     templateId: z.string().optional(),
     heroPhotoUrl: z.string().optional(),
+    originCoords: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
+    destinationCoords: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
     lifecycle: TripLifecycleSchema.optional(),
     members: z.array(MemberSchema).default([{ name: "You", going: true, consent: true }]),
     options: z.array(PlanSchema).min(1),
@@ -313,10 +320,19 @@ export const QuickUpdateRequestSchema = z.object({
       "meal",
       "plans_changed",
       "away",
+      "live_location",
       "custom",
     ])
     .default("custom"),
   nextUpdateAtIso: z.string().datetime().optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  accuracyMeters: z.number().nonnegative().max(10000).optional(),
+  checkpointName: z.string().trim().max(120).optional(),
+  autoDetected: z.boolean().optional(),
+  mediaId: z.string().min(1).max(120).optional(),
+  mediaType: z.enum(["image", "video", "audio"]).optional(),
+  viewOnce: z.boolean().optional(),
 });
 export type QuickUpdateRequest = z.infer<typeof QuickUpdateRequestSchema>;
 

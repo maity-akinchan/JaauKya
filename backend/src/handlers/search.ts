@@ -3,6 +3,7 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda
 import { presentThread } from "../services/gallery.js";
 import {
   EnrichPlaceRequestSchema,
+  estimateRouteLeg,
   PlaceSearchRequestSchema,
   searchSeedsLocally,
   SEEDED_UPCOMING_EVENTS,
@@ -14,6 +15,7 @@ import {
   type UpcomingEvent,
   type UpcomingEventsResponse,
 } from "@jaaukya/shared";
+import { z } from "zod";
 import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
@@ -88,6 +90,45 @@ export function createSearchHandler(
       const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
+
+      // GET /v1/location/search?q=... — AWS Location Service place lookup with coordinates
+      if (method === "GET" && path === "/v1/location/search") {
+        const q = (event.queryStringParameters?.q ?? "").trim();
+        if (q.length < 2) return jsonResponse(200, { places: [] });
+        const regionParam = event.queryStringParameters?.regionCode;
+        const region = regionParam ? assertValidRegionCode(regionParam) : undefined;
+        await enforceUserQuota(repo, auth.sub, "search");
+        const spots = await locationPlaces.searchPlaces({
+          query: q,
+          regionCode: region?.code,
+          limit: 6,
+        });
+        return jsonResponse(200, {
+          places: spots
+            .filter((s) => s.coordinates)
+            .map((s) => ({
+              placeId: s.externalPlaceId ?? s.id,
+              name: s.name,
+              city: s.city,
+              address: s.address,
+              latitude: s.coordinates!.lat,
+              longitude: s.coordinates!.lng,
+              mapUrl: `https://maps.google.com/?q=${s.coordinates!.lat.toFixed(5)},${s.coordinates!.lng.toFixed(5)}`,
+              category: s.category,
+            })),
+        });
+      }
+
+      // POST /v1/location/route — Distance & ETA estimate between two coordinates
+      if (method === "POST" && path === "/v1/location/route") {
+        const RouteReq = z.object({
+          from: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+          to: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+          mode: z.string().max(24).optional(),
+        }).strict();
+        const body = parseJsonBody(event, RouteReq);
+        return jsonResponse(200, estimateRouteLeg(body.from, body.to, body.mode));
+      }
 
       // POST /v1/places/enrich — Cached Location + Public Web Reviews + AI summary for custom stays/restaurants
       if (method === "POST" && path === "/v1/places/enrich") {

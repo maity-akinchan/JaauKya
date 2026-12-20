@@ -322,7 +322,7 @@ private fun RoleStep(
                 modifier = Modifier.weight(1f),
             )
             RoleCard(
-                title = "Parent",
+                title = "Guardian / Dear one",
                 subtitle = "Review & explore",
                 icon = Icons.Rounded.Favorite,
                 selected = selectedRole == "parent",

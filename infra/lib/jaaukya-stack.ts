@@ -632,6 +632,11 @@ export class JaauKyaStack extends cdk.Stack {
       integration: tripsIntegration,
     });
     httpApi.addRoutes({
+      path: "/v1/trips/{tripId}/messages/{messageId}/view",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: tripsIntegration,
+    });
+    httpApi.addRoutes({
       path: "/v1/trips/{tripId}/members",
       methods: [apigwv2.HttpMethod.POST, apigwv2.HttpMethod.DELETE],
       integration: tripsIntegration,
@@ -781,6 +786,16 @@ export class JaauKyaStack extends cdk.Stack {
     });
     httpApi.addRoutes({
       path: "/v1/places/enrich",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: searchEventsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/location/search",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: searchEventsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/location/route",
       methods: [apigwv2.HttpMethod.POST],
       integration: searchEventsIntegration,
     });

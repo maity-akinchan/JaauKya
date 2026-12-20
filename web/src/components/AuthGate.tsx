@@ -675,7 +675,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
                           : "bg-[#FAF8F5] text-[#141923] hover:bg-[#FCE0CE]"
                       }`}
                     >
-                      {r === "traveler" ? "Traveler" : "Parent"}
+                      {r === "traveler" ? "Traveller" : "Guardian / Dear one"}
                     </button>
                   ))}
                 </div>

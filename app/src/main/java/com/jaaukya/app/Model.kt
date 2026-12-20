@@ -80,11 +80,16 @@ data class PlaceAttachment(
     val isBackup: Boolean = false,
     val address: String = "",
     val mapUrl: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val reviewUrl: String = "",
     val notes: String = "",
     val reviewSummary: String? = null,
     val reviewSourceUrl: String? = null,
 )
+
+@Serializable
+data class GeoCoords(val lat: Double, val lng: Double)
 
 @Serializable
 data class Stop(
@@ -93,6 +98,9 @@ data class Stop(
     val title: String,
     val mapUrl: String? = null,
     val reviewUrl: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val placeId: String? = null,
     val category: String? = null,
 )
 
@@ -213,6 +221,8 @@ data class Trip(
     val isPredefined: Boolean = false,
     val templateId: String? = null,
     val heroPhotoUrl: String? = null,
+    val originCoords: GeoCoords? = null,
+    val destinationCoords: GeoCoords? = null,
     val members: List<Member> = listOf(Member("You", consent = true)),
     val options: List<Plan> = listOf(Plan()),
     val selected: Int = 0,

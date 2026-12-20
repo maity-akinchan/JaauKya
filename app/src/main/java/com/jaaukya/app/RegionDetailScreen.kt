@@ -631,7 +631,7 @@ fun CommunityThreadCard(
             "spot_highlight" -> "Curated Highlight"
             else -> "Curated Starter"
         }
-        thread.authorType == "parent" -> "Parent"
+        thread.authorType == "parent" -> "Guardian"
         else -> "Traveler"
     }
     Panel(containerColor = JaauKyaColors.Canvas, onClick = onOpen) {

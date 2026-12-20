@@ -501,6 +501,7 @@ fun JaauKya(
                                                 0 -> TripDetailScreen(
                                                     trip = currentTrip,
                                                     region = regions.firstOrNull { it.code == currentTrip.regionCode },
+                                                    aws = aws,
                                                     onBack = ::goHome,
                                                     onEditTrip = { editingTrip = true },
                                                     onUpdate = ::updateTrip,
@@ -785,6 +786,9 @@ fun JaauKya(
                     TripForm(
                         t = currentTrip,
                         dismiss = { editingTrip = false },
+                        firstName = activeProfile.displayName.ifBlank { activeSession.name }.substringBefore(" ").ifBlank { "Friend" },
+                        circle = circle,
+                        aws = aws,
                         save = { next ->
                             if (currentTrip == null) {
                                 createNewTrip(next, openTab = 0)
@@ -842,7 +846,7 @@ private fun ParentInboxScreen(
                         color = JaauKyaColors.Charcoal,
                     )
                     Text(
-                        text = "Family Review Inbox",
+                        text = "Guardian & Dear Ones Inbox",
                         fontSize = 13.sp,
                         color = JaauKyaColors.Muted,
                     )

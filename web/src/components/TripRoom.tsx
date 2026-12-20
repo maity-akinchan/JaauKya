@@ -25,6 +25,7 @@ import type { AuthSession } from "@/lib/auth";
 import {
   addTripFriend,
   fetchCircle,
+  markTripMessageViewed,
   reactTripMessage,
   removeTripFriend,
   tripRoom,
@@ -63,6 +64,7 @@ export function TripRoom({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [viewOnceNext, setViewOnceNext] = useState(false);
   const [recording, setRecording] = useState(false);
   const [offline, setOffline] = useState(false);
   const [open, setOpen] = useState(true);
@@ -156,6 +158,7 @@ export function TripRoom({
     overrideText?: string;
     mediaId?: string;
     mediaType?: ChatMediaKind;
+    viewOnce?: boolean;
   }) {
     const text = (opts?.overrideText ?? draft).trim();
     if (busy || (!text && !opts?.mediaId && !opts?.toolPayload)) return;
@@ -170,6 +173,7 @@ export function TripRoom({
         toolPayload: opts?.toolPayload,
         mediaId: opts?.mediaId,
         mediaType: opts?.mediaType,
+        viewOnce: opts?.viewOnce,
       });
       if (message?.moderationStatus === "pending") {
         setNotice("Your message is saved and awaiting review before it can be shared.");
@@ -199,8 +203,10 @@ export function TripRoom({
         overrideText: draft.trim(),
         mediaId: uploaded.mediaId,
         mediaType: uploaded.mediaType,
+        viewOnce: viewOnceNext || undefined,
       });
       setDraft("");
+      setViewOnceNext(false);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Couldn’t upload attachment.");
     } finally {
@@ -549,7 +555,19 @@ export function TripRoom({
                 </>
               )}
 
-              <ChatMediaPreview session={session} mediaId={m.mediaId} mediaType={m.mediaType} />
+              <ChatMediaPreview
+                session={session}
+                mediaId={m.mediaId}
+                mediaType={m.mediaType}
+                viewOnce={m.viewOnce}
+                alreadyViewed={!!m.viewedBy?.includes(session.sub)}
+                isMine={m.author === (session.name || "")}
+                onMarkViewed={() => {
+                  void markTripMessageViewed(session, id, m.id).then((updated) => {
+                    setMessages((old) => old.map((x) => (x.id === updated.id ? updated : x)));
+                  }).catch(() => {});
+                }}
+              />
               <MessageTagsRow tags={tags} />
               <MessageReactionsBar
                 reactions={m.reactions}
@@ -588,6 +606,14 @@ export function TripRoom({
               {label}
             </button>
           ))}
+          <label className="col-span-3 flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#485565] sm:col-span-6">
+            <input
+              type="checkbox"
+              checked={viewOnceNext}
+              onChange={(e) => setViewOnceNext(e.target.checked)}
+            />
+            Send next photo/video as view once (disappears after opening)
+          </label>
         </div>
       )}
 

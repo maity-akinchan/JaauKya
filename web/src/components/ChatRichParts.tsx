@@ -200,16 +200,30 @@ export function ChatMediaPreview({
   session,
   mediaId,
   mediaType,
+  viewOnce = false,
+  alreadyViewed = false,
+  isMine = false,
+  onMarkViewed,
 }: {
   session: AuthSession;
   mediaId?: string;
   mediaType?: ChatMediaKind;
+  viewOnce?: boolean;
+  alreadyViewed?: boolean;
+  isMine?: boolean;
+  onMarkViewed?: () => void;
 }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [consumed, setConsumed] = useState(false);
+
+  const shouldGate = viewOnce && !isMine;
+  const blocked = shouldGate && (alreadyViewed || consumed) && !opened;
 
   useEffect(() => {
     if (!mediaId) return;
+    if (shouldGate && !opened) return;
     let cancelled = false;
     fetchMediaPreviewUrl(session, mediaId)
       .then((resolved) => {
@@ -221,28 +235,73 @@ export function ChatMediaPreview({
     return () => {
       cancelled = true;
     };
-  }, [mediaId, session]);
+  }, [mediaId, opened, session, shouldGate]);
 
   if (!mediaId || !mediaType) return null;
+  if (blocked) {
+    return (
+      <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#FAF8F5] px-3 py-1 text-[11px] font-bold text-[#6B7280]">
+        1 · Opened once
+      </p>
+    );
+  }
+  if (shouldGate && !opened) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setOpened(true);
+          onMarkViewed?.();
+        }}
+        className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#FFF4EA] px-3.5 py-1.5 text-xs font-extrabold text-[#B85C14]"
+      >
+        1 · Tap to view {mediaType} once
+      </button>
+    );
+  }
   if (failed) {
     return <p className="mt-1.5 text-[11px] text-[#6B7280]">Attachment unavailable.</p>;
   }
   if (!url) {
     return <p className="mt-1.5 text-[11px] text-[#6B7280]">Loading attachment…</p>;
   }
+  const closeOnceBtn = shouldGate ? (
+    <button
+      type="button"
+      onClick={() => {
+        setOpened(false);
+        setConsumed(true);
+        setUrl("");
+      }}
+      className="mt-1 rounded-full bg-[#141923] px-3 py-1 text-[11px] font-bold text-white"
+    >
+      Close & clear
+    </button>
+  ) : null;
   if (mediaType === "image") {
     return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="mt-2 block overflow-hidden rounded-2xl">
-        <img src={url} alt="Chat attachment" className="max-h-64 w-full object-cover" loading="lazy" />
-      </a>
+      <div className="mt-2">
+        <a href={url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-2xl">
+          <img src={url} alt="Chat attachment" className="max-h-64 w-full object-cover" loading="lazy" />
+        </a>
+        {closeOnceBtn}
+      </div>
     );
   }
   if (mediaType === "video") {
     return (
-      <video src={url} controls preload="metadata" className="mt-2 max-h-64 w-full rounded-2xl bg-black" />
+      <div className="mt-2">
+        <video src={url} controls preload="metadata" className="max-h-64 w-full rounded-2xl bg-black" />
+        {closeOnceBtn}
+      </div>
     );
   }
-  return <audio src={url} controls preload="metadata" className="mt-2 w-full" />;
+  return (
+    <div className="mt-2">
+      <audio src={url} controls preload="metadata" className="w-full" />
+      {closeOnceBtn}
+    </div>
+  );
 }
 
 const EXTRA_REACTIONS: Array<{ key: ChatReactionKey; emoji: string; label: string }> = [

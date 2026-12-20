@@ -953,7 +953,7 @@ function RegionDetailPageContent({
                         {isStarter
                           ? "Curated Starter"
                           : thread.authorType === "parent"
-                            ? "Parent"
+                            ? "Guardian"
                             : "Traveler"}
                       </span>
                       <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#6B7280]">
@@ -1007,7 +1007,7 @@ function RegionDetailPageContent({
                             <div className="flex items-center justify-between">
                               <span className="font-extrabold text-[#141923]">{cmt.authorName}</span>
                               <span className="rounded-full bg-[#FAF8F5] px-2 py-0.5 text-[10px] font-bold text-[#6B7280]">
-                                {cmt.authorType === "parent" ? "Parent" : "Traveler"}
+                                {cmt.authorType === "parent" ? "Guardian" : "Traveler"}
                               </span>
                             </div>
                             <p className="mt-1 text-[#141923]">{cmt.body}</p>

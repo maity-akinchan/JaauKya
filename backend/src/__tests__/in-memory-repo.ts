@@ -618,6 +618,17 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return structuredClone(clean);
   }
 
+  async markMessageViewed(tripId: string, messageId: string, userSub: string): Promise<TripMessage | null> {
+    const key = `${tripId}#${messageId}`;
+    const msg = this.chatMessages.get(key);
+    if (!msg) return null;
+    const viewedBy = [...new Set([...(msg.viewedBy ?? []), userSub])];
+    const updated: TripMessage & { tripId: string } = { ...msg, tripId, viewedBy };
+    this.chatMessages.set(key, updated);
+    const { tripId: _t, ...clean } = updated;
+    return structuredClone(clean);
+  }
+
   async getConversationTurns(tripId: string, userSub: string): Promise<ConversationTurn[]> {
     return structuredClone(this.conversations.get(`${tripId}#${userSub}`) ?? []);
   }

@@ -78,6 +78,8 @@ type Message = {
   tags?: string[];
   mediaId?: string;
   mediaType?: ChatMediaKind;
+  viewOnce?: boolean;
+  viewedBy?: string[];
   reactions?: Record<string, string[]>;
 };
 type TaggedTrip = { id: string; title: string; destination: string; versionNumber?: number };
@@ -187,6 +189,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
   const [messages, setMessages] = useState<Message[]>([]);
   const [dmDraft, setDmDraft] = useState("");
   const [dmUploading, setDmUploading] = useState(false);
+  const [dmViewOnce, setDmViewOnce] = useState(false);
   const [dmRecording, setDmRecording] = useState(false);
   const dmFileInputRef = useRef<HTMLInputElement>(null);
   const dmRecorderRef = useRef<MediaRecorder | null>(null);
@@ -1153,7 +1156,27 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                         )}
                         {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
                         <EmbeddedLinksPreview text={m.text} />
-                        <ChatMediaPreview session={session} mediaId={m.mediaId} mediaType={m.mediaType} />
+                        <ChatMediaPreview
+                          session={session}
+                          mediaId={m.mediaId}
+                          mediaType={m.mediaType}
+                          viewOnce={m.viewOnce}
+                          alreadyViewed={!!m.viewedBy?.includes(session.sub)}
+                          isMine={mine}
+                          onMarkViewed={async () => {
+                            try {
+                              const res = await apiFetch(session, "/v1/social/" + room.id, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ action: "view", messageId: m.id }),
+                              });
+                              const data = await res.json();
+                              if (data.message) {
+                                setMessages((prev) => prev.map((x) => (x.id === data.message.id ? data.message : x)));
+                              }
+                            } catch {}
+                          }}
+                        />
                         <MessageTagsRow tags={tags} />
                         <MessageReactionsBar
                           reactions={m.reactions}
@@ -1206,8 +1229,10 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                         tags: tags.length ? tags : undefined,
                         mediaId: uploaded.mediaId,
                         mediaType: uploaded.mediaType,
+                        viewOnce: dmViewOnce || undefined,
                       });
                       setDmDraft("");
+                      setDmViewOnce(false);
                     } catch (err) {
                       setError(err instanceof Error ? err.message : "Couldn’t upload attachment.");
                     } finally {
@@ -1227,6 +1252,17 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                     setDmDraft("");
                   }}
                 >
+                  <button
+                    type="button"
+                    aria-label={dmViewOnce ? "Disable view once" : "Send next attachment view once"}
+                    aria-pressed={dmViewOnce}
+                    onClick={() => setDmViewOnce((v) => !v)}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold transition ${
+                      dmViewOnce ? "bg-[#EE7A44] text-white" : "bg-[#FAF8F5] text-[#6B7280]"
+                    }`}
+                  >
+                    1
+                  </button>
                   <button
                     type="button"
                     aria-label="Attach photo, video, or audio"

@@ -25,6 +25,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { ModeSwitchOverlay, ModeToggleSwitch } from "@/components/ModeSwitchOverlay";
+import { NewTripWizard } from "@/components/NewTripWizard";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
@@ -195,7 +196,7 @@ function HomePageContent({
               Hi, {profile.displayName || "Traveler"}
             </h1>
             <p className="mt-1 text-sm text-[#6B7280]">
-              {isParent ? "Review family plans & explore India." : "Plan with friends. Share with family."}
+              {isParent ? "Review plans from dear ones & explore India." : "Plan with friends. Share with dear ones."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -317,92 +318,18 @@ function HomePageContent({
           </div>
 
           {showNewTrip && (
-            <form
-              onSubmit={handleCreateCustomTrip}
-              className="mb-5 space-y-3 rounded-[28px] bg-white p-5 shadow-xs"
-            >
-              <h3 className="text-sm font-extrabold text-[#141923]">Plan a custom trip</h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="trip-title" className="block text-xs font-bold text-[#6B7280]">
-                    Trip title
-                  </label>
-                  <input
-                    id="trip-title"
-                    type="text"
-                    required
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="e.g. Coorg Coffee Trail"
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="trip-region" className="block text-xs font-bold text-[#6B7280]">
-                    State / UT
-                  </label>
-                  <select
-                    id="trip-region"
-                    value={newRegionCode}
-                    onChange={(e) => setNewRegionCode(e.target.value)}
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  >
-                    {INDIA_REGIONS.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="trip-origin" className="block text-xs font-bold text-[#6B7280]">
-                    Starting from
-                  </label>
-                  <input
-                    id="trip-origin"
-                    type="text"
-                    value={newOrigin}
-                    onChange={(e) => setNewOrigin(e.target.value)}
-                    placeholder={profile.homeCity || "e.g. Bengaluru"}
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="trip-dest" className="block text-xs font-bold text-[#6B7280]">
-                    Destination
-                  </label>
-                  <input
-                    id="trip-dest"
-                    type="text"
-                    required
-                    value={newDestination}
-                    onChange={(e) => setNewDestination(e.target.value)}
-                    placeholder="e.g. Madikeri, Karnataka"
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="trip-dates" className="block text-xs font-bold text-[#6B7280]">
-                  Dates or duration
-                </label>
-                <input
-                  id="trip-dates"
-                  type="text"
-                  value={newDates}
-                  onChange={(e) => setNewDates(e.target.value)}
-                  placeholder="e.g. 3 nights · Jan 2027"
-                  className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={creatingTrip}
-                className="rounded-full bg-[#141923] px-6 py-2.5 text-xs font-bold text-white disabled:opacity-50"
-              >
-                {creatingTrip ? "Creating…" : "Create trip plan"}
-              </button>
-            </form>
+            <NewTripWizard
+              session={session}
+              firstName={(profile.displayName || session.name || "Friend").split(" ")[0]}
+              defaultOrigin={profile.homeCity || ""}
+              circle={circle}
+              onClose={() => setShowNewTrip(false)}
+              onCreated={(created) => {
+                setTrips((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+                setShowNewTrip(false);
+                router.push(`/trips/${encodeURIComponent(created.id)}?mode=preview`);
+              }}
+            />
           )}
 
           {loading ? (

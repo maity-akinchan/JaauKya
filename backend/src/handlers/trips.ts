@@ -170,6 +170,16 @@ export function createTripsHandler(
         return jsonResponse(200, { message: updated });
       }
 
+      if (path.endsWith("/view") && method === "POST") {
+        const messageId = event.pathParameters?.messageId;
+        if (!messageId || !repo.markMessageViewed) {
+          throw new HttpError(400, "INVALID_VIEW", "Unable to mark attachment as viewed.");
+        }
+        const updated = await repo.markMessageViewed(tripId, messageId, auth.sub);
+        if (!updated) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        return jsonResponse(200, { message: updated });
+      }
+
       if (path.endsWith("/messages")) {
         if (!repo.recentMessages || !repo.postMessage) throw new HttpError(503, "UNAVAILABLE", "Chat unavailable.");
         if (method === "GET") {
@@ -189,6 +199,7 @@ export function createTripsHandler(
           toolPayload: ChatToolPayloadSchema.optional(),
           mediaId: z.string().min(1).max(120).optional(),
           mediaType: z.enum(["image", "video", "audio"]).optional(),
+          viewOnce: z.boolean().optional(),
         }).strict().superRefine((msg, ctx) => {
           if (!msg.text && !msg.mediaId && !msg.toolPayload) {
             ctx.addIssue({ code: "custom", path: ["text"], message: "A message needs text, a card, or an attachment." });
@@ -304,6 +315,8 @@ export function createTripsHandler(
           isPredefined: trip.isPredefined,
           templateId: trip.templateId,
           heroPhotoUrl: trip.heroPhotoUrl,
+          originCoords: trip.originCoords,
+          destinationCoords: trip.destinationCoords,
           members: trip.members,
           options: trip.options,
           selected: trip.selected,

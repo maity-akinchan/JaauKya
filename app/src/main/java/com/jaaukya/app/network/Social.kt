@@ -31,6 +31,8 @@ internal data class SocialMessage(
     val tags: List<String> = emptyList(),
     val mediaId: String? = null,
     val mediaType: String? = null,
+    val viewOnce: Boolean = false,
+    val viewedBy: List<String> = emptyList(),
     val reactions: Map<String, List<String>> = emptyMap(),
 )
 
@@ -58,6 +60,7 @@ internal data class SocialAction(
     val tags: List<String>? = null,
     val mediaId: String? = null,
     val mediaType: String? = null,
+    val viewOnce: Boolean? = null,
     val sub: String? = null,
     val messageId: String? = null,
     val reaction: String? = null,

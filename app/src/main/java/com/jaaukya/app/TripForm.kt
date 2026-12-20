@@ -1,33 +1,59 @@
 package com.jaaukya.app
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jaaukya.app.network.AwsGatewayClient
+import com.jaaukya.app.network.LocationSearchPlace
 import com.jaaukya.app.ui.*
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 @Composable
-fun TripForm(t: Trip?, dismiss: () -> Unit, save: (Trip) -> Unit, delete: () -> Unit) {
+fun TripForm(
+    t: Trip?,
+    dismiss: () -> Unit,
+    save: (Trip) -> Unit,
+    delete: () -> Unit,
+    firstName: String = "Friend",
+    circle: List<CircleContact> = emptyList(),
+    aws: AwsGatewayClient? = null,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isNew = t == null
+    var step by rememberSaveable(t?.id) { mutableIntStateOf(0) }
     var destination by rememberSaveable(t?.id) { mutableStateOf(t?.destination.orEmpty()) }
     var origin by rememberSaveable(t?.id) { mutableStateOf(t?.origin.orEmpty()) }
+    var destLat by rememberSaveable(t?.id) { mutableStateOf(t?.destinationCoords?.lat) }
+    var destLng by rememberSaveable(t?.id) { mutableStateOf(t?.destinationCoords?.lng) }
     var dates by rememberSaveable(t?.id) { mutableStateOf(t?.dates.orEmpty()) }
     var reason by rememberSaveable(t?.id) { mutableStateOf(t?.reason.orEmpty()) }
     var category by rememberSaveable(t?.id) { mutableStateOf(t?.category?.ifBlank { "Winter" } ?: "Winter") }
@@ -37,8 +63,18 @@ fun TripForm(t: Trip?, dismiss: () -> Unit, save: (Trip) -> Unit, delete: () -> 
         )
     }
     var cover by rememberSaveable(t?.id) { mutableIntStateOf(t?.art ?: 0) }
+    var selectedFriends by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var placeQuery by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var placeResults by remember { mutableStateOf<List<LocationSearchPlace>>(emptyList()) }
     var attempted by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var createdTrip by remember { mutableStateOf<Trip?>(null) }
+
+    val friends = remember(circle) {
+        circle.filter { it.status == "active" && !it.contactSub.isNullOrBlank() && it.role == "traveler" && it.relation == "friend" }
+    }
+
     val paise = budget.trim().let { value ->
         when {
             value.isEmpty() -> 0L
@@ -53,7 +89,7 @@ fun TripForm(t: Trip?, dismiss: () -> Unit, save: (Trip) -> Unit, delete: () -> 
             containerColor = JaauKyaColors.SurfaceWhite,
             shape = RoundedCornerShape(28.dp),
             title = { Text("Delete this trip?", fontWeight = FontWeight.Bold) },
-            text = { Text("Its plans and family drafts will be removed from this device.") },
+            text = { Text("Its plans and drafts will be removed.") },
             confirmButton = {
                 TextButton(onClick = delete) { Text("Delete trip", color = JaauKyaColors.StatusRed, fontWeight = FontWeight.Bold) }
             },
@@ -62,103 +98,276 @@ fun TripForm(t: Trip?, dismiss: () -> Unit, save: (Trip) -> Unit, delete: () -> 
         return
     }
 
-    Editor(title = if (t == null) "New trip" else "Edit trip", onDismiss = dismiss, onSave = {
-        attempted = true
-        if (destination.isNotBlank() && paise != null) {
-            val place = destination.trim()
-            save(
-                (t ?: Trip()).copy(
-                    title = if (t != null && place == t.destination) t.title else place,
-                    destination = place,
-                    origin = origin.trim(),
-                    dates = dates.trim(),
-                    reason = reason.trim(),
-                    budget = paise,
-                    art = cover,
-                    category = category,
+    fun buildTrip(): Trip {
+        val place = destination.trim()
+        val coords = if (destLat != null && destLng != null) GeoCoords(destLat!!, destLng!!) else t?.destinationCoords
+        val base = (t ?: Trip()).copy(
+            title = if (t != null && place == t.destination) t.title else place,
+            destination = place,
+            origin = origin.trim(),
+            dates = dates.trim(),
+            reason = reason.trim(),
+            budget = paise ?: 0L,
+            art = cover,
+            category = category,
+            destinationCoords = coords,
+        )
+        return if (isNew && selectedFriends.isNotEmpty()) {
+            val additions = friends.filter { it.contactSub in selectedFriends }
+                .map { Member(name = it.displayName, going = true, consent = false) }
+            base.copy(members = base.members + additions)
+        } else base
+    }
+
+    val stepTitles = listOf(
+        "Hey $firstName, let's plan your next trip.",
+        "When are you heading out?",
+        "Pin a place on your trip map",
+        "Who's joining you?",
+        "Keep someone who cares in the loop",
+    )
+    val stepSubtitles = listOf(
+        "Ready for another adventure? Choose where you want to go.",
+        "Pick your dates and keep spending comfortable.",
+        "Search a destination or stay so everyone can see distances & check-ins.",
+        "Add friends from your circle — or invite them later anytime.",
+        "Share your plan with a guardian or dear one who won't be coming, for calm updates and peace of mind.",
+    )
+
+    Editor(
+        title = if (!isNew) "Edit trip" else if (step == 4) "All set!" else "Step ${step + 1} of 5",
+        onDismiss = dismiss,
+        confirmLabel = when {
+            !isNew -> "Save"
+            step == 4 -> "Open trip"
+            step == 3 -> "Create trip"
+            else -> "Next"
+        },
+        onSave = {
+            if (!isNew) {
+                attempted = true
+                if (destination.isNotBlank() && paise != null) save(buildTrip())
+                return@Editor
+            }
+            when (step) {
+                0 -> {
+                    attempted = true
+                    if (destination.isNotBlank()) step = 1
+                }
+                1 -> {
+                    attempted = true
+                    if (paise != null) step = 2
+                }
+                2 -> step = 3
+                3 -> {
+                    val built = buildTrip()
+                    createdTrip = built
+                    step = 4
+                }
+                4 -> save(createdTrip ?: buildTrip())
+            }
+        },
+    ) {
+        if (isNew) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(5) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(if (idx <= step) JaauKyaColors.Coral else JaauKyaColors.Divider),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(stepTitles[step], fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+            Text(stepSubtitles[step], fontSize = 12.sp, color = JaauKyaColors.Muted)
+            Spacer(Modifier.height(6.dp))
+        }
+
+        when {
+            !isNew || step == 0 -> {
+                OutlinedTextField(
+                    value = destination,
+                    onValueChange = { destination = it.take(80) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Destination") },
+                    shape = RoundedCornerShape(16.dp),
+                    singleLine = true,
+                    isError = attempted && destination.isBlank(),
+                    supportingText = if (attempted && destination.isBlank()) ({ Text("Enter a destination") }) else null,
                 )
+                OutlinedTextField(
+                    value = origin,
+                    onValueChange = { origin = it.take(80) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Leaving from") },
+                    shape = RoundedCornerShape(16.dp),
+                    singleLine = true,
+                )
+                Text("Category", style = MaterialTheme.typography.labelLarge, color = JaauKyaColors.Charcoal)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tripCategories.drop(1).forEach { cat ->
+                        DarkFilterPill(cat, category == cat, { category = cat })
+                    }
+                }
+                Text("Cover", style = MaterialTheme.typography.labelLarge, color = JaauKyaColors.Charcoal)
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Snowy mountains", "Tropical beach", "Pink palace", "Hill railway").forEachIndexed { index, label ->
+                        val shape = RoundedCornerShape(14.dp)
+                        Image(
+                            painter = painterResource(art(index)),
+                            contentDescription = label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .aspectRatio(1f)
+                                .clip(shape)
+                                .border(if (cover == index) 3.dp else 0.dp, if (cover == index) JaauKyaColors.Coral else Color.Transparent, shape)
+                                .selectable(selected = cover == index, role = Role.RadioButton, onClick = { cover = index }),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!isNew || step == 1) {
+            OutlinedTextField(
+                value = dates,
+                onValueChange = { dates = it.take(80) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Travel dates") },
+                placeholder = { Text("26–28 Dec") },
+                shape = RoundedCornerShape(16.dp),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = budget,
+                onValueChange = { budget = it.take(11) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Budget per person (₹)") },
+                shape = RoundedCornerShape(16.dp),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = attempted && paise == null,
+                supportingText = if (attempted && paise == null) ({ Text("Enter a valid rupee amount") }) else null,
+            )
+            OutlinedTextField(
+                value = reason,
+                onValueChange = { reason = it.take(240) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Why this trip?") },
+                shape = RoundedCornerShape(16.dp),
+                minLines = 2,
+                maxLines = 4,
             )
         }
-    }) {
-        OutlinedTextField(
-            value = destination,
-            onValueChange = { destination = it.take(80) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Destination") },
-            shape = RoundedCornerShape(16.dp),
-            singleLine = true,
-            isError = attempted && destination.isBlank(),
-            supportingText = if (attempted && destination.isBlank()) ({ Text("Enter a destination") }) else null,
-        )
-        OutlinedTextField(
-            value = origin,
-            onValueChange = { origin = it.take(80) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Leaving from") },
-            shape = RoundedCornerShape(16.dp),
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = dates,
-            onValueChange = { dates = it.take(80) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Travel dates") },
-            placeholder = { Text("26–28 Dec") },
-            shape = RoundedCornerShape(16.dp),
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = budget,
-            onValueChange = { budget = it.take(11) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Budget per person (₹)") },
-            shape = RoundedCornerShape(16.dp),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            isError = attempted && paise == null,
-            supportingText = if (attempted && paise == null) ({ Text("Enter a valid rupee amount") }) else null,
-        )
-        OutlinedTextField(
-            value = reason,
-            onValueChange = { reason = it.take(240) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Why this trip?") },
-            shape = RoundedCornerShape(16.dp),
-            minLines = 2,
-            maxLines = 4,
-        )
-        Text("Category", style = MaterialTheme.typography.labelLarge, color = JaauKyaColors.Charcoal)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            tripCategories.drop(1).forEach { cat ->
-                DarkFilterPill(cat, category == cat, { category = cat })
+
+        if (isNew && step == 2) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = placeQuery.ifBlank { destination },
+                    onValueChange = { placeQuery = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Search place…") },
+                    singleLine = true,
+                    shape = CircleShape,
+                )
+                if (aws != null) {
+                    CoralPillButton(
+                        text = if (searching) "…" else "Search",
+                        onClick = {
+                            val q = placeQuery.ifBlank { destination }.trim()
+                            if (q.length < 2 || searching) return@CoralPillButton
+                            searching = true
+                            scope.launch {
+                                aws.searchLocationPlaces(q).onSuccess { placeResults = it }
+                                searching = false
+                            }
+                        },
+                    )
+                }
+            }
+            if (destLat != null && destLng != null) {
+                StatusPill("Pinned on trip map", JaauKyaColors.PastelMint, JaauKyaColors.StatusGreen)
+            }
+            placeResults.forEach { place ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = JaauKyaColors.Canvas,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        destination = place.name.take(80)
+                        destLat = place.latitude
+                        destLng = place.longitude
+                    },
+                ) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.LocationOn, null, tint = JaauKyaColors.Coral, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(place.name, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(place.address.ifBlank { place.city }, fontSize = 11.sp, color = JaauKyaColors.Muted)
+                        }
+                    }
+                }
             }
         }
-        Text("Cover", style = MaterialTheme.typography.labelLarge, color = JaauKyaColors.Charcoal)
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Snowy mountains", "Tropical beach", "Pink palace", "Hill railway").forEachIndexed { index, label ->
-                val shape = RoundedCornerShape(14.dp)
-                Image(
-                    painter = painterResource(art(index)),
-                    contentDescription = label,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .aspectRatio(1f)
-                        .clip(shape)
-                        .border(
-                            width = if (cover == index) 3.dp else 0.dp,
-                            color = if (cover == index) JaauKyaColors.Coral else Color.Transparent,
-                            shape = shape,
-                        )
-                        .selectable(selected = cover == index, role = Role.RadioButton, onClick = { cover = index }),
-                )
+
+        if (isNew && step == 3) {
+            if (friends.isEmpty()) {
+                Text("Add friends in Profile → Circle anytime to invite them later.", fontSize = 13.sp, color = JaauKyaColors.Muted)
+            } else {
+                friends.forEach { f ->
+                    val sub = f.contactSub!!
+                    val checked = sub in selectedFriends
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (checked) JaauKyaColors.PastelCream else JaauKyaColors.Canvas,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            selectedFriends = if (checked) selectedFriends - sub else selectedFriends + sub
+                        },
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = checked, onCheckedChange = {
+                                selectedFriends = if (checked) selectedFriends - sub else selectedFriends + sub
+                            })
+                            Text(f.displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
             }
+        }
+
+        if (isNew && step == 4) {
+            val summary = createdTrip ?: buildTrip()
+            val msg = "Hey! I'm planning a trip to ${summary.destination}${if (summary.dates.isNotBlank()) " (${summary.dates})" else ""} on Jaau Kya?. I wanted to keep you in the loop so you always know our plan, stays, and check-ins. 💛"
+            Panel(containerColor = JaauKyaColors.PastelSky, cornerRadius = 20.dp, padding = 16.dp) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(JaauKyaColors.SurfaceWhite),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Favorite, null, tint = JaauKyaColors.Coral, modifier = Modifier.size(28.dp))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(msg, fontSize = 13.sp, color = JaauKyaColors.Charcoal, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(12.dp))
+                    CoralPillButton(
+                        text = "Share with a dear one",
+                        leadingIcon = Icons.Rounded.Share,
+                        onClick = { AndroidIntegrations.shareSpotOrTrip(context, msg, chooserTitle = "Share with a dear one") },
+                    )
+                }
+            }
+        }
+
+        if (isNew && step in 1..3) {
+            TextButton(onClick = { step -= 1 }) { Text("← Back", color = JaauKyaColors.Muted) }
         }
         if (t != null) {
             TextButton(onClick = { deleting = true }) {

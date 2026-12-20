@@ -24,6 +24,7 @@ const action = z.discriminatedUnion("action", [
     tags: z.array(z.string().trim().min(1).max(24)).max(8).optional(),
     mediaId: z.string().min(1).max(120).optional(),
     mediaType: z.enum(["image", "video", "audio"]).optional(),
+    viewOnce: z.boolean().optional(),
   }).superRefine((message, ctx) => {
     if (!message.text && !message.mediaId) {
       ctx.addIssue({ code: "custom", path: ["text"], message: "A message needs text or an attachment." });
@@ -36,6 +37,10 @@ const action = z.discriminatedUnion("action", [
     action: z.literal("react"),
     messageId: z.string().min(1).max(120),
     reaction: z.enum(CHAT_REACTION_KEYS),
+  }),
+  z.object({
+    action: z.literal("view"),
+    messageId: z.string().min(1).max(120),
   }),
   z.object({ action: z.literal("request") }),
   z.object({ action: z.literal("accept"), sub: z.string().min(1) }),
@@ -159,6 +164,8 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       tags: extractedTags.length ? extractedTags : undefined,
       mediaId: input.mediaId,
       mediaType: input.mediaType,
+      viewOnce: input.viewOnce,
+      viewedBy: input.viewOnce ? [] : undefined,
       authorSub: sub,
       authorName: auth.name,
       createdAt: new Date().toISOString(),
@@ -177,6 +184,18 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       ...row.message,
       reactions: applyReactionToggle(row.message.reactions, input.reaction, sub),
     };
+    await db.send(new PutCommand({ TableName, Item: { ...row, message: updated } }));
+    return jsonResponse(200, { ok: true, message: updated });
+  }
+  if (input.action === "view") {
+    if (!joined) throw denied();
+    const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" }, Limit: 100, ScanIndexForward: false }));
+    const row = (page.Items ?? []).find((item) => item.message?.id === input.messageId);
+    if (!row) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+    const viewedBy = [...new Set([...(row.message.viewedBy ?? []), sub])];
+    const updated = { ...row.message, viewedBy };
     await db.send(new PutCommand({ TableName, Item: { ...row, message: updated } }));
     return jsonResponse(200, { ok: true, message: updated });
   }

@@ -1021,6 +1021,8 @@ export type TripMessage = {
   tags?: string[];
   mediaId?: string;
   mediaType?: ChatMediaKind;
+  viewOnce?: boolean;
+  viewedBy?: string[];
   reactions?: Record<string, string[]>;
 };
 
@@ -1034,6 +1036,7 @@ export async function tripRoom(
     toolPayload?: ChatToolPayload;
     mediaId?: string;
     mediaType?: ChatMediaKind;
+    viewOnce?: boolean;
   },
   cursor?: string
 ) {
@@ -1094,6 +1097,111 @@ export async function reactTripMessage(
   );
   const data = await safeResponseJson<{ message: TripMessage }>(res, CONSUMER_MESSAGES.saveFailed);
   return data.message;
+}
+
+export async function markTripMessageViewed(
+  session: AuthSession,
+  tripId: string,
+  messageId: string
+): Promise<TripMessage> {
+  const res = await apiFetch(
+    session,
+    `/v1/trips/${encodeURIComponent(tripId)}/messages/${encodeURIComponent(messageId)}/view`,
+    { method: "POST" },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ message: TripMessage }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.message;
+}
+
+export interface LocationSearchResult {
+  placeId: string;
+  name: string;
+  city: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  mapUrl: string;
+  category: string;
+}
+
+export async function searchLocationPlaces(
+  session: AuthSession,
+  query: string,
+  regionCode?: string
+): Promise<LocationSearchResult[]> {
+  if (query.trim().length < 2) return [];
+  const params = new URLSearchParams({ q: query.trim() });
+  if (regionCode) params.set("regionCode", regionCode);
+  const res = await apiFetch(session, `/v1/location/search?${params.toString()}`, { cache: "no-store" });
+  const data = await safeResponseJson<{ places?: LocationSearchResult[] }>(res, CONSUMER_MESSAGES.fetchFailed);
+  return data.places ?? [];
+}
+
+export async function estimateLocationRoute(
+  session: AuthSession,
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number },
+  mode?: string
+): Promise<{ distanceKm: number; estimatedMinutes: number; etaLabel: string; basis: string }> {
+  const res = await apiFetch(session, "/v1/location/route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ from, to, ...(mode ? { mode } : {}) }),
+  });
+  return safeResponseJson(res, CONSUMER_MESSAGES.fetchFailed);
+}
+
+export interface TripQuickUpdate {
+  id: string;
+  tripId: string;
+  authorSub: string;
+  authorName: string;
+  kind: string;
+  message: string;
+  createdAt: string;
+  nextUpdateAtIso?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  checkpointName?: string;
+  autoDetected?: boolean;
+  mediaId?: string;
+  mediaType?: ChatMediaKind;
+  viewOnce?: boolean;
+  viewedBy?: string[];
+}
+
+export async function fetchTripUpdates(session: AuthSession, tripId: string): Promise<TripQuickUpdate[]> {
+  const res = await apiFetch(session, `/v1/trips/${encodeURIComponent(tripId)}/updates`, { cache: "no-store" });
+  const data = await safeResponseJson<{ updates?: TripQuickUpdate[] }>(res, CONSUMER_MESSAGES.fetchFailed);
+  return data.updates ?? [];
+}
+
+export async function postTripUpdate(
+  session: AuthSession,
+  tripId: string,
+  payload: {
+    message: string;
+    kind: "departed" | "arrived" | "hotel_checkin" | "meal" | "plans_changed" | "away" | "live_location" | "custom";
+    nextUpdateAtIso?: string;
+    latitude?: number;
+    longitude?: number;
+    accuracyMeters?: number;
+    checkpointName?: string;
+    autoDetected?: boolean;
+    mediaId?: string;
+    mediaType?: ChatMediaKind;
+    viewOnce?: boolean;
+  }
+): Promise<TripQuickUpdate> {
+  const res = await apiFetch(session, `/v1/trips/${encodeURIComponent(tripId)}/updates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, CONSUMER_MESSAGES.saveFailed);
+  const data = await safeResponseJson<{ update: TripQuickUpdate }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.update;
 }
 
 export async function toggleThreadHelpful(
