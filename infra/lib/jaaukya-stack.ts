@@ -207,7 +207,7 @@ export class JaauKyaStack extends cdk.Stack {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // 3. Private S3 Media Bucket for user-uploaded spot/thread/trip/profile photos (strict CORS allow-list)
+    // 3. Private S3 media bucket for community photos and social chat attachments.
     const corsOrigins = [...new Set(allowedOrigins)];
     const mediaBucket = new s3.Bucket(this, "JaauKyaMediaBucket", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -941,7 +941,7 @@ export class JaauKyaStack extends cdk.Stack {
     });
     this.mediaBucketOutput = new cdk.CfnOutput(this, "MediaBucketName", {
       value: mediaBucket.bucketName,
-      description: "Private S3 bucket for user-uploaded spot, thread, trip, and profile photos",
+      description: "Private S3 bucket for community photos, profile media, and social chat attachments",
     });
     new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new cdk.CfnOutput(this, "AndroidClientId", { value: androidClient.userPoolClientId });

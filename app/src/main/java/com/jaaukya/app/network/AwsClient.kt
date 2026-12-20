@@ -523,6 +523,10 @@ class AwsGatewayClient(
         Unit
     }
 
+    internal suspend fun socialMediaUrl(id: String) = runSafeCall("Couldn’t load this attachment.") {
+        json.decodeFromString<MediaUrlResponse>(authenticatedRequest("media/${android.net.Uri.encode(id)}"))
+    }
+
     suspend fun fetchTrip(id: String): Result<Trip> = runSafeCall("Couldn’t refresh the trip.") {
         json.decodeFromString<TripEnvelope>(tripRequest(id)).trip
     }

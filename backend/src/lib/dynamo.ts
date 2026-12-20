@@ -18,7 +18,7 @@ import {
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
   type AdminAuditEntry,
-  type AllowedImageMime,
+  type AllowedMediaMime,
   type ChatToolPayload,
   type CircleConnection,
   type CommunityComment,
@@ -81,7 +81,7 @@ export interface StoredMediaRecord {
   objectKey: string;
   scope: MediaScope;
   targetId: string;
-  contentType: AllowedImageMime;
+  contentType: AllowedMediaMime;
   fileSizeBytes: number;
   ownerSub: string;
   createdAt: string;
@@ -136,6 +136,7 @@ export interface TripRepositoryPort {
   listTravelerTrips?(userSub: string): Promise<Trip[]>;
   listParentGrants(parentSub: string): Promise<ParentGrant[]>;
   getMemberGrant(tripId: string, userSub: string): Promise<MemberGrant | null>;
+  canReadSocialRoom?(roomId: string, userSub: string): Promise<boolean>;
   getParentGrant(tripId: string, parentSub: string): Promise<ParentGrant | null>;
   createTrip(trip: Trip, owner: MemberGrant): Promise<Trip>;
   saveTripOptimistic(trip: Trip, expectedRevision: number): Promise<Trip>;
@@ -498,6 +499,22 @@ export class DynamoTripRepository implements FullRepositoryPort {
 
   async getMemberGrant(tripId: string, userSub: string): Promise<MemberGrant | null> {
     return this.readActiveGrant(tripId, `MEMBER#${userSub}`);
+  }
+
+  async canReadSocialRoom(roomId: string, userSub: string): Promise<boolean> {
+    const result = await this.doc.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `ROOM#${roomId}`, SK: "META" },
+      ConsistentRead: true,
+    }));
+    const room = result.Item?.room as {
+      people?: Array<{ sub: string; status: string }>;
+      tripId?: string;
+    } | undefined;
+    if (!room) return false;
+    const member = room?.people?.find((person) => person.sub === userSub);
+    if (!member || (member.status !== "owner" && member.status !== "joined")) return false;
+    return !room.tripId || Boolean(await this.getMemberGrant(room.tripId, userSub));
   }
 
   async getParentGrant(tripId: string, parentSub: string): Promise<ParentGrant | null> {

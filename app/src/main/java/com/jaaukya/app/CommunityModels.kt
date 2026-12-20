@@ -205,6 +205,14 @@ data class PresignMediaResponse(
 )
 
 @Serializable
+data class MediaUrlResponse(
+    val mediaId: String,
+    val contentType: String,
+    val url: String,
+    val expiresAt: String,
+)
+
+@Serializable
 data class CommunityThread(
     val id: String = UUID.randomUUID().toString(),
     val regionCode: String,

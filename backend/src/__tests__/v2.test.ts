@@ -5,6 +5,7 @@ import {
   createSampleManaliTrip,
   getRegionByCode,
   MAX_IMAGE_UPLOAD_BYTES,
+  MAX_SOCIAL_UPLOAD_BYTES,
   PlaceSearchResponseSchema,
   PresignMediaResponseSchema,
   UpcomingEventsResponseSchema,
@@ -1435,6 +1436,29 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(resigned.statusCode).toBe(200);
     expect(JSON.parse(resigned.body!).url).toContain("cmd=GetObjectCommand");
     expect(signedCommands).toHaveLength(3);
+
+    const video = await createPresignedUpload({
+      ownerSub: "user-media-1",
+      scope: "social",
+      targetId: "room-1",
+      contentType: "video/mp4",
+      fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES + 1,
+      repo,
+      storage: configured,
+    });
+    expect(video.objectKey).toContain("/social/");
+    expect(video.objectKey).toMatch(/\.mp4$/);
+    await expect(
+      createPresignedUpload({
+        ownerSub: "user-media-1",
+        scope: "social",
+        targetId: "room-1",
+        contentType: "video/mp4",
+        fileSizeBytes: MAX_SOCIAL_UPLOAD_BYTES + 1,
+        repo,
+        storage: configured,
+      })
+    ).rejects.toMatchObject({ statusCode: 400, code: "FILE_TOO_LARGE" });
   });
 });
 

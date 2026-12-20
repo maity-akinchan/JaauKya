@@ -360,9 +360,8 @@ fun JaauKya(
             else -> {
                 val isAdmin = activeSession.isAdmin
                 val isParentOnly = activeProfile.isParent && !isAdmin
-                val maxHomeTab = if (isAdmin) 4 else 3
+                val maxHomeTab = if (isAdmin) 5 else 4
                 val safeHomeTab = homeTab.coerceIn(0, maxHomeTab)
-                var showChats by remember(activeSession.sub, activeProfile.role) { mutableStateOf(false) }
 
                 var openMyPhotos by remember(activeSession.sub) { mutableStateOf(false) }
                 Scaffold(
@@ -373,7 +372,7 @@ fun JaauKya(
                                 selectedTab = activeTab,
                                 onSelectTab = { activeTab = it },
                             )
-                            currentRegion != null || showChats -> {}
+                            currentRegion != null -> {}
                             else -> HomeBottomBar(
                                 selectedTab = safeHomeTab,
                                 isParentOnly = isParentOnly,
@@ -514,27 +513,6 @@ fun JaauKya(
                                 }
                             }
 
-                            showChats -> SocialScreen(
-                                aws = aws,
-                                self = activeSession.sub,
-                                circle = circle,
-                                trips = trips,
-                                onFailure = { handleApiFailure(it, "Couldn’t load chats.") },
-                                onClose = {
-                                    showChats = false
-                                    scope.launch {
-                                        aws.fetchTrips().onSuccess { trips = it }
-                                            .onFailure { syncNotice = handleApiFailure(it, "Couldn’t refresh trips.") }
-                                    }
-                                },
-                                onOpenTrip = { trip ->
-                                    trips = listOf(trip) + trips.filterNot { it.id == trip.id }
-                                    selectedTripId = trip.id
-                                    activeTab = 0
-                                    showChats = false
-                                },
-                            )
-
                             currentRegion != null -> {
                                 RegionDetailScreen(
                                     region = currentRegion,
@@ -555,7 +533,7 @@ fun JaauKya(
                             }
 
                             else -> {
-                                val profileTabIndex = if (isAdmin) 4 else 3
+                                val profileTabIndex = if (isAdmin) 5 else 4
                                 when (safeHomeTab) {
                                     0 -> if (isParentOnly) {
                                         ParentInboxScreen(
@@ -568,7 +546,7 @@ fun JaauKya(
                                         )
                                     } else {
                                         TripShelf(
-                                            onOpenChats = if (activeProfile.role == "traveler") ({ showChats = true }) else null,
+                                            onOpenChats = if (activeProfile.role == "traveler") ({ homeTab = 3 }) else null,
                                             trips = trips,
                                             isSignedIn = true,
                                             userName = activeProfile.displayName.ifBlank { activeSession.name },
@@ -601,7 +579,28 @@ fun JaauKya(
                                         trips = trips,
                                         aws = aws,
                                     )
-                                    3 -> if (isAdmin) {
+                                    3 -> SocialScreen(
+                                        aws = aws,
+                                        self = activeSession.sub,
+                                        circle = circle,
+                                        trips = trips,
+                                        onFailure = { handleApiFailure(it, "Couldn’t load chats.") },
+                                        onClose = {
+                                            homeTab = 0
+                                            scope.launch {
+                                                aws.fetchTrips().onSuccess { trips = it }
+                                                    .onFailure { syncNotice = handleApiFailure(it, "Couldn’t refresh trips.") }
+                                            }
+                                        },
+                                        onOpenTrip = { trip ->
+                                            trips = listOf(trip) + trips.filterNot { it.id == trip.id }
+                                            selectedTripId = trip.id
+                                            activeTab = 0
+                                        },
+                                        language = activeProfile.preferredLanguage,
+                                        onUpdateTrip = ::updateTrip,
+                                    )
+                                    4 -> if (isAdmin) {
                                         AdminPortalScreen(
                                             aws = aws,
                                             session = activeSession,
@@ -649,7 +648,7 @@ fun JaauKya(
                                             onSignOut = { handleSignOut() },
                                         )
                                     }
-                                    4 -> ProfileScreen(
+                                    5 -> ProfileScreen(
                                         profile = activeProfile,
                                         circle = circle,
                                         regions = regions,
@@ -678,7 +677,7 @@ fun JaauKya(
                                                     }
                                             }
                                         },
-                                        onOpenAdminPortal = { homeTab = 3 },
+                                        onOpenAdminPortal = { homeTab = 4 },
                                         onSignOut = { handleSignOut() },
                                     )
                                 }
@@ -811,9 +810,10 @@ private fun HomeBottomBar(
     onSelectTab: (Int) -> Unit,
 ) {
     val entries = buildList {
-        add(if (isParentOnly) "Family" to Icons.Rounded.Favorite else "Trips" to Icons.Rounded.Home)
+        add(if (isParentOnly) "Family" to Icons.Rounded.Favorite else "Home" to Icons.Rounded.Home)
         add("Explore" to Icons.Rounded.Explore)
         add("Gallery" to Icons.Rounded.PhotoLibrary)
+        add("Messages" to Icons.Rounded.ChatBubbleOutline)
         if (isAdmin) {
             add("Admin" to Icons.Rounded.AdminPanelSettings)
         }
@@ -838,6 +838,7 @@ private fun HomeBottomBar(
                     label = label,
                     selected = selectedTab == idx,
                     onClick = { onSelectTab(idx) },
+                    compact = isAdmin,
                 )
             }
         }
@@ -887,13 +888,14 @@ private fun BottomTabItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    compact: Boolean = false,
 ) {
     val tint = if (selected) JaauKyaColors.Coral else JaauKyaColors.Muted
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = if (compact) 4.dp else 10.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

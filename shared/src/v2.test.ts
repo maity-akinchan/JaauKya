@@ -29,6 +29,7 @@ import {
   listStates,
   listUnionTerritories,
   MAX_IMAGE_UPLOAD_BYTES,
+  MAX_SOCIAL_UPLOAD_BYTES,
   moderateTextLocally,
   ModerationDecisionSchema,
   PlaceAttachmentSchema,
@@ -291,6 +292,30 @@ describe("Jaau Kya? v2 Shared Contracts & Seeds", () => {
         targetId: "spot-1",
         contentType: "image/jpeg",
         fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES + 1,
+      })
+    ).toThrow();
+    expect(
+      PresignMediaRequestSchema.parse({
+        scope: "social",
+        targetId: "room-1",
+        contentType: "video/mp4",
+        fileSizeBytes: MAX_IMAGE_UPLOAD_BYTES + 1,
+      }).contentType
+    ).toBe("video/mp4");
+    expect(() =>
+      PresignMediaRequestSchema.parse({
+        scope: "spot",
+        targetId: "spot-1",
+        contentType: "video/mp4",
+        fileSizeBytes: 1_024,
+      })
+    ).toThrow();
+    expect(() =>
+      PresignMediaRequestSchema.parse({
+        scope: "social",
+        targetId: "room-1",
+        contentType: "video/mp4",
+        fileSizeBytes: MAX_SOCIAL_UPLOAD_BYTES + 1,
       })
     ).toThrow();
 

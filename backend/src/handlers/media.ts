@@ -1,5 +1,10 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { MAX_IMAGE_UPLOAD_BYTES, MediaScopeSchema } from "@jaaukya/shared";
+import {
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_SOCIAL_UPLOAD_BYTES,
+  MediaScopeSchema,
+  AllowedMediaMimeSchema,
+} from "@jaaukya/shared";
 import { z } from "zod";
 import { galleryAccess } from "../services/gallery.js";
 import { requireActiveAuth } from "../lib/auth.js";
@@ -29,7 +34,7 @@ const PresignInputPrecheckSchema = z.object({
 export type MediaHandlerRepo = MediaRepositoryPort &
   Partial<Pick<CommunityRepositoryPort, "getThread">> &
   Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
-  Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant">>;
+  Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant" | "canReadSocialRoom">>;
 
 export function createMediaHandler(
   repo: MediaHandlerRepo = defaultRepo(),
@@ -54,11 +59,24 @@ export function createMediaHandler(
         if (body.scope === "trip" && !(await repo.getMemberGrant?.(body.targetId, auth.sub))) {
           throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Trip access required.");
         }
+        if (body.scope === "social" && !(await repo.canReadSocialRoom?.(body.targetId, auth.sub))) {
+          throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Conversation access required.");
+        }
+        const contentType = AllowedMediaMimeSchema.safeParse(body.contentType);
+        if (!contentType.success) {
+          throw new HttpError(
+            400,
+            "INVALID_MEDIA_TYPE",
+            `Unsupported content type: ${body.contentType}`,
+            undefined,
+            "Choose a supported photo, video, or audio file."
+          );
+        }
         const presigned = await createPresignedUpload({
           ownerSub: auth.sub,
           scope: body.scope,
           targetId: body.targetId,
-          contentType: body.contentType as "image/jpeg" | "image/png" | "image/webp",
+          contentType: contentType.data,
           fileSizeBytes: body.fileSizeBytes,
           repo,
           storage,
@@ -67,7 +85,7 @@ export function createMediaHandler(
           mediaId: presigned.mediaId,
           scope: body.scope,
           ownerSub: auth.sub,
-          maxBytes: MAX_IMAGE_UPLOAD_BYTES,
+          maxBytes: body.scope === "social" ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES,
         });
         return jsonResponse(200, presigned);
       }
@@ -96,6 +114,9 @@ export function createMediaHandler(
               thread.moderationStatus !== "active" || !(await galleryAccess(repo, auth.sub).canRead(thread))) {
             throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Access to the photo post is required.");
           }
+        }
+        if (record.scope === "social" && !(await repo.canReadSocialRoom?.(record.targetId, auth.sub))) {
+          throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Conversation access required.");
         }
         // Enforce strict per-scope object authorization (prevents private trip/profile media IDOR)
         const isOwnerOrAdmin = record.ownerSub === auth.sub || auth.isAdmin;

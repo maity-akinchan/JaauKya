@@ -1,12 +1,27 @@
 package com.jaaukya.app
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,16 +29,30 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.*
 import com.jaaukya.app.ui.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 
 @Composable
 internal fun SocialScreen(
@@ -34,10 +63,24 @@ internal fun SocialScreen(
     onFailure: (Throwable) -> String,
     onClose: () -> Unit,
     onOpenTrip: (Trip) -> Unit,
+    language: String,
+    onUpdateTrip: (Trip) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var rooms by remember { mutableStateOf<List<SocialRoom>?>(null) }
     var selected by remember { mutableStateOf<String?>(null) }
+    var selectedTripChat by remember { mutableStateOf<Trip?>(null) }
+    var inboxFilter by rememberSaveable { mutableStateOf("all") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var requestsOpen by remember { mutableStateOf(false) }
+    var roomMenuId by remember { mutableStateOf<String?>(null) }
+    val hiddenRoomsStore = remember(self) {
+        context.getSharedPreferences("jaaukya_hidden_conversations", Context.MODE_PRIVATE)
+    }
+    var hiddenRoomIds by remember(self) {
+        mutableStateOf(hiddenRoomsStore.getStringSet(self, emptySet()).orEmpty().toSet())
+    }
     var guideOpen by remember { mutableStateOf(false) }
     var taggedTrip by remember { mutableStateOf<Trip?>(null) }
     var guideDraft by remember { mutableStateOf("") }
@@ -54,12 +97,35 @@ internal fun SocialScreen(
     val room = rooms?.find { it.id == selected }
     var messages by remember(selected) { mutableStateOf(emptyList<SocialMessage>()) }
     var draft by remember(selected) { mutableStateOf("") }
+    var recorder by remember(room?.id) { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember(room?.id) { mutableStateOf<File?>(null) }
+    var isRecording by remember(room?.id) { mutableStateOf(false) }
     val focused = LocalWindowInfo.current.isWindowFocused
+    val showingInbox = selected == null && selectedTripChat == null && !guideOpen && !creating && !requestsOpen
+    val inviteRooms = remember(rooms) { rooms.orEmpty().filter { it.kind == "invite" } }
+    val pendingCount = remember(inviteRooms) {
+        inviteRooms.sumOf { it.requests.size + if (it.status == "invited") 1 else 0 }
+    }
+
+    fun hideRoom(id: String, hide: Boolean) {
+        val updated = if (hide) hiddenRoomIds + id else hiddenRoomIds - id
+        hiddenRoomIds = updated
+        hiddenRoomsStore.edit().putStringSet(self, updated).apply()
+        roomMenuId = null
+    }
 
     fun back() {
         if (busy) return
         if (guideOpen) {
             guideOpen = false
+            return
+        }
+        if (requestsOpen) {
+            requestsOpen = false
+            return
+        }
+        if (selectedTripChat != null) {
+            selectedTripChat = null
             return
         }
         if (!creating && selected == null) return onClose()
@@ -85,8 +151,140 @@ internal fun SocialScreen(
         }
     }
 
-    LaunchedEffect(focused, selected, creating, refresh, busy) {
-        if (!focused || creating || busy) return@LaunchedEffect
+    suspend fun uploadAttachmentBytes(target: SocialRoom, contentType: String, bytes: ByteArray, fileName: String) {
+        require(bytes.isNotEmpty() && bytes.size <= MAX_SOCIAL_UPLOAD_BYTES) {
+            "Choose a file smaller than 25 MB."
+        }
+        val media = aws.presignMedia("social", target.id, contentType, bytes.size, fileName).getOrThrow()
+        aws.uploadPhotoBytes(media.uploadUrl, contentType, bytes).getOrThrow()
+        aws.socialAction(
+            target.id,
+            SocialAction(
+                action = "message",
+                text = draft.trim(),
+                mediaId = media.mediaId,
+                mediaType = contentType.substringBefore('/'),
+            ),
+        ).getOrThrow()
+        draft = ""
+    }
+
+    fun uploadAttachment(uri: Uri, target: SocialRoom) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            try {
+                val (contentType, bytes) = prepareSocialAttachment(context, uri)
+                uploadAttachmentBytes(target, contentType, bytes, uri.lastPathSegment ?: "attachment")
+                refresh++
+            } catch (e: ConsumerApiException) {
+                error = onFailure(e)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn’t prepare this attachment. Try another file."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun startVoiceRecording() {
+        val target = room ?: return
+        if (busy || isRecording) return
+        val file = File(context.cacheDir, "voice-${newId()}.m4a")
+        val activeRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        try {
+            activeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            activeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            activeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            activeRecorder.setOutputFile(file.absolutePath)
+            activeRecorder.prepare()
+            activeRecorder.start()
+            recorder = activeRecorder
+            recordingFile = file
+            isRecording = true
+            error = ""
+        } catch (e: Exception) {
+            activeRecorder.release()
+            file.delete()
+            error = e.message ?: "Couldn’t start voice recording."
+        }
+    }
+
+    fun finishVoiceRecording(target: SocialRoom) {
+        val activeRecorder = recorder ?: return
+        val file = recordingFile
+        recorder = null
+        isRecording = false
+        try {
+            activeRecorder.stop()
+        } catch (e: RuntimeException) {
+            file?.delete()
+            error = "Voice recording was too short. Try again."
+            activeRecorder.release()
+            recordingFile = null
+            return
+        }
+        activeRecorder.release()
+        recordingFile = null
+        if (file == null || busy) {
+            file?.delete()
+            return
+        }
+        busy = true
+        error = ""
+        scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    file.inputStream().use(::readBoundedSocialMedia)
+                }
+                uploadAttachmentBytes(target, "audio/mp4", bytes, file.name)
+                refresh++
+            } catch (e: ConsumerApiException) {
+                error = onFailure(e)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn’t send this voice message."
+            } finally {
+                busy = false
+                file.delete()
+            }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val target = room
+        if (uri != null && target?.canChat == true) uploadAttachment(uri, target)
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val target = room
+        if (uri != null && target?.canChat == true) uploadAttachment(uri, target)
+    }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceRecording() else error = "Allow microphone access to record a voice message."
+    }
+    DisposableEffect(room?.id) {
+        onDispose {
+            recorder?.let { active ->
+                runCatching { active.stop() }
+                active.release()
+            }
+            recordingFile?.delete()
+        }
+    }
+    LaunchedEffect(isRecording, room?.id) {
+        if (isRecording) {
+            delay(MAX_VOICE_MESSAGE_MILLIS.toLong())
+            room?.let(::finishVoiceRecording)
+        }
+    }
+
+    LaunchedEffect(focused, selected, selectedTripChat, creating, refresh, busy) {
+        if (!focused || selectedTripChat != null || creating || busy) return@LaunchedEffect
         while (true) {
             val inbox = aws.socialRooms().getOrElse {
                 error = onFailure(it)
@@ -115,21 +313,76 @@ internal fun SocialScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircleIconButton(Icons.Rounded.ArrowBackIosNew, "Back", ::back)
+            if (!showingInbox) CircleIconButton(Icons.Rounded.ArrowBackIosNew, "Back", ::back)
+            when {
+                guideOpen -> ChatDpAvatar("SafarSaathi", "safarsaathi", "guide", size = 38.dp)
+                selectedTripChat != null -> ChatDpAvatar(
+                    selectedTripChat!!.title.ifBlank { selectedTripChat!!.destination },
+                    selectedTripChat!!.id,
+                    "trip",
+                    tripArt = selectedTripChat!!.art,
+                    size = 38.dp,
+                )
+                room != null -> ChatDpAvatar(room.title, room.id, room.kind, size = 38.dp)
+            }
             Text(
                 when {
                     guideOpen -> "SafarSaathi"
+                    requestsOpen -> "Requests & Invites"
+                    selectedTripChat != null -> selectedTripChat?.title ?: "Trip chat"
                     room != null -> room.title
                     creating -> "New chat"
-                    else -> "Chats & invites"
+                    else -> "Chats"
                 },
-                Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
             )
-            if (!creating && !guideOpen) CircleIconButton(Icons.Rounded.Refresh, "Refresh", {
-                error = ""
-                refresh++
-            })
+            if (showingInbox) {
+                Surface(
+                    onClick = { requestsOpen = true; error = "" },
+                    shape = CircleShape,
+                    color = JaauKyaColors.SurfaceWhite,
+                    shadowElevation = 1.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Rounded.MarkEmailUnread, null, modifier = Modifier.size(16.dp), tint = JaauKyaColors.Coral)
+                        Text("Requests", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                        if (pendingCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(JaauKyaColors.Coral),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    pendingCount.toString(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+                CircleIconButton(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = "New chat",
+                    containerColor = JaauKyaColors.Charcoal,
+                    iconTint = Color.White,
+                    onClick = { creating = true; error = "" },
+                )
+            } else {
+                CircleIconButton(Icons.Rounded.Refresh, "Refresh", {
+                    error = ""
+                    refresh++
+                })
+            }
         }
         if (busy || (rooms == null && error.isEmpty() && !creating && !guideOpen)) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotEmpty()) Text(error, color = JaauKyaColors.StatusRed)
@@ -212,6 +465,61 @@ internal fun SocialScreen(
                     ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
                 }
             }
+            selectedTripChat != null -> {
+                selectedTripChat?.let { trip ->
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        TripChatScreen(
+                            trip = trip,
+                            aws = aws,
+                            circle = circle,
+                            userSub = self,
+                            language = language,
+                            onAccessLost = { failure ->
+                                error = onFailure(failure)
+                                selectedTripChat = null
+                            },
+                            onApplyPlan = onUpdateTrip,
+                        )
+                    }
+                }
+            }
+            requestsOpen -> {
+                if (inviteRooms.isEmpty()) {
+                    Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Rounded.MarkEmailRead, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(32.dp))
+                            Text("No requests or invites yet", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                            Text("Trip invites and join requests will appear here.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = JaauKyaColors.SurfaceWhite,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        LazyColumn(Modifier.fillMaxWidth()) {
+                            items(inviteRooms, key = { it.id }) { item ->
+                                ChatBannerRow(
+                                    title = item.title,
+                                    subtitle = item.summary(),
+                                    seed = item.id,
+                                    kind = "invite",
+                                    trailingLabel = item.status.replaceFirstChar { it.uppercase() },
+                                    badge = item.requests.size.takeIf { it > 0 }?.toString()
+                                        ?: if (item.status == "invited") "New" else null,
+                                    onClick = { requestsOpen = false; selected = item.id; error = "" },
+                                )
+                                HorizontalDivider(color = JaauKyaColors.Canvas, modifier = Modifier.padding(start = 76.dp))
+                            }
+                        }
+                    }
+                }
+            }
             creating -> NewSocialRoom(inviteChoices(circle, self, emptyList()), trips, busy) { params ->
                 submit {
                     val created = aws.createSocialRoom(params).getOrThrow()
@@ -221,25 +529,139 @@ internal fun SocialScreen(
                 }
             }
             room == null -> {
-                // Pinned SafarSaathi DM at the very top of DMs
-                Panel(containerColor = JaauKyaColors.PastelCream, onClick = { guideOpen = true; error = "" }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = JaauKyaColors.CoralDeep)
-                        Column(Modifier.weight(1f)) {
-                            Text("SafarSaathi · Pinned", style = MaterialTheme.typography.titleMedium)
-                            Text("Direct chat · type #trip to tag a trip", color = JaauKyaColors.Muted)
-                        }
+                val query = searchQuery.trim().lowercase()
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search chats, trips, or SafarSaathi", fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = JaauKyaColors.Muted) },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = JaauKyaColors.SurfaceWhite,
+                        focusedContainerColor = JaauKyaColors.SurfaceWhite,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = JaauKyaColors.Coral,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DarkFilterPill("All", inboxFilter == "all", { inboxFilter = "all" })
+                    DarkFilterPill("Direct", inboxFilter == "direct", { inboxFilter = "direct" })
+                    DarkFilterPill("Groups", inboxFilter == "group", { inboxFilter = "group" })
+                    DarkFilterPill("Trips (${trips.size})", inboxFilter == "trips", { inboxFilter = "trips" })
+                    if (hiddenRoomIds.isNotEmpty() || inboxFilter == "hidden") {
+                        DarkFilterPill("Hidden", inboxFilter == "hidden", { inboxFilter = "hidden" })
                     }
                 }
-                Button(onClick = { creating = true; error = "" }, modifier = Modifier.fillMaxWidth()) {
-                    Text("New chat, group or trip invite")
+
+                val filteredTrips = if (inboxFilter == "all" || inboxFilter == "trips") {
+                    trips.filter { query.isBlank() || "${it.title} ${it.destination}".lowercase().contains(query) }
+                } else emptyList()
+
+                val visibleRooms = rooms.orEmpty().filter { item ->
+                    if (item.kind == "invite") return@filter false
+                    val isHidden = item.id in hiddenRoomIds
+                    val matchesFilter = when (inboxFilter) {
+                        "direct" -> item.kind == "direct"
+                        "group" -> item.kind == "group"
+                        "hidden" -> isHidden
+                        "trips" -> false
+                        else -> true
+                    }
+                    val matchesQuery = query.isBlank() || "${item.title} ${item.ownerName}".lowercase().contains(query)
+                    matchesFilter && matchesQuery && (inboxFilter == "hidden" || !isHidden)
                 }
-                if (rooms?.isEmpty() == true) Text("Start a conversation with a friend or invite your circle on a trip.")
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(rooms.orEmpty(), key = { it.id }) { item ->
-                        Panel(onClick = { selected = item.id; error = "" }) {
-                            Text(item.title, style = MaterialTheme.typography.titleMedium)
-                            Text(item.summary(), color = JaauKyaColors.Muted)
+
+                val showGuide = inboxFilter == "all" && (query.isBlank() || "safarsaathi trip guide".contains(query))
+
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = JaauKyaColors.SurfaceWhite,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        if (showGuide) {
+                            item(key = "__safarsaathi__") {
+                                ChatBannerRow(
+                                    title = "SafarSaathi",
+                                    subtitle = taggedTrip?.let { "Active: #${it.title}" } ?: "Ask anything · type #trip to tag",
+                                    seed = "safarsaathi",
+                                    kind = "guide",
+                                    pinned = true,
+                                    trailingLabel = "Pinned",
+                                    onClick = { guideOpen = true; error = "" },
+                                )
+                                HorizontalDivider(color = JaauKyaColors.Canvas, modifier = Modifier.padding(start = 76.dp))
+                            }
+                        }
+
+                        items(filteredTrips, key = { "trip-${it.id}" }) { trip ->
+                            ChatBannerRow(
+                                title = trip.title.ifBlank { trip.destination },
+                                subtitle = "Trip chat · ${trip.destination.ifBlank { "Mention @SafarSaathi" }}",
+                                seed = trip.id,
+                                kind = "trip",
+                                tripArt = trip.art,
+                                trailingLabel = trip.dates.ifBlank { "Trip" },
+                                onClick = { selectedTripChat = trip },
+                            )
+                            HorizontalDivider(color = JaauKyaColors.Canvas, modifier = Modifier.padding(start = 76.dp))
+                        }
+
+                        items(visibleRooms, key = { it.id }) { item ->
+                            Box {
+                                ChatBannerRow(
+                                    title = item.title,
+                                    subtitle = item.summary(),
+                                    seed = item.id,
+                                    kind = item.kind,
+                                    trailingLabel = if (item.kind == "group") "Group" else "DM",
+                                    badge = item.requests.size.takeIf { it > 0 }?.toString(),
+                                    onClick = { selected = item.id; error = "" },
+                                    trailingAction = {
+                                        IconButton(
+                                            onClick = { roomMenuId = item.id },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.MoreHoriz, "Conversation options", tint = JaauKyaColors.Muted, modifier = Modifier.size(18.dp))
+                                        }
+                                    },
+                                )
+                                DropdownMenu(
+                                    expanded = roomMenuId == item.id,
+                                    onDismissRequest = { roomMenuId = null },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (item.id in hiddenRoomIds) "Unhide chat" else "Hide chat") },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (item.id in hiddenRoomIds) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                                null,
+                                            )
+                                        },
+                                        onClick = { hideRoom(item.id, item.id !in hiddenRoomIds) },
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = JaauKyaColors.Canvas, modifier = Modifier.padding(start = 76.dp))
+                        }
+
+                        if (!showGuide && filteredTrips.isEmpty() && visibleRooms.isEmpty()) {
+                            item {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Forum, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(30.dp))
+                                    Text("No matching chats", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                                    Text("Try another filter or tap + to start a chat.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                }
+                            }
                         }
                     }
                 }
@@ -266,11 +688,7 @@ internal fun SocialScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(messages.asReversed(), key = { it.id }) { message ->
-                            val mine = message.authorSub == self
-                            Panel(containerColor = if (mine) JaauKyaColors.PastelMint else JaauKyaColors.SurfaceWhite) {
-                                Text(if (mine) "You" else message.authorName, style = MaterialTheme.typography.labelLarge)
-                                Text(message.text)
-                            }
+                            SocialMessageBubble(message, message.authorSub == self, aws)
                         }
                     }
                     if (room.status == "owner" && room.requests.isNotEmpty()) {
@@ -290,14 +708,213 @@ internal fun SocialScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            enabled = !busy,
+                        ) { Icon(Icons.Rounded.AddPhotoAlternate, "Send a photo") }
+                        IconButton(
+                            onClick = {
+                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            },
+                            enabled = !busy,
+                        ) { Icon(Icons.Rounded.Videocam, "Send a video") }
                         OutlinedTextField(
                             draft, { if (it.length <= 1000) draft = it }, Modifier.weight(1f),
-                            enabled = !busy, placeholder = { Text("Message") }, maxLines = 4,
+                            enabled = !busy && !isRecording,
+                            placeholder = { Text(if (isRecording) "Recording voice message…" else "Message") },
+                            maxLines = 4,
                         )
+                        IconButton(
+                            onClick = {
+                                if (isRecording) finishVoiceRecording(room)
+                                else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    startVoiceRecording()
+                                } else {
+                                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            enabled = !busy,
+                        ) {
+                            Icon(
+                                if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                if (isRecording) "Stop recording" else "Record a voice message",
+                                tint = if (isRecording) JaauKyaColors.CoralDeep else LocalContentColor.current,
+                            )
+                        }
                         IconButton(onClick = { act(SocialAction("message", text = draft.trim())) },
                             enabled = !busy && draft.isNotBlank()) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
                     }
+                    if (isRecording) {
+                        Text(
+                            "Recording voice message · max 60 seconds",
+                            color = JaauKyaColors.CoralDeep,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+private const val MAX_SOCIAL_UPLOAD_BYTES = 26_214_400
+private const val MAX_VOICE_MESSAGE_MILLIS = 60_000
+
+private suspend fun prepareSocialAttachment(context: Context, uri: Uri): Pair<String, ByteArray> =
+    withContext(Dispatchers.IO) {
+        val mimeType = context.contentResolver.getType(uri)?.substringBefore(';')?.lowercase()
+            ?: throw IllegalArgumentException("Couldn’t identify this file type.")
+        if (mimeType.startsWith("image/")) {
+            "image/jpeg" to galleryJpeg(context, uri)
+        } else if (mimeType == "video/mp4") {
+            mimeType to context.contentResolver.openInputStream(uri)?.use(::readBoundedSocialMedia)
+                ?: throw IOException("Couldn’t open this video.")
+        } else {
+            throw IllegalArgumentException("Choose a photo or an MP4 video.")
+        }
+    }
+
+private fun readBoundedSocialMedia(input: java.io.InputStream): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        if (output.size() + count > MAX_SOCIAL_UPLOAD_BYTES) {
+            throw IllegalArgumentException("Choose a file smaller than 25 MB.")
+        }
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
+}
+
+@Composable
+private fun SocialMessageBubble(message: SocialMessage, mine: Boolean, aws: AwsGatewayClient) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+    ) {
+        Panel(
+            modifier = Modifier.fillMaxWidth(.88f),
+            containerColor = if (mine) JaauKyaColors.PastelMint else JaauKyaColors.SurfaceWhite,
+            cornerRadius = 20.dp,
+            padding = 12.dp,
+        ) {
+            Text(
+                if (mine) "You" else message.authorName,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (message.text.isNotBlank()) Text(message.text)
+            val mediaId = message.mediaId
+            val mediaType = message.mediaType
+            if (mediaId != null && mediaType != null) {
+                SocialMessageAttachment(aws, mediaId, mediaType)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SocialMessageAttachment(aws: AwsGatewayClient, mediaId: String, mediaType: String) {
+    val context = LocalContext.current
+    var url by remember(mediaId) { mutableStateOf<String?>(null) }
+    var unavailable by remember(mediaId) { mutableStateOf(false) }
+    var player by remember(mediaId) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(mediaId) { mutableStateOf(false) }
+    var isPreparing by remember(mediaId) { mutableStateOf(false) }
+    var playbackError by remember(mediaId) { mutableStateOf(false) }
+
+    LaunchedEffect(mediaId) {
+        aws.socialMediaUrl(mediaId)
+            .onSuccess { url = it.url }
+            .onFailure { unavailable = true }
+    }
+    DisposableEffect(mediaId) {
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
+
+    val mediaUrl = url
+    when {
+        unavailable -> Text("Attachment unavailable", color = JaauKyaColors.Muted)
+        mediaUrl == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        mediaType == "image" -> GalleryPhoto(
+            mediaUrl,
+            "Photo message",
+            Modifier.width(240.dp).height(220.dp).clip(RoundedCornerShape(18.dp)),
+            thumbnail = true,
+        )
+        mediaType == "audio" -> {
+            fun togglePlayback() {
+                val current = player
+                if (current != null) {
+                    if (isPlaying) {
+                        current.pause()
+                        isPlaying = false
+                    } else {
+                        current.start()
+                        isPlaying = true
+                    }
+                    return
+                }
+                isPreparing = true
+                val next = MediaPlayer()
+                try {
+                    next.setDataSource(mediaUrl)
+                    next.setOnPreparedListener {
+                        isPreparing = false
+                        isPlaying = true
+                        it.start()
+                    }
+                    next.setOnCompletionListener {
+                        isPlaying = false
+                        it.seekTo(0)
+                    }
+                    next.setOnErrorListener { _, _, _ ->
+                        isPreparing = false
+                        playbackError = true
+                        player = null
+                        true
+                    }
+                    player = next
+                    next.prepareAsync()
+                } catch (_: Exception) {
+                    next.release()
+                    player = null
+                    isPreparing = false
+                    playbackError = true
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = ::togglePlayback, enabled = !isPreparing && !playbackError) {
+                    Icon(
+                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (isPlaying) "Pause voice message" else "Play voice message",
+                        tint = JaauKyaColors.CoralDeep,
+                    )
+                }
+                Column {
+                    Text(if (playbackError) "Can’t play voice message" else "Voice message")
+                    if (isPreparing) LinearProgressIndicator(Modifier.width(110.dp))
+                }
+            }
+        }
+        else -> {
+            val label = if (mediaType == "video") "Play video" else "Open attachment"
+            OutlinedButton(
+                onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mediaUrl)))
+                },
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Icon(if (mediaType == "video") Icons.Rounded.PlayCircle else Icons.Rounded.AttachFile, null)
+                Spacer(Modifier.width(8.dp))
+                Text(label)
             }
         }
     }
@@ -375,6 +992,136 @@ private fun NewSocialRoom(
         }
         Button(onClick = { create(params) }, enabled = params.valid && !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (invite) "Send trip invite" else "Start chat")
+        }
+    }
+}
+
+private val avatarPalettes = listOf(
+    Color(0xFFDCEBE9) to Color(0xFF123F42),
+    Color(0xFFFCE0CE) to Color(0xFFA54820),
+    Color(0xFFE3E7F7) to Color(0xFF2D3B7A),
+    Color(0xFFF9E7BE) to Color(0xFF7A5610),
+    Color(0xFFE6F2E8) to Color(0xFF1F5E3B),
+    Color(0xFFF3DFEA) to Color(0xFF7B2854),
+    Color(0xFFDFECF7) to Color(0xFF1E4F73),
+    Color(0xFFECE5F6) to Color(0xFF4C2F78),
+)
+
+@Composable
+private fun ChatDpAvatar(
+    label: String,
+    seed: String,
+    kind: String,
+    tripArt: Int = 0,
+    size: Dp = 48.dp,
+) {
+    when (kind) {
+        "guide" -> Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(JaauKyaColors.Coral),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.46f))
+        }
+        "trip" -> Image(
+            painter = painterResource(art(tripArt)),
+            contentDescription = label,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size).clip(CircleShape),
+        )
+        else -> {
+            val (bg, fg) = avatarPalettes[kotlin.math.abs(seed.hashCode()) % avatarPalettes.size]
+            val initials = label.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.let { parts ->
+                when (parts.size) {
+                    0 -> "•"
+                    1 -> parts[0].take(2).uppercase()
+                    else -> "${parts[0].first()}${parts[1].first()}".uppercase()
+                }
+            }
+            Box(
+                modifier = Modifier.size(size).clip(CircleShape).background(bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (kind) {
+                    "group" -> Icon(Icons.Rounded.Groups, contentDescription = null, tint = fg, modifier = Modifier.size(size * 0.5f))
+                    "invite" -> Icon(Icons.Rounded.ConfirmationNumber, contentDescription = null, tint = fg, modifier = Modifier.size(size * 0.46f))
+                    else -> Text(initials, color = fg, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBannerRow(
+    title: String,
+    subtitle: String,
+    seed: String,
+    kind: String,
+    tripArt: Int = 0,
+    pinned: Boolean = false,
+    trailingLabel: String = "",
+    badge: String? = null,
+    onClick: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ChatDpAvatar(title, seed, kind, tripArt = tripArt, size = 48.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = JaauKyaColors.Charcoal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (pinned) {
+                    Icon(Icons.Rounded.PushPin, contentDescription = "Pinned", tint = JaauKyaColors.Coral, modifier = Modifier.size(14.dp))
+                }
+                if (trailingLabel.isNotBlank()) {
+                    Text(
+                        text = trailingLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = JaauKyaColors.Muted,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = subtitle,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    color = JaauKyaColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!badge.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(JaauKyaColors.Coral)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(badge, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    }
+                }
+                if (trailingAction != null) trailingAction()
+            }
         }
     }
 }

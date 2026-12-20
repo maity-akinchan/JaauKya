@@ -2,9 +2,12 @@ import crypto from "node:crypto";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
-  AllowedImageMimeSchema,
+  ALLOWED_IMAGE_MIMES,
+  AllowedMediaMimeSchema,
   MAX_IMAGE_UPLOAD_BYTES,
-  type AllowedImageMime,
+  MAX_SOCIAL_UPLOAD_BYTES,
+  SOCIAL_ATTACHMENT_MIMES,
+  type AllowedMediaMime,
   type CommunityThread,
   type MediaScope,
   type PresignMediaResponse,
@@ -15,17 +18,20 @@ import { HttpError, logStructured } from "../lib/http.js";
 
 export const DEFAULT_MEDIA_URL_TTL_SECONDS = 900; // 15 minutes
 
-const MIME_TO_EXT: Record<AllowedImageMime, string> = {
+const MIME_TO_EXT: Record<AllowedMediaMime, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
+  "video/mp4": "mp4",
+  "audio/mp4": "m4a",
+  "audio/webm": "webm",
 };
 
 export interface MediaStoragePort {
   isConfigured(): boolean;
   presignPut(input: {
     objectKey: string;
-    contentType: AllowedImageMime;
+    contentType: AllowedMediaMime;
     expiresInSeconds?: number;
   }): Promise<string>;
   presignGet(input: { objectKey: string; expiresInSeconds?: number }): Promise<string>;
@@ -44,7 +50,7 @@ export class AwsMediaStorageService implements MediaStoragePort {
 
   async presignPut(input: {
     objectKey: string;
-    contentType: AllowedImageMime;
+    contentType: AllowedMediaMime;
     expiresInSeconds?: number;
   }): Promise<string> {
     if (!this.isConfigured()) {
@@ -94,28 +100,34 @@ export async function createPresignedUpload(input: {
   ownerSub: string;
   scope: MediaScope;
   targetId: string;
-  contentType: AllowedImageMime;
+  contentType: AllowedMediaMime;
   fileSizeBytes: number;
   repo: MediaRepositoryPort;
   storage: MediaStoragePort;
 }): Promise<PresignMediaResponse> {
-  const mimeCheck = AllowedImageMimeSchema.safeParse(input.contentType);
-  if (!mimeCheck.success) {
+  const mimeCheck = AllowedMediaMimeSchema.safeParse(input.contentType);
+  const allowedTypes = input.scope === "social" ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  if (!mimeCheck.success || !allowedTypes.some((type) => type === input.contentType)) {
     throw new HttpError(
       400,
       "INVALID_MEDIA_TYPE",
       `Unsupported content type: ${input.contentType}`,
-      { allowed: ["image/jpeg", "image/png", "image/webp"] },
-      "Please choose a JPG, PNG, or WebP photo."
+      { allowed: allowedTypes },
+      input.scope === "social"
+        ? "Choose an image, MP4 video, or supported audio recording."
+        : "Please choose a JPG, PNG, or WebP photo."
     );
   }
-  if (!Number.isInteger(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > MAX_IMAGE_UPLOAD_BYTES) {
+  const maxBytes = input.scope === "social" ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  if (!Number.isInteger(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > maxBytes) {
     throw new HttpError(
       400,
       "FILE_TOO_LARGE",
-      `File size ${input.fileSizeBytes} exceeds ${MAX_IMAGE_UPLOAD_BYTES} bytes.`,
-      { maxBytes: MAX_IMAGE_UPLOAD_BYTES },
-      "Please choose a photo smaller than 5 MB."
+      `File size ${input.fileSizeBytes} exceeds ${maxBytes} bytes.`,
+      { maxBytes },
+      input.scope === "social"
+        ? "Choose a file smaller than 25 MB."
+        : "Please choose a photo smaller than 5 MB."
     );
   }
 

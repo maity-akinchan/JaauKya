@@ -217,7 +217,7 @@ export const RateSpotRequestSchema = z.object({
 });
 export type RateSpotRequest = z.infer<typeof RateSpotRequestSchema>;
 
-export const MEDIA_SCOPES = ["spot", "trip", "thread", "profile", "region"] as const;
+export const MEDIA_SCOPES = ["spot", "trip", "thread", "profile", "region", "social"] as const;
 export const MediaScopeSchema = z.enum(MEDIA_SCOPES);
 export type MediaScope = z.infer<typeof MediaScopeSchema>;
 
@@ -226,13 +226,35 @@ export const AllowedImageMimeSchema = z.enum(ALLOWED_IMAGE_MIMES);
 export type AllowedImageMime = z.infer<typeof AllowedImageMimeSchema>;
 
 export const MAX_IMAGE_UPLOAD_BYTES = 5_242_880; // 5 MiB
+export const SOCIAL_ATTACHMENT_MIMES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "video/mp4",
+  "audio/mp4",
+  "audio/webm",
+] as const;
+export const ALLOWED_MEDIA_MIMES = SOCIAL_ATTACHMENT_MIMES;
+export const AllowedMediaMimeSchema = z.enum(ALLOWED_MEDIA_MIMES);
+export type AllowedMediaMime = z.infer<typeof AllowedMediaMimeSchema>;
+export const MAX_SOCIAL_UPLOAD_BYTES = 26_214_400; // 25 MiB
 
 export const PresignMediaRequestSchema = z.object({
   scope: MediaScopeSchema,
   targetId: z.string().trim().min(1).max(120),
-  contentType: AllowedImageMimeSchema,
-  fileSizeBytes: z.number().int().positive().max(MAX_IMAGE_UPLOAD_BYTES),
+  contentType: AllowedMediaMimeSchema,
+  fileSizeBytes: z.number().int().positive(),
   fileName: z.string().trim().max(160).optional(),
+}).superRefine((request, ctx) => {
+  const isSocial = request.scope === "social";
+  const allowedTypes = isSocial ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  const maxBytes = isSocial ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  if (!(allowedTypes as readonly string[]).includes(request.contentType)) {
+    ctx.addIssue({ code: "custom", path: ["contentType"], message: "Unsupported media type for this scope." });
+  }
+  if (request.fileSizeBytes > maxBytes) {
+    ctx.addIssue({ code: "custom", path: ["fileSizeBytes"], message: `File exceeds the ${maxBytes}-byte limit.` });
+  }
 });
 export type PresignMediaRequest = z.infer<typeof PresignMediaRequestSchema>;
 

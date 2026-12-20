@@ -28,6 +28,8 @@ internal data class SocialMessage(
     val authorSub: String,
     val authorName: String,
     val createdAt: String,
+    val mediaId: String? = null,
+    val mediaType: String? = null,
 )
 
 @Serializable
@@ -48,7 +50,13 @@ internal data class NewRoom(
 }
 
 @Serializable
-internal data class SocialAction(val action: String, val text: String? = null, val sub: String? = null)
+internal data class SocialAction(
+    val action: String,
+    val text: String? = null,
+    val mediaId: String? = null,
+    val mediaType: String? = null,
+    val sub: String? = null,
+)
 
 @Serializable
 internal data class SocialInbox(val rooms: List<SocialRoom>)

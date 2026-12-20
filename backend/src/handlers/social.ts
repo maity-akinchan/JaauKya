@@ -4,7 +4,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import type { AuthContext } from "../lib/auth.js";
-import type { ProfileRepositoryPort, TripRepositoryPort } from "../lib/dynamo.js";
+import type { MediaRepositoryPort, ProfileRepositoryPort, TripRepositoryPort } from "../lib/dynamo.js";
 import { isVerifiedContact } from "../lib/identity.js";
 import { HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
 import { enforceUserQuota } from "../lib/quota.js";
@@ -17,7 +17,19 @@ const create = z.object({
   slots: z.number().int().min(1).max(20).optional(),
 });
 const action = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("message"), text: z.string().trim().min(1).max(1000) }),
+  z.object({
+    action: z.literal("message"),
+    text: z.string().trim().max(1000).optional(),
+    mediaId: z.string().min(1).max(120).optional(),
+    mediaType: z.enum(["image", "video", "audio"]).optional(),
+  }).superRefine((message, ctx) => {
+    if (!message.text && !message.mediaId) {
+      ctx.addIssue({ code: "custom", path: ["text"], message: "A message needs text or an attachment." });
+    }
+    if (message.mediaId && !message.mediaType) {
+      ctx.addIssue({ code: "custom", path: ["mediaType"], message: "Attachment type is required." });
+    }
+  }),
   z.object({ action: z.literal("request") }),
   z.object({ action: z.literal("accept"), sub: z.string().min(1) }),
   z.object({ action: z.literal("decline"), sub: z.string().min(1) }),
@@ -25,7 +37,9 @@ const action = z.discriminatedUnion("action", [
 type Person = { sub: string; name: string; status: "owner" | "joined" | "pending" | "invited" | "declined" };
 type Room = { id: string; title: string; kind: "direct" | "group" | "invite"; people: Person[];
   tripId?: string; slots: number; revision: number };
-type Repo = TripRepositoryPort & Partial<Pick<ProfileRepositoryPort,"getProfile"|"listCircleConnections">>;
+type Repo = TripRepositoryPort &
+  Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
+  Partial<Pick<MediaRepositoryPort, "getMediaRecord">>;
 const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const denied = () => new HttpError(403, "ACCESS_DENIED", "This conversation isn't available.");
 const conflict = () => new HttpError(409, "ROOM_CHANGED", "Refresh the conversation and try again.");
@@ -125,7 +139,21 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
   const input = parseJsonBody(event, action);
   if (input.action === "message") {
     if (!joined) throw denied();
-    const message = { id: randomUUID(), text: input.text, authorSub: sub, authorName: auth.name, createdAt: new Date().toISOString() };
+    if (input.mediaId) {
+      const attachment = await repo.getMediaRecord?.(input.mediaId);
+      const mediaTypeMatches = attachment?.contentType.startsWith(`${input.mediaType}/`);
+      if (!attachment || attachment.scope !== "social" || attachment.targetId !== id ||
+        attachment.ownerSub !== sub || !mediaTypeMatches) throw denied();
+    }
+    const message = {
+      id: randomUUID(),
+      text: input.text ?? "",
+      mediaId: input.mediaId,
+      mediaType: input.mediaType,
+      authorSub: sub,
+      authorName: auth.name,
+      createdAt: new Date().toISOString(),
+    };
     await db.send(new PutCommand({ TableName, Item: { PK: key(id).PK, SK: "MSG#" + message.createdAt + "#" + message.id, message } }));
     return jsonResponse(201, { ok: true });
   }
