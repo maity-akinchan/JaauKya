@@ -392,6 +392,18 @@ export class JaauKyaStack extends cdk.Stack {
       })
     );
 
+    // Private trip location sessions, check-ins, ETA and map cards. No public map/API keys.
+    const safetyFn = new nodejs.NodejsFunction(this, "SafetyFn", {
+      ...commonLambdaProps("SafetyFn", "safety.ts"),
+      timeout: cdk.Duration.seconds(20),
+      environment: { TABLE_NAME: table.tableName },
+    });
+    table.grantReadWriteData(safetyFn);
+    safetyFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ["geo-routes:CalculateRoutes", "geo-maps:GetStaticMap"],
+      resources: ["*"],
+    }));
+
     // 7. v2 Lambda Functions (Profile/Circle, Regions/Spots, Community, Media, Search/Events)
     const profileFn = new nodejs.NodejsFunction(this, "ProfileFn", {
       ...commonLambdaProps("ProfileFn", "profile.ts"),
@@ -585,6 +597,7 @@ export class JaauKyaStack extends cdk.Stack {
     const familyIntegration = new integrations.HttpLambdaIntegration("FamilyInt", familyFn);
     const assistantIntegration = new integrations.HttpLambdaIntegration("AssistantInt", assistantFn);
     const updatesIntegration = new integrations.HttpLambdaIntegration("UpdatesInt", updatesFn);
+    const safetyIntegration = new integrations.HttpLambdaIntegration("SafetyInt", safetyFn);
     const profileIntegration = new integrations.HttpLambdaIntegration("ProfileInt", profileFn);
     const spotsIntegration = new integrations.HttpLambdaIntegration("SpotsInt", spotsFn);
     const communityIntegration = new integrations.HttpLambdaIntegration("CommunityInt", communityFn);
@@ -690,6 +703,19 @@ export class JaauKyaStack extends cdk.Stack {
       integration: updatesIntegration,
     });
 
+    httpApi.addRoutes({
+      path: "/v1/trips/{tripId}/safety",
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.PUT],
+      integration: safetyIntegration,
+    });
+    for (const path of ["location", "check-ins", "route", "map"]) {
+      httpApi.addRoutes({
+        path: "/v1/trips/{tripId}/safety/" + path,
+        methods: [apigwv2.HttpMethod.POST],
+        integration: safetyIntegration,
+      });
+    }
+
     for (const path of ["/v1/circle/invites", "/v1/circle/invites/redeem"]) {
       httpApi.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: profileIntegration });
     }
@@ -769,7 +795,7 @@ export class JaauKyaStack extends cdk.Stack {
     });
     httpApi.addRoutes({
       path: "/v1/media/{mediaId}",
-      methods: [apigwv2.HttpMethod.GET],
+      methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
       integration: mediaIntegration,
     });
 

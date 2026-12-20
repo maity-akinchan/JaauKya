@@ -189,6 +189,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
   const [dmUploading, setDmUploading] = useState(false);
   const [dmRecording, setDmRecording] = useState(false);
   const dmFileInputRef = useRef<HTMLInputElement>(null);
+  const dmOnceInputRef = useRef<HTMLInputElement>(null);
   const dmRecorderRef = useRef<MediaRecorder | null>(null);
   const dmChunksRef = useRef<Blob[]>([]);
   const chatTip = useRotatingChatTip(selected || "inbox");
@@ -1216,6 +1217,33 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                     }
                   }}
                 />
+                <input ref={dmOnceInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || dmUploading) return;
+                    setDmUploading(true);
+                    setError("");
+                    try {
+                      const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "social", room.id, true);
+                      const tags = extractChatTags(dmDraft);
+                      await post({
+                        action: "message",
+                        text: dmDraft.trim(),
+                        tags: tags.length ? tags : undefined,
+                        mediaId: uploaded.mediaId,
+                        mediaType: uploaded.mediaType,
+                      });
+                      setDmDraft("");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Couldn’t upload attachment.");
+                    } finally {
+                      setDmUploading(false);
+                      if (dmOnceInputRef.current) dmFileInputRef.current.value = "";
+                    }
+                  }}
+                />
+                <button type="button" disabled={dmUploading || busy} onClick={() => dmOnceInputRef.current?.click()}
+                  className="text-xs font-semibold text-[#B85C14] disabled:opacity-50">Send view-once photo</button>
                 <form
                   className="flex items-center gap-2"
                   onSubmit={(e) => {

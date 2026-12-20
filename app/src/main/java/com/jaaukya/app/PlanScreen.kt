@@ -352,13 +352,13 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
         "plan", "copy" -> {
             val copying = edit == "copy"
             val base = if (copying) plan.copy(name = "Option ${t.options.size + 1}") else plan
-            EditPlan(base, close) { adjusted ->
+            EditPlan(base, close, aws, t.destination, t.regionCode) { adjusted ->
                 val initial = if (copying) t.copy(options = t.options + base, selected = t.options.size) else t
                 update(initial.withPlan(adjusted))
                 close()
             }
         }
-        "stop" -> EditStop(plan, index, close, save)
+        "stop" -> EditStop(plan, index, close, aws, t.destination, t.regionCode, save)
         "price" -> EditPrice(t, index, close, save)
     }
 }
@@ -443,10 +443,19 @@ private fun PlanInput(
 }
 
 @Composable
-private fun EditPlan(p: Plan, close: () -> Unit, save: (Plan) -> Unit) {
+private fun EditPlan(
+    p: Plan,
+    close: () -> Unit,
+    aws: AwsGatewayClient?,
+    destination: String,
+    regionCode: String?,
+    save: (Plan) -> Unit,
+) {
     var name by rememberSaveable { mutableStateOf(p.name) }
     var stay by rememberSaveable { mutableStateOf(p.stay) }
+    var stayPin by remember { mutableStateOf(p.places.firstOrNull { it.category == "stay" && it.name == p.stay }) }
     var backupStay by rememberSaveable { mutableStateOf(p.backupStay) }
+    var backupStayPin by remember { mutableStateOf(p.places.firstOrNull { it.category == "backup_stay" && it.name == p.backupStay }) }
     var rooms by rememberSaveable { mutableStateOf(p.rooms.toString()) }
     var nights by rememberSaveable { mutableStateOf(p.nights.toString()) }
     var outing by rememberSaveable { mutableStateOf(p.outing) }
@@ -472,6 +481,10 @@ private fun EditPlan(p: Plan, close: () -> Unit, save: (Plan) -> Unit) {
                     name = name.trim(),
                     stay = stay.trim(),
                     backupStay = backupStay.trim(),
+                    places = p.places.filterNot {
+                        (it.category == "stay" && it.name == p.stay) ||
+                        (it.category == "backup_stay" && it.name == p.backupStay)
+                    } + listOfNotNull(stayPin, backupStayPin),
                     rooms = rooms.toInt(),
                     nights = nights.toInt(),
                     outing = outing.trim(),
@@ -487,8 +500,18 @@ private fun EditPlan(p: Plan, close: () -> Unit, save: (Plan) -> Unit) {
         }
     }) {
         PlanInput("Option name", name) { name = it }
-        PlanInput("Stay", stay) { stay = it }
-        PlanInput("Plan B stay (optional backup)", backupStay) { backupStay = it }
+        PlanInput("Stay", stay) { stay = it; stayPin = null }
+        if (aws != null) PlacePinPicker(aws, stay, destination, regionCode, "hotel",
+            stayPin?.latitude?.let { lat -> stayPin?.longitude?.let { lng -> Coordinates(lat, lng) } }) { result ->
+                stay = result.name
+                stayPin = result.toPlaceAttachment("stay")
+            }
+        PlanInput("Plan B stay (optional backup)", backupStay) { backupStay = it; backupStayPin = null }
+        if (aws != null) PlacePinPicker(aws, backupStay, destination, regionCode, "hotel",
+            backupStayPin?.latitude?.let { lat -> backupStayPin?.longitude?.let { lng -> Coordinates(lat, lng) } }) { result ->
+                backupStay = result.name
+                backupStayPin = result.toPlaceAttachment("backup_stay")
+            }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlanInput("Rooms", rooms, Modifier.weight(1f), KeyboardType.Number) { rooms = it }
             PlanInput("Nights", nights, Modifier.weight(1f), KeyboardType.Number) { nights = it }
@@ -506,28 +529,115 @@ private fun EditPlan(p: Plan, close: () -> Unit, save: (Plan) -> Unit) {
 }
 
 @Composable
-private fun EditStop(p: Plan, index: Int, close: () -> Unit, save: (Plan) -> Unit) {
+private fun EditStop(
+    p: Plan,
+    index: Int,
+    close: () -> Unit,
+    aws: AwsGatewayClient?,
+    destination: String,
+    regionCode: String?,
+    save: (Plan) -> Unit,
+) {
     val stop = p.itinerary.getOrNull(index)
     var name by rememberSaveable { mutableStateOf(stop?.title.orEmpty()) }
     var day by rememberSaveable { mutableStateOf((stop?.day ?: 1).toString()) }
     var time by rememberSaveable { mutableStateOf(stop?.time.orEmpty()) }
     var error by rememberSaveable { mutableStateOf(false) }
+    var pin by remember { mutableStateOf(stop?.latitude?.let { lat -> stop?.longitude?.let { lng -> Coordinates(lat, lng) } }) }
+    var mapUrl by remember { mutableStateOf(stop?.mapUrl) }
+    var reviewUrl by remember { mutableStateOf(stop?.reviewUrl) }
     Editor(if (stop == null) "Add stop" else "Edit stop", close, {
         error = name.isBlank() || day.toIntOrNull() !in 1..365 || !time.validClock()
         if (!error) {
-            val entry = Stop(day.toInt(), time.padStart(5, '0'), name.trim())
+            val entry = Stop(day.toInt(), time.padStart(5, '0'), name.trim(), mapUrl, reviewUrl, stop?.category,
+                pin?.lat, pin?.lng)
             val stops = p.itinerary.toMutableList()
             if (stop != null) stops[index] = entry else stops.add(entry)
             save(p.copy(itinerary = stops.sortedWith(compareBy<Stop> { it.day }.thenBy { it.time })))
         }
     }) {
-        PlanInput("Activity", name) { name = it }
+        PlanInput("Activity", name) { name = it; pin = null; mapUrl = null; reviewUrl = null }
+        if (aws != null) PlacePinPicker(aws, name, destination, regionCode, null, pin) { result ->
+            name = result.name
+            pin = result.coordinates
+            mapUrl = result.mapUrl?.takeIf { it.startsWith("https://") }
+            reviewUrl = result.reviewUrl?.takeIf { it.startsWith("https://") }
+        }
         PlanInput("Day number", day, keyboard = KeyboardType.Number) { day = it }
         PlanInput("Time · HH:mm", time) { time = it }
         if (error) Text("Add a title, day (1–365) and 24-hour time.", color = JaauKyaColors.StatusRed, fontSize = 12.sp)
         if (stop != null) {
             TextButton(onClick = { save(p.copy(itinerary = p.itinerary.filterIndexed { i, _ -> i != index })) }) {
                 Text("Remove stop", color = JaauKyaColors.StatusRed)
+            }
+        }
+    }
+}
+
+private fun Spot.toPlaceAttachment(category: String): PlaceAttachment = PlaceAttachment(
+    name = name,
+    category = category,
+    kind = category,
+    isBackup = category == "backup_stay",
+    city = city.take(80),
+    address = address,
+    latitude = coordinates?.lat,
+    longitude = coordinates?.lng,
+    mapUrl = mapUrl?.takeIf { it.startsWith("https://") }.orEmpty(),
+    reviewUrl = reviewUrl?.takeIf { it.startsWith("https://") }.orEmpty(),
+)
+
+@Composable
+private fun PlacePinPicker(
+    aws: AwsGatewayClient,
+    name: String,
+    destination: String,
+    regionCode: String?,
+    category: String?,
+    pinned: Coordinates?,
+    onSelect: (Spot) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var results by remember(name) { mutableStateOf<List<Spot>>(emptyList()) }
+    var searching by remember(name) { mutableStateOf(false) }
+    var message by remember(name) { mutableStateOf("") }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(name) { onDispose { job?.cancel() } }
+    if (pinned != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Location pinned", color = JaauKyaColors.StatusGreen, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { AndroidIntegrations.openInMaps(context, name, pinned) }) { Text("View map") }
+        }
+    }
+    TextButton(enabled = !searching && name.trim().length >= 2, onClick = {
+        searching = true
+        message = ""
+        val query = listOf(name.trim(), destination.trim().takeIf { it.isNotBlank() && !name.contains(it, ignoreCase = true) }).filterNotNull().joinToString(", ")
+        job = scope.launch {
+            aws.searchPlaces(query, regionCode, category).onSuccess { response ->
+                results = response.spots.filter { spot ->
+                    val coords = spot.coordinates
+                    coords != null && coords.lat.isFinite() && coords.lng.isFinite() && coords.lat in -90.0..90.0 && coords.lng in -180.0..180.0
+                }.take(6)
+                message = if (results.isEmpty()) "No mapped results. Try a more specific name." else "Select the right place to save its location."
+            }.onFailure { message = "Place search is unavailable. You can still save the name." }
+            searching = false
+        }
+    }) {
+        Text(if (searching) "Searching…" else if (pinned == null) "Find & pin on map" else "Change map location")
+    }
+    if (message.isNotBlank()) Text(message, color = JaauKyaColors.Muted, fontSize = 11.sp)
+    results.forEach { result ->
+        Surface(
+            onClick = { onSelect(result); results = emptyList(); message = "" },
+            color = JaauKyaColors.Canvas,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        ) {
+            Column(Modifier.padding(10.dp)) {
+                Text(result.name, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Charcoal)
+                Text(listOf(result.address, result.city).filter(String::isNotBlank).joinToString(" · "), fontSize = 11.sp, color = JaauKyaColors.Muted)
             }
         }
     }

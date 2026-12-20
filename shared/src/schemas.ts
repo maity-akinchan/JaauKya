@@ -83,6 +83,8 @@ export const StopSchema = z.object({
   day: z.number().int().min(1).max(365),
   time: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/),
   title: z.string().min(1).max(160),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
   mapUrl: SafeHttpsUrlSchema.optional(),
   reviewUrl: SafeHttpsUrlSchema.optional(),
   category: z.enum(["travel", "stay", "food", "sightseeing", "buffer"]).optional(),

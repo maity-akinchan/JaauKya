@@ -299,7 +299,7 @@ function ProfilePageContent({
             </span>
           </div>
           <p className="mt-1 text-xs text-[#6B7280]">
-            Keep travel companions and family members in one circle for easy plan sharing.
+            Invite travel companions and people who care about you. You choose which trips to share.
           </p>
 
           <div className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">

@@ -515,6 +515,52 @@ class AwsGatewayClient(
         }
     }
 
+    suspend fun loadTripSafety(tripId: String): Result<TripSafetyState> =
+        runSafeCall("Couldn’t load trip updates.") {
+            json.decodeFromString<TripSafetyState>(tripRequest("${android.net.Uri.encode(tripId)}/safety"))
+        }
+
+    suspend fun setTripSharing(tripId: String, sharing: SafetySharingRequest): Result<SafetySharing> =
+        runSafeCall("Couldn’t change location sharing.") {
+            val request = Request.Builder()
+                .url("$apiBaseUrl/v1/trips/${android.net.Uri.encode(tripId)}/safety")
+                .addHeader("Authorization", "Bearer ${requireConfiguredToken()}")
+                .put(json.encodeToString(sharing).toRequestBody(jsonMedia)).build()
+            http.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throwForStatus(response.code, body, "Couldn’t change location sharing.")
+                json.decodeFromString<SafetySharingEnvelope>(body).sharing
+            }
+        }
+
+    suspend fun sendTripPosition(tripId: String, position: SafetyPosition): Result<SharedPosition> =
+        runSafeCall("Couldn’t send your location.") {
+            json.decodeFromString<SharedPositionEnvelope>(
+                tripRequest("${android.net.Uri.encode(tripId)}/safety/location", json.encodeToString(position))
+            ).location
+        }
+
+    suspend fun sendTripCheckIn(tripId: String, checkIn: CheckInRequest): Result<TripCheckIn> =
+        runSafeCall("Couldn’t send your check-in.") {
+            json.decodeFromString<CheckInEnvelope>(
+                tripRequest("${android.net.Uri.encode(tripId)}/safety/check-ins", json.encodeToString(checkIn))
+            ).checkIn
+        }
+
+    suspend fun tripRoute(tripId: String, origin: SafetyPosition, destination: SafetyPosition): Result<TripRoute> =
+        runSafeCall("Route estimate unavailable.") {
+            json.decodeFromString<TripRoute>(
+                tripRequest("${android.net.Uri.encode(tripId)}/safety/route", json.encodeToString(SafetyRouteRequest(origin, destination)))
+            )
+        }
+
+    suspend fun tripMap(tripId: String, points: List<SafetyPosition>): Result<TripMapImage> =
+        runSafeCall("Map unavailable.") {
+            json.decodeFromString<TripMapImage>(
+                tripRequest("${android.net.Uri.encode(tripId)}/safety/map", json.encodeToString(SafetyMapRequest(points)))
+            )
+        }
+
     internal suspend fun createCircleInvite() = runSafeCall("Couldn’t create invite.") {
         org.json.JSONObject(authenticatedRequest("circle/invites", "{}")).getString("code")
     }
@@ -550,6 +596,10 @@ class AwsGatewayClient(
 
     internal suspend fun socialMediaUrl(id: String) = runSafeCall("Couldn’t load this attachment.") {
         json.decodeFromString<MediaUrlResponse>(authenticatedRequest("media/${android.net.Uri.encode(id)}"))
+    }
+
+    internal suspend fun openMediaOnce(id: String) = runSafeCall("Couldn’t open this photo.") {
+        json.decodeFromString<MediaUrlResponse>(authenticatedRequest("media/${android.net.Uri.encode(id)}", "{}"))
     }
 
     suspend fun fetchTrip(id: String): Result<Trip> = runSafeCall("Couldn’t refresh the trip.") {
@@ -1063,9 +1113,10 @@ class AwsGatewayClient(
         contentType: String = "image/jpeg",
         fileSizeBytes: Int,
         fileName: String? = null,
+        viewOnce: Boolean = false,
     ): Result<PresignMediaResponse> = runSafeCall("Unable to upload photo right now, try again later") {
         val token = requireConfiguredToken()
-        val payload = PresignMediaRequest(scope, targetId, contentType, fileSizeBytes, fileName)
+        val payload = PresignMediaRequest(scope, targetId, contentType, fileSizeBytes, fileName, viewOnce)
         val req = Request.Builder()
             .url("$apiBaseUrl/v1/media/presign")
             .addHeader("Authorization", "Bearer $token")

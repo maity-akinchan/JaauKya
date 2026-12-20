@@ -1,6 +1,7 @@
 "use client";
 
 import { TripRoom } from "@/components/TripRoom";
+import { TripSafetyPanel } from "@/components/TripSafetyPanel";
 import { EmergencyCard } from "@/components/EmergencyCard";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
@@ -227,7 +228,7 @@ function TripDetailContent({
         <div className="absolute inset-x-4 top-4 flex items-center justify-between">
           <Link
             href={isSharedSnapshot ? `/trips/${encodeURIComponent(tripId)}?mode=preview#family-proposals-title` : "/"}
-            aria-label={isSharedSnapshot ? "Back to proposal history" : "Back to home"}
+            aria-label={isSharedSnapshot ? "Back to shared plan history" : "Back to home"}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-[#141923] shadow-sm"
           >
             <ArrowLeft className="h-5 w-5" aria-hidden="true" />
@@ -247,6 +248,15 @@ function TripDetailContent({
           </p>
         </div>
 
+        {!version.revoked && !isSharedSnapshot && (
+          <TripSafetyPanel
+            session={session}
+            trip={trip}
+            memberView={isPreviewMode}
+            onTripUpdated={updated => setData(wrapTripAsPreviewVersion(updated))}
+          />
+        )}
+
         {isPreviewMode && (
           <FamilyProposals
             session={session}
@@ -260,7 +270,7 @@ function TripDetailContent({
 
         {isPreviewMode && <EmergencyCard key={"safety-" + session.sub + tripId} trip={trip} />}
 
-        {isPreviewMode && <TripRoom key={session.sub + tripId} session={session} id={tripId} regionCode={trip.regionCode} />}
+        {isPreviewMode && <div id="trip-room"><TripRoom key={session.sub + tripId} session={session} id={tripId} regionCode={trip.regionCode} /></div>}
 
         {/* Two side-by-side compact cards */}
         <div className="mt-5 grid grid-cols-2 gap-3">

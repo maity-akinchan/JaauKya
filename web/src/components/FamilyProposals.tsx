@@ -136,11 +136,11 @@ export function FamilyProposals({
     }
   }
 
-  if (restricted) return <p className="mt-4 text-sm text-[#485565]">The organiser manages family sharing for this trip.</p>;
+  if (restricted) return <p className="mt-4 text-sm text-[#485565]">The organiser manages sharing with dear ones for this trip.</p>;
   return (
     <section aria-labelledby="family-proposals-title" className="mt-5 rounded-[22px] bg-white p-4 shadow-xs [overflow-wrap:anywhere]">
-      <h2 id="family-proposals-title" className="text-base font-extrabold text-[#141923]">Share with family</h2>
-      <p className="mt-1 text-xs text-[#6B7280]">Choose who can see this plan and which details to share.</p>
+      <h2 id="family-proposals-title" className="text-base font-extrabold text-[#141923]">Share with a dear one</h2>
+      <p className="mt-1 text-xs text-[#6B7280]">Someone who cares about you but isn’t coming along? Share the plan with them and choose which details they can see.</p>
 
       {circleError ? (
         <p role="alert" className="mt-3 text-xs text-[#B85C14]">
@@ -153,15 +153,15 @@ export function FamilyProposals({
         <p className="mt-3 text-xs text-[#6B7280]">Loading circle contacts…</p>
       ) : recipients.length === 0 ? (
         <p className="mt-3 text-xs text-[#6B7280]">
-          Add someone who has a Jaau Kya? account using their account email in{" "}
-          <Link href="/profile" className={linkClass}>Family &amp; Friends Circle</Link>.
+          Invite a guardian or dear one to your circle in{" "}
+          <Link href="/profile" className={linkClass}>Your circle</Link>.
         </p>
       ) : (
         <form onSubmit={handlePublish} className="mt-3 space-y-3 text-xs font-bold text-[#374151]">
           <label className="block">
-            Recipient
+            Who would you like to share with?
             <select required value={recipientId} onChange={(event) => setRecipientId(event.target.value)} className={inputClass}>
-              <option value="">Choose a circle contact</option>
+              <option value="">Choose a guardian or dear one</option>
               {recipients.map((contact) => (
                 <option key={contact.connectionId} value={contact.connectionId}>
                   {contact.displayName}{contact.email ? ` · ${contact.email}` : ""}
@@ -192,7 +192,7 @@ export function FamilyProposals({
             disabled={!recipient || publishing || needsReview}
             className="rounded-full bg-[#141923] px-4 py-2.5 font-bold text-white disabled:opacity-50"
           >
-            {publishing ? "Sharing…" : "Share with family"}
+            {publishing ? "Sharing…" : "Share with a dear one"}
           </button>
           {publishError && <p role="alert" className="text-[#B85C14]">{publishError}</p>}
           {needsReview && (
@@ -206,7 +206,7 @@ export function FamilyProposals({
 
       <div className="mt-5 border-t border-[#F3F4F6] pt-4">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-extrabold text-[#141923]">Proposal history</h3>
+          <h3 className="text-sm font-extrabold text-[#141923]">Shared plan history</h3>
           <button type="button" className={`text-xs ${linkClass}`} onClick={() => setHistoryRefresh((value) => value + 1)}>
             Refresh history
           </button>

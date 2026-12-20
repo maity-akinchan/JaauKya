@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.network.AwsSession
 import com.jaaukya.app.network.ConsumerApiException
+import com.jaaukya.app.network.TripChatMember
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,6 +80,9 @@ fun JaauKya(
     var homeTab by rememberSaveable { mutableIntStateOf(initialHomeTab) }
     var activeTab by rememberSaveable { mutableIntStateOf(initialTab) }
     var editingTrip by rememberSaveable { mutableStateOf(openNewTripOnStart) }
+    var creatingTrip by remember { mutableStateOf(false) }
+    var createdTripPromptId by rememberSaveable { mutableStateOf("") }
+    var failedCompanionNames by rememberSaveable { mutableStateOf("") }
     var localDataVersion by remember { mutableIntStateOf(0) }
 
     val currentTrip = trips.find { it.id == selectedTripId }
@@ -94,6 +98,8 @@ fun JaauKya(
         selectedTripId = ""
         selectedRegionCode = ""
         editingTrip = false
+        createdTripPromptId = ""
+        failedCompanionNames = ""
         backendError = ""
         suspendedMessage = ""
         syncNotice = ""
@@ -171,21 +177,47 @@ fun JaauKya(
         }
     }
 
-    fun createNewTrip(candidate: Trip, openTab: Int = 0) {
+    fun createNewTrip(
+        candidate: Trip,
+        openTab: Int = 0,
+        companions: List<TripChatMember> = emptyList(),
+        promptShare: Boolean = false,
+    ) {
+        if (creatingTrip) return
+        val activeUser = awsSession?.sub ?: return
+        creatingTrip = true
         syncNotice = ""
         scope.launch {
-            val payload = candidate.copy(id = newId(), revision = 0)
-            aws.createTrip(payload)
-                .onSuccess { created ->
-                    trips = listOf(created) + trips.filterNot { it.id == created.id }
-                    editingTrip = false
-                    selectedRegionCode = ""
-                    selectedTripId = created.id
-                    activeTab = openTab
+            try {
+                val payload = candidate.copy(id = newId(), revision = 0)
+                val result = aws.createTrip(payload)
+                val created = result.getOrElse { err ->
+                    if (awsSession?.sub == activeUser) syncNotice = handleApiFailure(err, "Couldn't save your trip right now.")
+                    return@launch
                 }
-                .onFailure { err ->
-                    syncNotice = handleApiFailure(err, "Couldn't save your changes, try again later")
+                if (awsSession?.sub != activeUser) return@launch
+                // The creator chooses connected travel friends explicitly; membership is checked server-side.
+                val failed = mutableListOf<String>()
+                companions.forEach { member ->
+                    if (awsSession?.sub != activeUser) return@launch
+                    aws.changeTripAccess(created.id, member, add = true)
+                        .onFailure { failed += member.name }
                 }
+                if (awsSession?.sub != activeUser) return@launch
+                trips = listOf(created) + trips.filterNot { it.id == created.id }
+                editingTrip = false
+                selectedRegionCode = ""
+                selectedTripId = created.id
+                activeTab = openTab
+                if (promptShare) {
+                    failedCompanionNames = failed.joinToString(", ")
+                    createdTripPromptId = created.id
+                } else if (failed.isNotEmpty()) {
+                    syncNotice = "Couldn't add " + failed.joinToString(", ") + ". Try again in the trip chat."
+                }
+            } finally {
+                creatingTrip = false
+            }
         }
     }
 
@@ -501,6 +533,8 @@ fun JaauKya(
                                                 0 -> TripDetailScreen(
                                                     trip = currentTrip,
                                                     region = regions.firstOrNull { it.code == currentTrip.regionCode },
+                                                    aws = aws,
+                                                    userSub = activeSession.sub,
                                                     onBack = ::goHome,
                                                     onEditTrip = { editingTrip = true },
                                                     onUpdate = ::updateTrip,
@@ -781,10 +815,42 @@ fun JaauKya(
                     }
                 }
 
+                if (!isParentOnly && createdTripPromptId.isNotBlank() && createdTripPromptId == currentTrip?.id) {
+                    AlertDialog(
+                        onDismissRequest = { createdTripPromptId = "" },
+                        containerColor = JaauKyaColors.SurfaceWhite,
+                        title = { Text("A little peace of mind", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Your trip is ready! Share a plan with someone who cares about you, even if they aren't coming along.")
+                                Text("Choose what they'll see, and let them ask questions at their own pace. This separate copy stays private until you choose a recipient and send it.")
+                                if (failedCompanionNames.isNotBlank()) {
+                                    Text("Couldn't add $failedCompanionNames. You can retry from trip chat.", color = JaauKyaColors.StatusAmber)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { createdTripPromptId = ""; activeTab = 3 }) {
+                                Text("Choose a dear one", fontWeight = FontWeight.Bold, color = JaauKyaColors.Coral)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { createdTripPromptId = ""; activeTab = 0 }) { Text("Not now") }
+                        },
+                    )
+                }
+
                 if (editingTrip && !isParentOnly) {
                     TripForm(
                         t = currentTrip,
-                        dismiss = { editingTrip = false },
+                        userName = activeProfile.displayName.ifBlank { activeSession.name },
+                        homeCity = activeProfile.homeCity,
+                        companions = inviteChoices(circle, activeSession.sub, emptyList()),
+                        regions = regions,
+                        creating = creatingTrip,
+                        creationError = if (currentTrip == null) syncNotice else "",
+                        create = { next, companions -> createNewTrip(next, companions = companions, promptShare = true) },
+                        dismiss = { editingTrip = false; syncNotice = "" },
                         save = { next ->
                             if (currentTrip == null) {
                                 createNewTrip(next, openTab = 0)
@@ -842,7 +908,7 @@ private fun ParentInboxScreen(
                         color = JaauKyaColors.Charcoal,
                     )
                     Text(
-                        text = "Family Review Inbox",
+                        text = "Shared plans",
                         fontSize = 13.sp,
                         color = JaauKyaColors.Muted,
                     )
@@ -862,10 +928,10 @@ private fun ParentInboxScreen(
 
         if (proposals.isEmpty()) {
             Panel(containerColor = JaauKyaColors.SurfaceWhite) {
-                Text("No shared family proposals yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                Text("No shared trip plans yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "When someone in your family shares a trip proposal with your email, it will appear here for review.",
+                    "When a dear one shares a trip plan with you, it will appear here for review.",
                     fontSize = 13.sp,
                     color = JaauKyaColors.Muted,
                 )
@@ -913,7 +979,7 @@ private fun HomeBottomBar(
     onSelectTab: (Int) -> Unit,
 ) {
     val entries = buildList {
-        add(if (isParentOnly) "Family" to Icons.Rounded.Favorite else "Home" to Icons.Rounded.Home)
+        add(if (isParentOnly) "Shared" to Icons.Rounded.Favorite else "Home" to Icons.Rounded.Home)
         add("Explore" to Icons.Rounded.Explore)
         add("Gallery" to Icons.Rounded.PhotoLibrary)
         add("Messages" to Icons.Rounded.ChatBubbleOutline)
@@ -957,7 +1023,7 @@ private fun TripBottomBar(
         "Trip" to Icons.Rounded.Explore,
         "Plan" to Icons.Rounded.Route,
         "Checks" to Icons.Rounded.Checklist,
-        "Family" to Icons.Rounded.Favorite,
+        "Dear ones" to Icons.Rounded.Favorite,
         "Chat" to Icons.Rounded.ChatBubbleOutline,
     )
     Surface(
@@ -1102,7 +1168,7 @@ private fun ModeSwitchScreen(isGuardianMode: Boolean) {
     val icon = if (isGuardianMode) Icons.Rounded.Shield else Icons.Rounded.Backpack
     val title = if (isGuardianMode) "Guardian Mode" else "Traveller Mode"
     val subtitle = if (isGuardianMode) {
-        "Preparing your family review inbox…"
+        "Preparing your shared plans…"
     } else {
         "Preparing your trips and plans…"
     }

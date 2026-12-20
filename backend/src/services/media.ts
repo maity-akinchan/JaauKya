@@ -34,7 +34,7 @@ export interface MediaStoragePort {
     contentType: AllowedMediaMime;
     expiresInSeconds?: number;
   }): Promise<string>;
-  presignGet(input: { objectKey: string; expiresInSeconds?: number }): Promise<string>;
+  presignGet(input: { objectKey: string; expiresInSeconds?: number; noStore?: boolean }): Promise<string>;
 }
 
 export class AwsMediaStorageService implements MediaStoragePort {
@@ -72,7 +72,7 @@ export class AwsMediaStorageService implements MediaStoragePort {
     });
   }
 
-  async presignGet(input: { objectKey: string; expiresInSeconds?: number }): Promise<string> {
+  async presignGet(input: { objectKey: string; expiresInSeconds?: number; noStore?: boolean }): Promise<string> {
     if (!this.isConfigured()) {
       throw new HttpError(
         503,
@@ -85,6 +85,7 @@ export class AwsMediaStorageService implements MediaStoragePort {
     const command = new GetObjectCommand({
       Bucket: this.bucketName,
       Key: input.objectKey,
+      ResponseCacheControl: input.noStore ? "private, no-store" : undefined,
     });
     return this.signFn(this.s3, command, {
       expiresIn: input.expiresInSeconds ?? DEFAULT_MEDIA_URL_TTL_SECONDS,
@@ -102,31 +103,36 @@ export async function createPresignedUpload(input: {
   targetId: string;
   contentType: AllowedMediaMime;
   fileSizeBytes: number;
+  viewOnce?: boolean;
   repo: MediaRepositoryPort;
   storage: MediaStoragePort;
 }): Promise<PresignMediaResponse> {
   const mimeCheck = AllowedMediaMimeSchema.safeParse(input.contentType);
-  const allowedTypes = input.scope === "social" ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  const privateChat = input.scope === "social" || input.scope === "trip";
+  const allowedTypes = privateChat ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  if (input.viewOnce && (!privateChat || !input.contentType.startsWith("image/"))) {
+    throw new HttpError(400, "INVALID_MEDIA_MODE", "View-once is only available for private chat photos.");
+  }
   if (!mimeCheck.success || !allowedTypes.some((type) => type === input.contentType)) {
     throw new HttpError(
       400,
       "INVALID_MEDIA_TYPE",
       `Unsupported content type: ${input.contentType}`,
       { allowed: allowedTypes },
-      input.scope === "social"
+      privateChat
         ? "Choose an image, MP4 video, or supported audio recording."
         : "Please choose a JPG, PNG, or WebP photo."
     );
   }
-  const maxBytes = input.scope === "social" ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  const maxBytes = privateChat && !input.viewOnce ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
   if (!Number.isInteger(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > maxBytes) {
     throw new HttpError(
       400,
       "FILE_TOO_LARGE",
       `File size ${input.fileSizeBytes} exceeds ${maxBytes} bytes.`,
       { maxBytes },
-      input.scope === "social"
-        ? "Choose a file smaller than 25 MB."
+      privateChat
+        && !input.viewOnce ? "Choose a file smaller than 25 MB."
         : "Please choose a photo smaller than 5 MB."
     );
   }
@@ -143,7 +149,7 @@ export async function createPresignedUpload(input: {
       contentType: mimeCheck.data,
       expiresInSeconds: DEFAULT_MEDIA_URL_TTL_SECONDS,
     }),
-    input.storage.presignGet({
+    input.viewOnce ? Promise.resolve("") : input.storage.presignGet({
       objectKey,
       expiresInSeconds: DEFAULT_MEDIA_URL_TTL_SECONDS,
     }),
@@ -157,6 +163,7 @@ export async function createPresignedUpload(input: {
     contentType: mimeCheck.data,
     fileSizeBytes: input.fileSizeBytes,
     ownerSub: input.ownerSub,
+    ...(input.viewOnce ? { viewOnce: true } : {}),
     createdAt: new Date().toISOString(),
   };
 
@@ -167,6 +174,7 @@ export async function createPresignedUpload(input: {
     objectKey,
     uploadUrl,
     previewUrl,
+    ...(input.viewOnce ? { viewOnce: true } : {}),
     expiresAt: new Date(Date.now() + DEFAULT_MEDIA_URL_TTL_SECONDS * 1000).toISOString(),
   };
 }
@@ -192,7 +200,7 @@ export async function validateMediaIds(
         "One or more selected photos are unavailable. Please upload them again."
       );
     }
-    if (rec.ownerSub !== ownerSub || (expectedScope && rec.scope !== expectedScope) || rec.targetId.startsWith("catalog-")) {
+    if (rec.ownerSub !== ownerSub || rec.viewOnce || (expectedScope && rec.scope !== expectedScope) || rec.targetId.startsWith("catalog-")) {
       throw new HttpError(
         403,
         "MEDIA_OWNERSHIP_MISMATCH",
@@ -217,7 +225,7 @@ export async function hydratePhotoUrlsForMediaIds(
     mediaIds.map(async (mediaId) => {
       try {
         const rec = await repo.getMediaRecord(mediaId);
-        if (!rec) return null;
+        if (!rec || rec.viewOnce) return null;
         return await storage.presignGet({
           objectKey: rec.objectKey,
           expiresInSeconds: DEFAULT_MEDIA_URL_TTL_SECONDS,

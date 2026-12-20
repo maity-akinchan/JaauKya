@@ -1462,6 +1462,97 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
   });
 });
 
+describe("Private view-once photos", () => {
+  it("uses a Dynamo conditional receipt instead of a check-then-write", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    let claimed = false;
+    const repo = new DynamoTripRepository("JaauKyaTable", undefined, {
+      send: vi.fn(async (cmd: { input: Record<string, unknown> }) => {
+        sent.push(cmd.input);
+        if (claimed) throw Object.assign(new Error("already claimed"), { name: "ConditionalCheckFailedException" });
+        claimed = true;
+        return {};
+      }),
+    } as never);
+    expect(await repo.consumeMediaView("med-1", "viewer-a")).toBe(true);
+    expect(await repo.consumeMediaView("med-1", "viewer-a")).toBe(false);
+    expect(sent[0]).toMatchObject({
+      ConditionExpression: "attribute_not_exists(PK)",
+      Item: { PK: "MEDIA#med-1", SK: "VIEW#viewer-a", entityType: "MEDIA_VIEW_RECEIPT" },
+    });
+  });
+
+  it("does not sign on status reads and atomically grants one open per currently authorized viewer", async () => {
+    const seen = new Set<string>();
+    class OnceRepo extends InMemoryJaauKyaRepository {
+      async hasOpenedMedia(id: string, viewer: string) { return seen.has(id + ":" + viewer); }
+      async consumeMediaView(id: string, viewer: string) {
+        const key = id + ":" + viewer;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }
+    }
+    const repo = new OnceRepo();
+    const storage = new MockMediaStorage();
+    const sign = vi.spyOn(storage, "presignGet");
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "sender", role: "OWNER" });
+    for (const userSub of ["recipient", "second"]) {
+      await repo.putMemberGrant({ tripId: trip.id, userSub, role: "MEMBER" });
+    }
+    const handler = createMediaHandler(repo, storage);
+    const call = async (sub: string, method: string, mediaId?: string, body?: unknown) => {
+      const result = await handler(mockEvent({
+        method, sub, path: mediaId ? `/v1/media/${mediaId}` : "/v1/media/presign",
+        pathParameters: mediaId ? { mediaId } : undefined, body,
+      })) as APIGatewayProxyStructuredResultV2;
+      return { status: result.statusCode, body: JSON.parse(result.body!) };
+    };
+    const presignBody = { scope: "trip", targetId: trip.id, contentType: "image/jpeg", fileSizeBytes: 123, viewOnce: true };
+    expect((await call("sender", "POST", undefined, { ...presignBody, scope: "spot" })).status).toBe(400);
+    expect((await call("sender", "POST", undefined, { ...presignBody, contentType: "audio/mp4" })).status).toBe(400);
+    const uploaded = await call("sender", "POST", undefined, presignBody);
+    expect(uploaded.status).toBe(200);
+    const presigned = PresignMediaResponseSchema.parse(uploaded.body);
+    expect(presigned.previewUrl).toBe("");
+    expect(presigned.viewOnce).toBe(true);
+    const id = presigned.mediaId;
+    expect((await call("stranger", "GET", id)).status).toBe(403);
+    expect((await call("stranger", "POST", id)).status).toBe(403);
+    for (let i = 0; i < 2; i++) {
+      expect(await call("recipient", "GET", id)).toMatchObject({ status: 200, body: { viewOnce: true, opened: false } });
+    }
+    expect(sign).not.toHaveBeenCalled();
+    const opens = await Promise.all([call("recipient", "POST", id), call("recipient", "POST", id)]);
+    expect(opens.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(opens.find((r) => r.status === 200)?.body.url).toBeTruthy();
+    expect(opens.find((r) => r.status === 409)?.body.url).toBeUndefined();
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ expiresInSeconds: 60, noStore: true }));
+    const openedStatus = await call("recipient", "GET", id);
+    expect(openedStatus.body).toMatchObject({ viewOnce: true, opened: true });
+    expect(openedStatus.body.url).toBeUndefined();
+    expect((await call("second", "POST", id)).status).toBe(200);
+  });
+
+  it("keeps ordinary private attachments reopenable", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "owner", role: "OWNER" });
+    const storage = new MockMediaStorage();
+    const image = await createPresignedUpload({ ownerSub: "owner", scope: "trip", targetId: trip.id,
+      contentType: "image/jpeg", fileSizeBytes: 123, repo, storage });
+    const handler = createMediaHandler(repo, storage);
+    const event = mockEvent({ method: "GET", path: "/v1/media/" + image.mediaId, sub: "owner",
+      pathParameters: { mediaId: image.mediaId } });
+    for (let i = 0; i < 2; i++) {
+      const result = await handler(event) as APIGatewayProxyStructuredResultV2;
+      expect(result.statusCode).toBe(200);
+      expect(JSON.parse(result.body!).url).toContain("sig=fresh");
+    }
+  });
+});
+
 describe("Travel photo feed", () => {
   const setup = async () => {
     const repo = new InMemoryJaauKyaRepository();

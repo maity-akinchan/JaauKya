@@ -28,6 +28,7 @@ import { ModeSwitchOverlay, ModeToggleSwitch } from "@/components/ModeSwitchOver
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
+  addTripFriend,
   createCustomTrip,
   createTripFromRegion,
   loadDashboardData,
@@ -35,6 +36,10 @@ import {
   type InboxProposal,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
+
+const tripSteps = ["Where", "When", "Details", "Together"] as const;
+const tripCategories = ["Winter", "Beach", "Heritage", "Hills", "Spiritual", "Nature", "Island"] as const;
+const inputClass = "mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]";
 
 const tripArt = (index: number) => `/trips/trip${index >= 0 && index <= 3 ? index : 0}.webp`;
 
@@ -59,13 +64,22 @@ function HomePageContent({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Quick custom trip drawer
+  // A guided, private trip setup, followed by explicit guardian sharing.
   const [showNewTrip, setShowNewTrip] = useState(false);
+  const [newStep, setNewStep] = useState(0);
+  const [createdTrip, setCreatedTrip] = useState<Trip | null>(null);
+  const [newReason, setNewReason] = useState("");
+  const [newBudget, setNewBudget] = useState("");
+  const [newCategory, setNewCategory] = useState<string>("Nature");
+  const [newArt, setNewArt] = useState(0);
+  const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+  const [inviteFailures, setInviteFailures] = useState<string[]>([]);
+  const [wizardError, setWizardError] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newOrigin, setNewOrigin] = useState("");
   const [newDestination, setNewDestination] = useState("");
   const [newDates, setNewDates] = useState("");
-  const [newRegionCode, setNewRegionCode] = useState("IN-HP");
+  const [newRegionCode, setNewRegionCode] = useState("");
   const [creatingTrip, setCreatingTrip] = useState(false);
 
   useEffect(() => {
@@ -117,27 +131,82 @@ function HomePageContent({
     }
   }
 
+  const firstName = profile.displayName.trim().split(/\s+/)[0] || "traveller";
+  const eligibleFriends = circle.filter((contact) =>
+    contact.ownerSub === session.sub && contact.contactSub && contact.contactSub !== session.sub &&
+    contact.role === "traveler" && contact.relation === "friend" && contact.status === "active"
+  ).filter((contact, index, contacts) => contacts.findIndex((item) => item.contactSub === contact.contactSub) === index);
+
+  function resetWizard() {
+    setNewStep(0);
+    setCreatedTrip(null);
+    setNewTitle("");
+    setNewOrigin("");
+    setNewDestination("");
+    setNewDates("");
+    setNewRegionCode("");
+    setNewReason("");
+    setNewBudget("");
+    setNewCategory("Nature");
+    setNewArt(0);
+    setSelectedFriends([]);
+    setInviteFailures([]);
+    setWizardError("");
+  }
+
   async function handleCreateCustomTrip(e: React.FormEvent) {
     e.preventDefault();
-    if (!session || !newTitle.trim() || !newDestination.trim()) return;
-    setError("");
+    if (!session || creatingTrip || createdTrip) return;
+    setWizardError("");
+    if (newStep === 0 && !newDestination.trim()) {
+      setWizardError("Let’s start with a destination.");
+      return;
+    }
+    if (newStep === 2 && newBudget.trim() && !/^[0-9]{1,8}(\.[0-9]{1,2})?$/.test(newBudget.trim())) {
+      setWizardError("Enter a valid amount in rupees, or leave your budget undecided.");
+      return;
+    }
+    if (newStep < tripSteps.length - 1) {
+      setNewStep((step) => step + 1);
+      return;
+    }
+    if (!newDestination.trim()) {
+      setNewStep(0);
+      return;
+    }
+    const budget = newBudget.trim() ? Math.round(Number(newBudget) * 100) : 0;
+    if (!Number.isSafeInteger(budget) || budget < 0) {
+      setNewStep(2);
+      setWizardError("Enter a valid amount in rupees.");
+      return;
+    }
     setCreatingTrip(true);
     try {
       const created = await createCustomTrip(session, {
-        title: newTitle,
-        origin: newOrigin || profile.homeCity || "Home City",
-        destination: newDestination,
-        dates: newDates || "Flexible dates",
-        regionCode: newRegionCode,
+        title: newTitle.trim() || newDestination.trim(),
+        origin: newOrigin.trim() || profile.homeCity || "To be decided",
+        destination: newDestination.trim(),
+        dates: newDates.trim() || "Flexible dates",
+        regionCode: newRegionCode || undefined,
+        reason: newReason,
+        budget,
+        category: newCategory,
+        art: newArt,
       });
-      setTrips((prev) => [created, ...prev]);
-      setShowNewTrip(false);
-      setNewTitle("");
-      setNewDestination("");
-      setNewDates("");
-      router.push(`/trips/${encodeURIComponent(created.id)}?mode=preview`);
+      // The trip exists even if a collaborator invite fails. Never re-create it on an invite retry.
+      setTrips((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+      const failed: string[] = [];
+      for (const friend of eligibleFriends.filter((contact) => selectedFriends.includes(contact.connectionId))) {
+        try {
+          await addTripFriend(session, created.id, friend);
+        } catch {
+          failed.push(friend.displayName);
+        }
+      }
+      setInviteFailures(failed);
+      setCreatedTrip(created);
     } catch (err) {
-      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
+      setWizardError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
     } finally {
       setCreatingTrip(false);
     }
@@ -195,7 +264,7 @@ function HomePageContent({
               Hi, {profile.displayName || "Traveler"}
             </h1>
             <p className="mt-1 text-sm text-[#6B7280]">
-              {isParent ? "Review family plans & explore India." : "Plan with friends. Share with family."}
+              {isParent ? "Review plans from dear ones & explore India." : "Plan with friends. Share with dear ones."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +319,7 @@ function HomePageContent({
             <div className="rounded-[28px] bg-white p-7 text-center shadow-xs">
               <p className="text-sm font-bold text-[#141923]">No shared trip proposals yet</p>
               <p className="mt-1 text-xs text-[#6B7280]">
-                When someone in your Family & Friends circle shares a trip proposal, it will appear here.
+                When a dear one shares a trip plan with you, it will appear here.
               </p>
             </div>
           ) : (
@@ -308,101 +377,177 @@ function HomePageContent({
             <h2 className="text-lg font-extrabold text-[#141923]">My Trips</h2>
             <button
               type="button"
-              onClick={() => setShowNewTrip((v) => !v)}
+              disabled={creatingTrip}
+              onClick={() => { if (showNewTrip) resetWizard(); setShowNewTrip((v) => !v); }}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#EE7A44] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-95"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              {showNewTrip ? "Close form" : "New custom trip"}
+              {showNewTrip ? "Close" : "New trip"}
             </button>
           </div>
 
           {showNewTrip && (
-            <form
-              onSubmit={handleCreateCustomTrip}
-              className="mb-5 space-y-3 rounded-[28px] bg-white p-5 shadow-xs"
-            >
-              <h3 className="text-sm font-extrabold text-[#141923]">Plan a custom trip</h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="trip-title" className="block text-xs font-bold text-[#6B7280]">
-                    Trip title
-                  </label>
-                  <input
-                    id="trip-title"
-                    type="text"
-                    required
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="e.g. Coorg Coffee Trail"
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  />
+            <section className="mb-5 space-y-4 rounded-[28px] bg-white p-5 shadow-xs" aria-label="Trip setup">
+              {createdTrip ? (
+                <div className="space-y-4">
+                  <CheckCircle2 className="h-9 w-9 text-[#27826C]" aria-hidden="true" />
+                  <div>
+                    <h3 className="text-xl font-extrabold text-[#141923]">A little peace of mind</h3>
+                    <p className="mt-2 text-sm text-[#485565]">
+                      Your trip to {createdTrip.destination} is ready! Share a plan with someone who cares about you, even if they aren’t coming along.
+                    </p>
+                    <p className="mt-2 text-sm text-[#485565]">
+                      Choose what they’ll see and let them ask questions at their own pace. This separate copy stays private until you choose a recipient and send it.
+                    </p>
+                  </div>
+                  {inviteFailures.length > 0 && (
+                    <p role="alert" className="rounded-xl bg-[#FFF4EA] p-3 text-sm text-[#B85C14]">
+                      Couldn’t add {inviteFailures.join(", ")}. You can retry in the trip chat.
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Link href={`/trips/${encodeURIComponent(createdTrip.id)}?mode=preview#family-proposals-title`} className="rounded-full bg-[#EE7A44] px-5 py-3 text-sm font-bold text-white">
+                      Choose a dear one
+                    </Link>
+                    <Link href={`/trips/${encodeURIComponent(createdTrip.id)}?mode=preview`} className="rounded-full bg-[#F1F3F5] px-5 py-3 text-sm font-bold text-[#141923]">
+                      Open my trip
+                    </Link>
+                    {inviteFailures.length > 0 && (
+                      <Link href={`/trips/${encodeURIComponent(createdTrip.id)}?mode=preview#trip-room`} className="rounded-full bg-[#F1F3F5] px-5 py-3 text-sm font-bold text-[#141923]">Manage friends</Link>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="trip-region" className="block text-xs font-bold text-[#6B7280]">
-                    State / UT
-                  </label>
-                  <select
-                    id="trip-region"
-                    value={newRegionCode}
-                    onChange={(e) => setNewRegionCode(e.target.value)}
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  >
-                    {INDIA_REGIONS.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.name}
-                      </option>
+              ) : (
+                <form onSubmit={handleCreateCustomTrip} className="space-y-4">
+                  <ol className="grid grid-cols-4 gap-1.5" aria-label="Trip setup progress">
+                    {tripSteps.map((label, index) => (
+                      <li key={label}>
+                        <button
+                          type="button"
+                          aria-current={newStep === index ? "step" : undefined}
+                          disabled={index > newStep || creatingTrip}
+                          onClick={() => { setNewStep(index); setWizardError(""); }}
+                          className={`w-full border-b-2 pb-2 text-xs font-bold ${newStep === index ? "border-[#EE7A44] text-[#A54C21]" : index < newStep ? "border-[#EAF4F4] text-[#374151]" : "border-[#F1F3F5] text-[#6B7280]"}`}
+                        >{label}</button>
+                      </li>
                     ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="trip-origin" className="block text-xs font-bold text-[#6B7280]">
-                    Starting from
-                  </label>
-                  <input
-                    id="trip-origin"
-                    type="text"
-                    value={newOrigin}
-                    onChange={(e) => setNewOrigin(e.target.value)}
-                    placeholder={profile.homeCity || "e.g. Bengaluru"}
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="trip-dest" className="block text-xs font-bold text-[#6B7280]">
-                    Destination
-                  </label>
-                  <input
-                    id="trip-dest"
-                    type="text"
-                    required
-                    value={newDestination}
-                    onChange={(e) => setNewDestination(e.target.value)}
-                    placeholder="e.g. Madikeri, Karnataka"
-                    className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="trip-dates" className="block text-xs font-bold text-[#6B7280]">
-                  Dates or duration
-                </label>
-                <input
-                  id="trip-dates"
-                  type="text"
-                  value={newDates}
-                  onChange={(e) => setNewDates(e.target.value)}
-                  placeholder="e.g. 3 nights · Jan 2027"
-                  className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={creatingTrip}
-                className="rounded-full bg-[#141923] px-6 py-2.5 text-xs font-bold text-white disabled:opacity-50"
-              >
-                {creatingTrip ? "Creating…" : "Create trip plan"}
-              </button>
-            </form>
+                  </ol>
+                  <div>
+                    <h3 className="text-xl font-extrabold text-[#141923]">
+                      {[
+                        `Hey ${firstName}, let’s plan your next trip.`,
+                        "When do we leave?",
+                        "Make the trip yours.",
+                        "Who’s coming along?",
+                      ][newStep]}
+                    </h3>
+                    <p className="mt-1 text-sm text-[#6B7280]">
+                      {[
+                        "Let’s plan where you want to go.",
+                        "Pick your dates, or leave them flexible.",
+                        "Set a budget and add a little inspiration.",
+                        "Select connected friends or travel on your own. Selected people will receive access to your trip.",
+                      ][newStep]}
+                    </p>
+                  </div>
+                  {newStep === 0 && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-bold text-[#485565]">
+                        Destination
+                        <input id="trip-dest" type="text" required maxLength={80} value={newDestination}
+                          onChange={(e) => setNewDestination(e.target.value)} placeholder="e.g. Madikeri, Karnataka" className={inputClass} />
+                      </label>
+                      <label className="block text-xs font-bold text-[#485565]">
+                        Starting from
+                        <input id="trip-origin" type="text" maxLength={80} value={newOrigin}
+                          onChange={(e) => setNewOrigin(e.target.value)} placeholder={profile.homeCity || "e.g. Bengaluru"} className={inputClass} />
+                      </label>
+                      <label className="block text-xs font-bold text-[#485565]">
+                        State / UT
+                        <select value={newRegionCode} onChange={(e) => setNewRegionCode(e.target.value)} className={inputClass}>
+                          <option value="">Not decided</option>
+                          {INDIA_REGIONS.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="block text-xs font-bold text-[#485565]">
+                        Trip name (optional)
+                        <input id="trip-title" type="text" maxLength={80} value={newTitle}
+                          onChange={(e) => setNewTitle(e.target.value)} placeholder="e.g. Coorg Coffee Trail" className={inputClass} />
+                      </label>
+                    </div>
+                  )}
+                  {newStep === 1 && (
+                    <label className="block text-xs font-bold text-[#485565]">
+                      Dates or duration
+                      <input id="trip-dates" type="text" maxLength={80} value={newDates}
+                        onChange={(e) => setNewDates(e.target.value)} placeholder="e.g. 3 nights · Jan 2027" className={inputClass} />
+                    </label>
+                  )}
+                  {newStep === 2 && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-bold text-[#485565]">
+                        Budget per person (₹)
+                        <input inputMode="decimal" maxLength={11} value={newBudget} onChange={(e) => setNewBudget(e.target.value)}
+                          placeholder="Decide later" className={inputClass} />
+                      </label>
+                      <label className="block text-xs font-bold text-[#485565]">
+                        Why this trip?
+                        <textarea maxLength={240} value={newReason} onChange={(e) => setNewReason(e.target.value)}
+                          rows={3} placeholder="A break, a dream destination, time together…" className={inputClass} />
+                      </label>
+                      <label className="block text-xs font-bold text-[#485565]">
+                        Trip style
+                        <select value={newCategory} onChange={(e) => setNewCategory(e.target.value)} className={inputClass}>
+                          {tripCategories.map((category) => <option key={category}>{category}</option>)}
+                        </select>
+                      </label>
+                      <fieldset>
+                        <legend className="text-xs font-bold text-[#485565]">Cover</legend>
+                        <div className="mt-1 grid grid-cols-4 gap-2">
+                          {["Snowy mountains", "Tropical beach", "Pink palace", "Hill railway"].map((label, index) => (
+                            <button key={label} type="button" aria-pressed={newArt === index} aria-label={label} onClick={() => setNewArt(index)}
+                              className={`overflow-hidden rounded-xl border-2 ${newArt === index ? "border-[#EE7A44]" : "border-transparent"}`}>
+                              <img src={tripArt(index)} alt="" className="h-auto aspect-square w-full object-cover" />
+                            </button>
+                          ))}
+                        </div>
+                      </fieldset>
+                    </div>
+                  )}
+                  {newStep === 3 && (
+                    <div className="space-y-3">
+                      {eligibleFriends.length === 0 ? (
+                        <p className="text-sm text-[#6B7280]">No connected friends yet. You can create your trip now and invite friends from your circle later.</p>
+                      ) : (
+                        <fieldset className="grid gap-2 sm:grid-cols-2">
+                          <legend className="sr-only">Invite connected travel friends</legend>
+                          {eligibleFriends.map((friend) => (
+                            <label key={friend.connectionId} className="flex items-center gap-2 rounded-xl bg-[#EAF4F4] p-3 text-sm text-[#141923]">
+                              <input type="checkbox" className="h-4 w-4 accent-[#EE7A44]" disabled={creatingTrip}
+                                checked={selectedFriends.includes(friend.connectionId)}
+                                onChange={(e) => setSelectedFriends((old) => e.target.checked ? [...old, friend.connectionId] : old.filter((id) => id !== friend.connectionId))} />
+                              {friend.displayName}
+                            </label>
+                          ))}
+                        </fieldset>
+                      )}
+                      <p className="text-xs text-[#6B7280]">Your trip is private until you invite someone. You can share a separate, limited plan with a dear one after setup.</p>
+                    </div>
+                  )}
+                  {wizardError && <p role="alert" className="text-sm font-semibold text-[#B85C14]">{wizardError}</p>}
+                  <div className="flex flex-wrap justify-between gap-2">
+                    {newStep > 0 ? (
+                      <button type="button" disabled={creatingTrip} onClick={() => { setNewStep((step) => step - 1); setWizardError(""); }}
+                        className="rounded-full bg-[#F1F3F5] px-5 py-2.5 text-sm font-bold text-[#141923] disabled:opacity-50">Back</button>
+                    ) : <span />}
+                    <button type="submit" disabled={creatingTrip}
+                      className="rounded-full bg-[#141923] px-6 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+                      {creatingTrip ? "Creating…" : newStep === tripSteps.length - 1 ? "Create trip" : "Continue"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
           )}
 
           {loading ? (

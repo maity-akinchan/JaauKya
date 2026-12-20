@@ -29,6 +29,7 @@ const PresignInputPrecheckSchema = z.object({
   contentType: z.string().trim().min(1),
   fileSizeBytes: z.number(),
   fileName: z.string().trim().max(160).optional(),
+  viewOnce: z.boolean().optional(),
 });
 
 export type MediaHandlerRepo = MediaRepositoryPort &
@@ -78,6 +79,7 @@ export function createMediaHandler(
           targetId: body.targetId,
           contentType: contentType.data,
           fileSizeBytes: body.fileSizeBytes,
+          viewOnce: body.viewOnce,
           repo,
           storage,
         });
@@ -90,8 +92,8 @@ export function createMediaHandler(
         return jsonResponse(200, presigned);
       }
 
-      // GET /v1/media/{mediaId}
-      if (method === "GET" && mediaId) {
+      // GET reads normal media or view-once status; POST explicitly consumes the one-time view.
+      if ((method === "GET" || method === "POST") && mediaId) {
         const record = await repo.getMediaRecord(mediaId);
         if (!record) {
           throw new HttpError(
@@ -145,6 +147,40 @@ export function createMediaHandler(
             }
           }
         }
+
+        if (record.viewOnce) {
+          // Never issue a view-once URL from a thumbnail, redirect, preload, or unrelated scope.
+          if (record.scope !== "trip" && record.scope !== "social") {
+            throw new HttpError(403, "MEDIA_ACCESS_DENIED", "View-once media requires private chat access.");
+          }
+          if (!repo.hasOpenedMedia || !repo.consumeMediaView) {
+            throw new HttpError(503, "MEDIA_UNAVAILABLE", "View-once viewing is unavailable.");
+          }
+          if (method === "GET") {
+            return jsonResponse(200, {
+              mediaId: record.mediaId,
+              contentType: record.contentType,
+              viewOnce: true,
+              opened: await repo.hasOpenedMedia(mediaId, auth.sub),
+            });
+          }
+          const expiresInSeconds = 60;
+          // Prepare the URL before claiming the receipt, so a storage signing failure does not
+          // consume the viewer's photo. Only the winning atomic claimant receives the URL.
+          const url = await storage.presignGet({ objectKey: record.objectKey, expiresInSeconds, noStore: true });
+          if (!(await repo.consumeMediaView(mediaId, auth.sub))) {
+            throw new HttpError(409, "MEDIA_ALREADY_OPENED", "This photo has already been opened.", undefined, "This photo has already been opened.");
+          }
+          return jsonResponse(200, {
+            mediaId: record.mediaId,
+            contentType: record.contentType,
+            viewOnce: true,
+            opened: true,
+            url,
+            expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString(),
+          });
+        }
+        if (method !== "GET") throw new HttpError(400, "INVALID_MEDIA_MODE", "This attachment does not use view-once.");
 
         const url = await storage.presignGet({
           objectKey: record.objectKey,

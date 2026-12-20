@@ -87,6 +87,7 @@ export interface StoredMediaRecord {
   fileSizeBytes: number;
   ownerSub: string;
   createdAt: string;
+  viewOnce?: boolean;
 }
 
 export interface ConversationTurn {
@@ -237,6 +238,8 @@ export interface CommunityRepositoryPort {
 export interface MediaRepositoryPort {
   putMediaRecord(record: StoredMediaRecord): Promise<StoredMediaRecord>;
   getMediaRecord(mediaId: string): Promise<StoredMediaRecord | null>;
+  hasOpenedMedia?(mediaId: string, viewerSub: string): Promise<boolean>;
+  consumeMediaView?(mediaId: string, viewerSub: string): Promise<boolean>;
 }
 
 export interface AdminRepositoryPort {
@@ -1699,6 +1702,35 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return (res.Item?.record as StoredMediaRecord | undefined) ?? null;
+  }
+
+  // A permanent per-account receipt prevents reopening a view-once attachment.
+  async hasOpenedMedia(mediaId: string, viewerSub: string): Promise<boolean> {
+    const result = await this.doc.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `MEDIA#${mediaId}`, SK: `VIEW#${viewerSub}` },
+      ConsistentRead: true,
+    }));
+    return Boolean(result.Item);
+  }
+
+  async consumeMediaView(mediaId: string, viewerSub: string): Promise<boolean> {
+    try {
+      await this.doc.send(new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: `MEDIA#${mediaId}`,
+          SK: `VIEW#${viewerSub}`,
+          entityType: "MEDIA_VIEW_RECEIPT",
+          openedAt: new Date().toISOString(),
+        },
+        ConditionExpression: "attribute_not_exists(PK)",
+      }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
+      throw error;
+    }
   }
 
   // ---- Admin Control Portal, Reports & Immutable Audit Trail ----

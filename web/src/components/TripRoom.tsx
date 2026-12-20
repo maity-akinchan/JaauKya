@@ -78,6 +78,7 @@ export function TripRoom({
   const [pollOpt2, setPollOpt2] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const onceInputRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const tip = useRotatingChatTip(`trip_${id}`);
@@ -188,13 +189,13 @@ export function TripRoom({
     }
   }
 
-  async function handleFileSelected(file: File | undefined) {
+  async function handleFileSelected(file: File | undefined, viewOnce = false) {
     if (!file || uploading) return;
     setUploading(true);
     setNotice("");
     setActiveTool("");
     try {
-      const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "trip", id);
+      const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "trip", id, viewOnce);
       await send({
         overrideText: draft.trim(),
         mediaId: uploaded.mediaId,
@@ -206,6 +207,7 @@ export function TripRoom({
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      if (onceInputRef.current) onceInputRef.current.value = "";
     }
   }
 
@@ -571,6 +573,7 @@ export function TripRoom({
             { id: "expense" as const, label: "Expense", icon: IndianRupee },
             { id: "map" as const, label: "Location", icon: MapPin },
             { id: "file" as const, label: "Attach", icon: Paperclip },
+            { id: "once" as const, label: "View-once photo", icon: Paperclip },
           ].map(({ id: toolId, label, icon: Icon }) => (
             <button
               key={toolId}
@@ -578,6 +581,8 @@ export function TripRoom({
               onClick={() => {
                 if (toolId === "file") {
                   fileInputRef.current?.click();
+                } else if (toolId === "once") {
+                  onceInputRef.current?.click();
                 } else {
                   setActiveTool(toolId);
                 }
@@ -719,6 +724,8 @@ export function TripRoom({
           onChange={(e) => void handleFileSelected(e.target.files?.[0])}
         />
 
+        <input ref={onceInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+          onChange={(e) => void handleFileSelected(e.target.files?.[0], true)} />
         {/* Composer Row */}
         <form
           className="flex items-center gap-2"

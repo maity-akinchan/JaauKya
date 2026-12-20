@@ -162,11 +162,11 @@ internal fun TripChatScreen(
         }
     }
 
-    suspend fun uploadTripAttachmentBytes(contentType: String, bytes: ByteArray, fileName: String) {
+    suspend fun uploadTripAttachmentBytes(contentType: String, bytes: ByteArray, fileName: String, viewOnce: Boolean = false) {
         require(bytes.isNotEmpty() && bytes.size <= MAX_SOCIAL_UPLOAD_BYTES) {
             "Choose a file smaller than 25 MB."
         }
-        val media = aws.presignMedia("trip", trip.id, contentType, bytes.size, fileName).getOrThrow()
+        val media = aws.presignMedia("trip", trip.id, contentType, bytes.size, fileName, viewOnce).getOrThrow()
         aws.uploadPhotoBytes(media.uploadUrl, contentType, bytes).getOrThrow()
         val kind = contentType.substringBefore('/')
         val text = draft.trim().ifBlank { if (kind == "audio") "Voice message" else "" }
@@ -182,7 +182,7 @@ internal fun TripChatScreen(
         room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(120)) }
     }
 
-    fun uploadUri(uri: Uri) {
+    fun uploadUri(uri: Uri, viewOnce: Boolean = false) {
         if (busy) return
         busy = true
         notice = ""
@@ -190,7 +190,7 @@ internal fun TripChatScreen(
         scope.launch {
             try {
                 val (contentType, bytes) = prepareSocialAttachment(context, uri)
-                uploadTripAttachmentBytes(contentType, bytes, uri.lastPathSegment ?: "attachment")
+                uploadTripAttachmentBytes(contentType, bytes, uri.lastPathSegment ?: "attachment", viewOnce)
             } catch (e: Exception) {
                 notice = e.message ?: "Couldn’t upload this attachment."
             } finally {
@@ -201,6 +201,9 @@ internal fun TripChatScreen(
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) uploadUri(uri)
+    }
+    val oncePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) uploadUri(uri, viewOnce = true)
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) uploadUri(uri)
@@ -406,6 +409,10 @@ internal fun TripChatScreen(
                     DarkFilterPill("Photo", false, {
                         activeTool = ""
                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    })
+                    DarkFilterPill("View once", false, {
+                        activeTool = ""
+                        oncePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     })
                     DarkFilterPill("Video", false, {
                         activeTool = ""
