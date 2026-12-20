@@ -345,12 +345,12 @@ export async function askConcern(
 }
 
 export async function acceptFamilyRequest(
-  session: AuthSession, trip: Trip, version: number, feedbackId: string, question: string, item: string
+  session: AuthSession, trip: Trip, version: number, feedbackId: string, question: string, item: string, applyToPlan = false
 ): Promise<void> {
   await apiFetch(session, `/v1/trips/${encodeURIComponent(trip.id)}/versions/${version}/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "Accept", expectedRevision: trip.revision, feedbackId, question, item }),
+    body: JSON.stringify({ action: "Accept", expectedRevision: trip.revision, feedbackId, question, item, applyToPlan }),
   }, CONSUMER_MESSAGES.saveFailed);
 }
 

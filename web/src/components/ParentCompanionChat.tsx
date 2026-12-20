@@ -24,6 +24,7 @@ const LANGUAGES: Array<{ code: VoiceLang; label: string }> = [
 
 export function ParentCompanionChat({
   session,
+  active = true,
   tripId,
   tripTitle,
   versionNumber,
@@ -33,6 +34,7 @@ export function ParentCompanionChat({
   sending,
 }: {
   session: AuthSession;
+  active?: boolean;
   tripId: string;
   tripTitle: string;
   versionNumber?: number;
@@ -49,7 +51,7 @@ export function ParentCompanionChat({
     {
       id: "welcome",
       role: "assistant",
-      text: `Namaste! Ask me anything about ${tripTitle} in Hindi, English, Bengali, or Hinglish — tap Live Voice for a hands-free conversation you can interrupt anytime.`,
+      text: `What would you like to check about ${tripTitle}?`,
     },
   ]);
 
@@ -77,6 +79,13 @@ export function ParentCompanionChat({
     onInterrupt: cancelRequest,
     onNotice: setNotice,
   });
+
+  const { handsFree, toggleHandsFree, interruptNow } = voice;
+  useEffect(() => {
+    if (active) return;
+    if (handsFree) toggleHandsFree();
+    else interruptNow(false);
+  }, [active, handsFree, interruptNow, toggleHandsFree]);
 
   const ask = useCallback(
     async (questionText: string, reset = false) => {
@@ -133,31 +142,17 @@ export function ParentCompanionChat({
 
   return (
     <section className="[overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <span className="inline-flex items-center rounded-full bg-[#FFF4EA] px-3 py-1 text-[11px] font-extrabold text-[#B85C14]">
-            1-on-1 SafarSaathi
-          </span>
-          <h2 className="mt-1 text-lg font-extrabold text-[#141923]">Talk through this trip</h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {LANGUAGES.map((l) => (
-            <button
-              key={l.code}
-              type="button"
-              onClick={() => {
-                voice.interruptNow(false);
-                setLanguage(l.code);
-              }}
-              className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
-                language === l.code
-                  ? "bg-[#141923] text-white"
-                  : "bg-[#FAF8F5] text-[#6B7280] hover:text-[#141923]"
-              }`}
-            >
-              {l.label}
-            </button>
-          ))}
+      <details className="mb-3 rounded-xl bg-[#FAF8F5] px-3 py-2">
+        <summary className="cursor-pointer text-sm font-bold">Voice and language</summary>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <select aria-label="Language" value={language}
+            className="rounded-lg bg-white px-2 py-1 text-sm"
+            onChange={event => { voice.interruptNow(false); setLanguage(event.target.value as VoiceLang); }}>
+            {LANGUAGES.map(option => <option key={option.code} value={option.code}>{option.label}</option>)}
+          </select>
+          <button type="button" onClick={() => voice.speak(planText, language, true)} className="text-xs font-bold underline">
+            Read plan aloud
+          </button>
           <button
             type="button"
             onClick={voice.toggleVoiceReplies}
@@ -168,7 +163,7 @@ export function ParentCompanionChat({
             {voice.voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             {voice.voiceEnabled ? "Voice on" : "Muted"}
           </button>
-          <LiveVoice session={session} language={language} tripId={tripId} versionNumber={versionNumber} onStart={() => { if (voice.handsFree) voice.toggleHandsFree(); else voice.interruptNow(false); }} />
+          {active && <LiveVoice session={session} language={language} tripId={tripId} versionNumber={versionNumber} onStart={() => { if (voice.handsFree) voice.toggleHandsFree(); else voice.interruptNow(false); }} />}
           <button
             type="button"
             onClick={voice.toggleHandsFree}
@@ -182,7 +177,7 @@ export function ParentCompanionChat({
             {voice.handsFree ? "End hands-free" : "Hands-free"}
           </button>
         </div>
-      </div>
+      </details>
 
       {(voice.handsFree || voice.listening || voice.isSpeaking || busy) && (
         <div
@@ -234,30 +229,11 @@ export function ParentCompanionChat({
             >
               <p className="whitespace-pre-wrap">{turn.text}</p>
 
-              {turn.analysis && (
-                <div className="mt-2 space-y-1 text-xs">
-                  <strong>
-                    {{
-                      RECORDED: "From the checklist",
-                      UNCONFIRMED: "Still to confirm",
-                      NEEDS_RECHECK: "Check again",
-                      TIMING_CONFLICT: "Times overlap",
-                    }[turn.analysis.groundingStatus]}
-                  </strong>
-                  {turn.analysis.citations.map((c) => (
-                    <p key={c.taskId}>
-                      {c.question} · {c.answerText} — {c.owner} ({c.date}) · {c.source}
-                    </p>
-                  ))}
-                  <button
-                    disabled={voice.listening}
-                    type="button"
-                    onClick={() => voice.speak(turn.text, turn.analysis!.language, true)}
-                    className="font-bold underline"
-                  >
-                    Read aloud
-                  </button>
-                </div>
+              {!!turn.analysis?.citations.length && (
+                <details className="mt-2 text-xs">
+                  <summary className="cursor-pointer font-bold">Checklist sources</summary>
+                  {turn.analysis.citations.map(c => <p key={c.taskId} className="mt-1">{c.question} · {c.answerText}</p>)}
+                </details>
               )}
 
               {turn.analysis?.backupOptionHighlight && (
@@ -299,45 +275,9 @@ export function ParentCompanionChat({
                 </div>
               )}
 
-              {turn.analysis?.followUpPrompts && turn.analysis.followUpPrompts.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {turn.analysis.followUpPrompts.slice(0, 3).map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => void ask(prompt)}
-                      className="rounded-full bg-[#EAF4F4] px-3 py-1 text-[11px] font-bold text-[#141923] hover:bg-[#DCEBE9]"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         ))}
-      </div>
-
-      <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
-        <button
-          type="button"
-          disabled={voice.listening}
-          onClick={() => voice.speak(planText, language, true)}
-          className="rounded-full bg-[#FAF8F5] px-3 py-2"
-        >
-          Read plan aloud
-        </button>
-        {turns.length === 1 &&
-          ["Hotel mein heater hai?", "সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", "What is the backup plan?"].map((sample) => (
-            <button
-              key={sample}
-              type="button"
-              className="rounded-full bg-[#FAF8F5] px-3 py-2"
-              onClick={() => void ask(sample)}
-            >
-              {sample}
-            </button>
-          ))}
       </div>
 
       <form

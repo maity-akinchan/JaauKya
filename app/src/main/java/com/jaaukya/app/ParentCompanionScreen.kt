@@ -50,6 +50,7 @@ fun ParentCompanionChat(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    var voiceSettings by rememberSaveable(trip.id) { mutableStateOf(false) }
     var language by rememberSaveable(trip.id) { mutableStateOf("hi-IN") }
     var draft by rememberSaveable(trip.id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -60,7 +61,7 @@ fun ParentCompanionChat(
         mutableStateListOf(
             CompanionBubble(
                 isParent = false,
-                text = "Namaste! Ask me anything about ${trip.title} in Hindi, English, Bengali, or Hinglish — tap Live voice for a hands-free chat you can interrupt anytime.",
+                text = "What would you like to check about ${trip.title}?",
             ),
         )
     }
@@ -136,8 +137,8 @@ fun ParentCompanionChat(
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Language & Voice Controls
-        Row(
+        TextButton(onClick = { voiceSettings = !voiceSettings }) { Text("Voice and language") }
+        if (voiceSettings) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
@@ -319,28 +320,6 @@ fun ParentCompanionChat(
                                                 sendFeedback(Feedback(item = task.item.ifBlank { "Plan" }.take(60), text = task.question.take(500), action = "Ask"))
                                             },
                                         )
-                                    }
-                                }
-                                if (analysis.followUpPrompts.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        analysis.followUpPrompts.take(3).forEach { prompt ->
-                                            Surface(
-                                                onClick = { ask(prompt, false) },
-                                                shape = CircleShape,
-                                                color = JaauKyaColors.PastelSky,
-                                            ) {
-                                                Text(
-                                                    text = prompt,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = JaauKyaColors.Charcoal,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }

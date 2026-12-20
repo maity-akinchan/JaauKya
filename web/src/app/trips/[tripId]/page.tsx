@@ -115,6 +115,7 @@ function TripDetailContent({
   // Voice & Q&A state
   const [draft, setDraft] = useState("");
   const [sendingDraft, setSendingDraft] = useState(false);
+  const [reviewMode, setReviewMode] = useState<"ask" | "feedback">("ask");
   const [question, setQuestion] = useState("");
   const [feedbackLog, setFeedbackLog] = useState<Feedback[]>([]);
   const [feedbackError, setFeedbackError] = useState("");
@@ -125,6 +126,7 @@ function TripDetailContent({
     setData(null);
     setLoadError("");
     setSlide(0);
+    setReviewMode("ask");
     setFeedbackError("");
     setSentBanner("");
 
@@ -518,10 +520,23 @@ function TripDetailContent({
           </div>
         </div>
 
-        {/* Multilingual Voice + Grounded Q&A */}
         <section className="mt-5 rounded-[28px] bg-white p-5 shadow-xs">
+          {canSendFeedback && (
+            <div className="mb-4 grid grid-cols-2 gap-1 rounded-2xl bg-[#FAF8F5] p-1" aria-label="Review options">
+              {(["ask", "feedback"] as const).map(mode => (
+                <button key={mode} type="button" aria-pressed={reviewMode === mode}
+                  className={`rounded-xl px-3 py-2.5 text-sm font-bold ${reviewMode === mode ? "bg-white text-[#141923] shadow-sm" : "text-[#59616B]"}`}
+                  onClick={() => setReviewMode(mode)}>
+                  {mode === "ask" ? "Ask about the plan" : "Give feedback"}
+                </button>
+              ))}
+            </div>
+          )}
           {!version.revoked && (
+            <div hidden={canSendFeedback && reviewMode !== "ask"}>
             <ParentCompanionChat
+              key={`${tripId}:${version.number}`}
+              active={!canSendFeedback || reviewMode === "ask"}
               session={session}
               tripId={tripId}
               tripTitle={trip.title}
@@ -531,33 +546,27 @@ function TripDetailContent({
               onFeedback={canSendFeedback ? handleSendFeedback : undefined}
               sending={sendingDraft}
             />
+            </div>
           )}
-          {canSendFeedback && (
+          {canSendFeedback && reviewMode === "feedback" && (
             <>
               <div className="mt-4 rounded-2xl bg-[#FAF8F5] p-4">
-                <h3 className="font-bold">What would you change?</h3>
-                <p className="my-2 text-sm">This draft stays on this page until you send it. Leaving clears it. Your suggestions won’t change any bookings.</p>
-                <div className="flex flex-wrap gap-2">
-                  {["Daytime travel", "A different stay", "Lower expenses", "Earlier return"].map(choice =>
-                    <button key={choice} type="button" disabled={sendingDraft}
-                      className="rounded-full border bg-white px-3 py-2 text-xs"
-                      onClick={()=>setDraft(old=>[old,choice].filter(Boolean).join("\n").slice(0,500))}>{choice}</button>)}
-                  {question.trim() && <button type="button" disabled={sendingDraft} className="text-xs font-bold"
-                    onClick={()=>setDraft(old=>[old,question.trim()].filter(Boolean).join("\n").slice(0,500))}>Include my question</button>}
-                </div>
-                <textarea className="my-3 w-full rounded-xl border bg-white p-3 text-sm" rows={4}
+                <label htmlFor="parent-suggestion" className="font-bold">What should change?</label>
+                {question.trim() && <button type="button" disabled={sendingDraft} className="ml-3 text-xs font-bold underline"
+                  onClick={() => setDraft(question.trim().slice(0, 500))}>Use my last question</button>}
+                <textarea id="parent-suggestion" placeholder="Could you return before 6 pm?" className="my-3 w-full rounded-xl border bg-white p-3 text-sm" rows={3}
                   aria-label="Private suggestions" disabled={sendingDraft} maxLength={500}
                   value={draft} onChange={e=>setDraft(e.target.value)} />
                 <button type="button" disabled={sendingDraft || !draft.trim()}
                   className="rounded-full bg-[#141923] px-4 py-2 text-sm text-white disabled:opacity-50"
                   onClick={async()=>{
                     if (await handleSendFeedback("Change","Plan",draft.trim())) setDraft("");
-                  }}>Send suggestions to the organiser</button>
+                  }}>Send to organiser</button>
               </div>
               <div className="mt-4 flex gap-2 border-t border-[#F3F4F6] pt-4">
                 <button
                   type="button"
-                  disabled={sendingDraft}
+                  disabled={sendingDraft || feedbackLog.some(fb => fb.action === "Looks good")}
                   onClick={() =>
                     handleSendFeedback(
                       "Looks good",
@@ -567,7 +576,7 @@ function TripDetailContent({
                   }
                   className="flex-1 rounded-full bg-[#EAF6F0] py-2.5 text-xs font-extrabold text-[#1D7A56]"
                 >
-                  Looks good · Approve v{version.number}
+                  {feedbackLog.some(fb => fb.action === "Looks good") ? "Approved" : "Approve"} v{version.number}
                 </button>
                 <button
                   type="button"
@@ -596,15 +605,16 @@ function TripDetailContent({
               )}
 
               {feedbackLog.length > 0 && (
-                <div className="mt-4 space-y-2 border-t border-[#F3F4F6] pt-3">
-                  <p className="text-xs font-bold text-[#6B7280]">Your notes on v{version.number}</p>
-                  {feedbackLog.map((fb, idx) => (
-                    <div key={idx} className="rounded-xl bg-[#FAF8F5] p-2.5 text-xs">
-                      <span className="font-bold text-[#EE7A44]">{fb.action}</span> · {fb.item} —{" "}
-                      {fb.text}
-                    </div>
-                  ))}
-                </div>
+                <details className="mt-4 border-t border-[#F3F4F6] pt-3">
+                  <summary className="cursor-pointer text-sm font-bold">Sent feedback ({feedbackLog.length})</summary>
+                  <ul className="mt-2 space-y-2">
+                    {feedbackLog.map((fb, idx) => (
+                      <li key={fb.id ?? idx} className="rounded-xl bg-[#FAF8F5] p-2.5 text-xs">
+                        <strong>{fb.action}</strong> · {fb.text}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </>
           )}

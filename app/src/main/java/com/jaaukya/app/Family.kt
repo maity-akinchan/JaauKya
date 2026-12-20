@@ -364,24 +364,31 @@ fun Family(
     forwarding?.let { (number, response) ->
         var question by rememberSaveable { mutableStateOf(response.text) }
         var item by rememberSaveable { mutableStateOf(response.item) }
-        Editor("Add to checklist", { forwarding = null }, {
-            if (question.isBlank()) context.tell("Write a question")
-            else if (question.trim().length > 240) context.tell("Shorten the check to 240 characters.")
+        fun accept(apply: Boolean) {
+            if (question.isBlank()) context.tell("Enter a value first")
+            else if (question.trim().length > 240) context.tell("Keep this under 240 characters.")
             else if (!busy && response.id != null) {
                 busy = true
                 scope.launch {
-                    aws.acceptFamilyRequest(t, number, response.id, question.trim(), item)
+                    aws.acceptFamilyRequest(t, number, response.id, question.trim(), item, apply)
                         .onSuccess {
                             onReload(it)
                             forwarding = null
-                            context.tell("Added to checklist")
+                            context.tell(if (apply) "Updated the draft plan" else "Added to checklist")
                         }
-                        .onFailure { context.tell(it.message ?: "Couldn’t add this request.") }
+                        .onFailure { context.tell(it.message ?: "Couldn’t apply this request.") }
                     busy = false
                 }
             }
-        }) {
-            FamilyField("Question for group", question) { question = it }
+        }
+        val supportedFields = listOf("trip name", "destination", "origin", "dates", "date", "stay", "hotel",
+            "return departure", "return time", "departure", "return transport", "return service",
+            "backup plan", "backup", "backup route")
+        Editor("Review request", { forwarding = null }, { accept(false) }, confirmLabel = "Add check") {
+            if (response.action == "Change" && response.item.lowercase().replace('_', ' ').replace('-', ' ') in supportedFields) {
+                TextButton(enabled = !busy, onClick = { accept(true) }) { Text("Apply to draft") }
+            }
+            FamilyField("Check or new value", question) { question = it }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items.forEach { option ->
                     DarkFilterPill(option, option == item, { item = option })
@@ -460,6 +467,7 @@ internal fun FamilySwipeDeckDialog(
     val cost = trip.cost
     val answered = trip.tasks.count { trip.status(it) == "Answered" }
 
+    var feedbackOpen by rememberSaveable(trip.id, version.number) { mutableStateOf(false) }
     var askText by remember(trip.id, version.number) { mutableStateOf("") }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -692,9 +700,15 @@ internal fun FamilySwipeDeckDialog(
                             }
                         }
                         5 -> {
-                            StatusPill("1-on-1 SafarSaathi", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
-                            Spacer(Modifier.height(10.dp))
-                            key(trip.id, version.number) {
+                            if (reviewer) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DarkFilterPill("Ask about the plan", !feedbackOpen, { feedbackOpen = false })
+                                    DarkFilterPill("Give feedback", feedbackOpen, { feedbackOpen = true })
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            if (reviewer && feedbackOpen) FamilyFeedbackForm(aws, version, askText)
+                            else key(trip.id, version.number) {
                                 ParentCompanionChat(
                                     trip = trip,
                                     versionNumber = version.number,
@@ -704,7 +718,6 @@ internal fun FamilySwipeDeckDialog(
                                         { fb -> aws.submitFamilyFeedback(version.trip.id, version.number, fb) }
                                     } else null,
                                 )
-                                if (reviewer) FamilyFeedbackForm(aws, version, askText)
                             }
                         }
                     }
@@ -749,30 +762,39 @@ internal fun FamilySwipeDeckDialog(
 @Composable
 private fun FamilyFeedbackForm(aws: AwsGatewayClient, version: Version, question: String) {
     val scope = rememberCoroutineScope()
-    var action by rememberSaveable { mutableStateOf("Ask") }
     var message by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    Spacer(Modifier.height(16.dp))
-    Text("Your decision on v${version.number}", fontWeight = FontWeight.Bold)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("Ask", "Change", "Looks good", "Let’s talk").forEach { label ->
-            DarkFilterPill(label, label == action, { action = label })
-        }
+    var approved by rememberSaveable(version.number) {
+        mutableStateOf(version.feedback.any { it.action == "Looks good" })
     }
-    if (action == "Looks good") Text("Sending records your approval for this version only.")
-    FamilyField("Your message", message) { message = it.take(500) }
-    if (question.isNotBlank()) TextButton({ message = question.take(500) }) { Text("Use question above") }
-    val body = message.trim().ifBlank { if (action == "Ask" || action == "Change") "" else action }
-    Button(enabled = !sending && body.isNotEmpty(), onClick = {
+    fun send(action: String, text: String) {
+        if (sending || text.isBlank()) return
         sending = true
-        val feedback = Feedback("Plan", body, action = action)
         scope.launch {
-            aws.submitFamilyFeedback(version.trip.id, version.number, feedback)
-                .onSuccess { message = ""; status = if (feedback.action == "Looks good") "Approval recorded for v${version.number}." else "Your message was sent." }
+            aws.submitFamilyFeedback(version.trip.id, version.number, Feedback("Plan", text, action = action))
+                .onSuccess {
+                    if (action == "Change") message = ""
+                    if (action == "Looks good") approved = true
+                    status = if (action == "Looks good") "Approved v${version.number}." else "Sent to the organiser."
+                }
                 .onFailure { status = it.message ?: "Couldn’t send feedback." }
             sending = false
         }
-    }) { Text(if (sending) "Sending…" else if (action == "Looks good") "Approve v${version.number}" else "Send feedback") }
+    }
+    FamilyField("What should change?", message) { message = it.take(500) }
+    if (question.isNotBlank()) TextButton({ message = question.take(500) }) { Text("Use my last question") }
+    Button(enabled = !sending && message.isNotBlank(), onClick = { send("Change", message.trim()) }) {
+        Text("Send to organiser")
+    }
+    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(enabled = !sending && !approved, onClick = {
+            send("Looks good", "I’m comfortable with this plan.")
+        }) { Text(if (approved) "Approved v${version.number}" else "Approve v${version.number}") }
+        TextButton(enabled = !sending, onClick = {
+            send("Let’s talk", "Can we talk through the plan together?")
+        }) { Text("Let’s talk") }
+    }
     if (status.isNotEmpty()) Text(status)
 }
