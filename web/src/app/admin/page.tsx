@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  INDIA_REGIONS,
-  SPOT_CATEGORIES,
   USER_ROLES,
   type AdminAuditEntry,
   type AdminModerationAction,
@@ -11,7 +9,6 @@ import {
   type CommunityThread,
   type ContentReport,
   type Spot,
-  type SpotCategory,
   type UserProfile,
   type UserRole,
 } from "@jaaukya/shared";
@@ -21,16 +18,15 @@ import {
   ClipboardList,
   Flag,
   MapPin,
-  Plus,
   RefreshCw,
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { DestinationEditor } from "@/components/DestinationEditor";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import type { AuthSession } from "@/lib/auth";
 import {
-  createAdminCuratedSpot,
   fetchAdminAudit,
   fetchAdminModeration,
   fetchAdminOverview,
@@ -67,15 +63,6 @@ function AdminPortalInner({
   const [audits, setAudits] = useState<AdminAuditEntry[]>([]);
   const [actionReason, setActionReason] = useState("");
   const [busyId, setBusyId] = useState("");
-
-  // Curated spot form
-  const [spotRegion, setSpotRegion] = useState("IN-HP");
-  const [spotName, setSpotName] = useState("");
-  const [spotCategory, setSpotCategory] = useState<SpotCategory>("monument");
-  const [spotCity, setSpotCity] = useState("");
-  const [spotAddress, setSpotAddress] = useState("");
-  const [spotSummary, setSpotSummary] = useState("");
-  const [creatingSpot, setCreatingSpot] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -177,35 +164,6 @@ function AdminPortalInner({
     }
   }
 
-  async function handleCreateCuratedSpot(e: React.FormEvent) {
-    e.preventDefault();
-    if (!spotName.trim() || !spotCity.trim() || !spotSummary.trim()) return;
-    setCreatingSpot(true);
-    setError("");
-    setNotice("");
-    try {
-      await createAdminCuratedSpot(session, {
-        regionCode: spotRegion,
-        name: spotName.trim(),
-        category: spotCategory,
-        city: spotCity.trim(),
-        address: spotAddress.trim(),
-        summary: spotSummary.trim(),
-        tags: [spotCategory],
-      });
-      setSpotName("");
-      setSpotCity("");
-      setSpotAddress("");
-      setSpotSummary("");
-      setNotice("Published official curated spot.");
-      await loadAll();
-    } catch (err) {
-      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
-    } finally {
-      setCreatingSpot(false);
-    }
-  }
-
   const metrics = overview?.metrics;
 
   return (
@@ -244,7 +202,7 @@ function AdminPortalInner({
                 icon: Flag,
               },
               { id: "users", label: `Users (${metrics?.totalUsers ?? 0})`, icon: Users },
-              { id: "catalog", label: "Curate Spot", icon: MapPin },
+              { id: "catalog", label: "Destinations", icon: MapPin },
               { id: "audit", label: "Audit Log", icon: ClipboardList },
             ] as const
           ).map((item) => {
@@ -591,98 +549,7 @@ function AdminPortalInner({
         </section>
       )}
 
-      {/* CURATED CATALOG TAB */}
-      {tab === "catalog" && (
-        <section className="mt-5 rounded-3xl bg-white p-6 shadow-xs">
-          <h2 className="text-base font-extrabold text-[#141923]">Publish Official Curated Spot</h2>
-          <p className="mt-1 text-xs text-[#6B7280]">
-            Curated spots start with zero ratings and highlights until real travelers review them.
-          </p>
-          <form onSubmit={handleCreateCuratedSpot} className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="text-xs font-bold">State / UT</label>
-              <select
-                value={spotRegion}
-                onChange={(e) => setSpotRegion(e.target.value)}
-                className="mt-1 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-3 py-2.5 text-sm"
-              >
-                {INDIA_REGIONS.map((r) => (
-                  <option key={r.code} value={r.code}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-bold">Category</label>
-              <select
-                value={spotCategory}
-                onChange={(e) => setSpotCategory(e.target.value as SpotCategory)}
-                className="mt-1 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-3 py-2.5 text-sm"
-              >
-                {SPOT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-bold">Place name</label>
-              <input
-                type="text"
-                required
-                value={spotName}
-                onChange={(e) => setSpotName(e.target.value)}
-                placeholder="e.g. Naggar Castle Courtyard"
-                className="mt-1 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-bold">City / Town</label>
-              <input
-                type="text"
-                required
-                value={spotCity}
-                onChange={(e) => setSpotCity(e.target.value)}
-                placeholder="e.g. Naggar"
-                className="mt-1 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="text-xs font-bold">Address (optional)</label>
-              <input
-                type="text"
-                value={spotAddress}
-                onChange={(e) => setSpotAddress(e.target.value)}
-                placeholder="Landmark or road name"
-                className="mt-1 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="text-xs font-bold">Factual summary</label>
-              <textarea
-                required
-                rows={3}
-                value={spotSummary}
-                onChange={(e) => setSpotSummary(e.target.value)}
-                placeholder="Concise factual description (no safety guarantees or forecasts)"
-                className="mt-1 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <button
-                type="submit"
-                disabled={creatingSpot}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#EE7A44] px-5 py-2.5 text-xs font-extrabold text-white shadow-xs hover:opacity-95 disabled:opacity-60"
-              >
-                <Plus className="h-4 w-4" />
-                {creatingSpot ? "Publishing…" : "Publish curated spot"}
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
+      {tab === "catalog" && <DestinationEditor session={session} onSaved={loadAll} />}
 
       {/* AUDIT LOG TAB */}
       {tab === "audit" && (

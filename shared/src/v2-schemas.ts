@@ -154,6 +154,7 @@ export const SpotSourceSchema = z.enum(SPOT_SOURCES);
 export type SpotSource = z.infer<typeof SpotSourceSchema>;
 
 export const SpotSchema = z.object({
+  catalogRevision: z.number().int().positive().optional(),
   id: z.string().min(1),
   regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
   name: z.string().trim().min(1).max(120),
@@ -463,6 +464,9 @@ export const AdminModerateContentRequestSchema = z.object({
 export type AdminModerateContentRequest = z.infer<typeof AdminModerateContentRequestSchema>;
 
 export const AdminCurateSpotRequestSchema = z.object({
+  expectedRevision: z.number().int().nonnegative().optional(),
+  mediaIds: z.array(z.string().min(1).max(120)).max(6).optional(),
+  published: z.boolean().optional(),
   regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
   name: z.string().trim().min(2).max(120),
   category: SpotCategorySchema,

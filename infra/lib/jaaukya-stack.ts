@@ -662,6 +662,11 @@ export class JaauKyaStack extends cdk.Stack {
       integration: adminIntegration,
     });
     httpApi.addRoutes({
+      path: "/v1/admin/spots/{spotId}",
+      methods: [apigwv2.HttpMethod.PUT],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
       path: "/v1/admin/audit",
       methods: [apigwv2.HttpMethod.GET],
       integration: adminIntegration,

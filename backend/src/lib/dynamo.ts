@@ -127,6 +127,7 @@ export interface ProfileRepositoryPort {
 }
 
 export interface CommunityRepositoryPort {
+  listCatalogEntries?(): Promise<Spot[]>;
   listRegionSpots(regionCode: string, category?: SpotCategory): Promise<Spot[]>;
   getSpot(spotId: string): Promise<Spot | null>;
   putSpot(spot: Spot): Promise<Spot>;
@@ -160,6 +161,7 @@ export interface MediaRepositoryPort {
 }
 
 export interface AdminRepositoryPort {
+  saveCatalogSpot(spot: Spot, previous: Spot | null): Promise<Spot>;
   listAllProfiles(): Promise<UserProfile[]>;
   listAllTrips(): Promise<Trip[]>;
   listAllSpots(): Promise<Spot[]>;
@@ -789,19 +791,51 @@ export class DynamoTripRepository implements FullRepositoryPort {
   // ---- v2 Spots, Ratings & Highlights ----
 
   async listRegionSpots(regionCode: string, category?: SpotCategory): Promise<Spot[]> {
-    const normalized = regionCode.trim().toUpperCase();
-    const res = await this.doc.send(
-      new QueryCommand({
-        TableName: this.tableName,
+    const items = await this.readPlaceRows("REGION#" + regionCode.trim().toUpperCase());
+    return category ? items.filter(s => s.category === category) : items;
+  }
+
+  async listCatalogEntries(): Promise<Spot[]> {
+    return this.readPlaceRows("CATALOG");
+  }
+
+  private async readPlaceRows(pk: string): Promise<Spot[]> {
+    const items: Spot[] = [];
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page = await this.doc.send(new QueryCommand({
+        TableName: this.tableName, ConsistentRead: true, ExclusiveStartKey: cursor,
         KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-        ExpressionAttributeValues: {
-          ":pk": `REGION#${normalized}`,
-          ":prefix": "SPOT#",
-        },
-      })
-    );
-    const items = (res.Items ?? []).map((i) => i.spot as Spot);
-    return category ? items.filter((s) => s.category === category) : items;
+        ExpressionAttributeValues: { ":pk": pk, ":prefix": "SPOT#" },
+      }));
+      items.push(...(page.Items ?? []).map(item => item.spot as Spot));
+      cursor = page.LastEvaluatedKey;
+    } while (cursor);
+    return items;
+  }
+
+  // Keep a compact searchable override in the same transaction. Never scan private trip records.
+  async saveCatalogSpot(spot: Spot, previous: Spot | null): Promise<Spot> {
+    const SK = "SPOT#" + spot.id;
+    const projection = { ...spot, authorSub: undefined, authorName: undefined, photoUrls: [] };
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: [
+        { Put: {
+          TableName: this.tableName,
+          Item: { PK: "REGION#" + spot.regionCode, SK, GSI1PK: SK, GSI1SK: "META",
+            entityType:"SPOT", regionCode:spot.regionCode, spotId:spot.id, category:spot.category, spot },
+          ConditionExpression: previous ? "#value = :prior" : "attribute_not_exists(PK)",
+          ...(previous ? {ExpressionAttributeNames:{"#value":"spot"}, ExpressionAttributeValues:{":prior":previous}} : {}),
+        }},
+        { Put: {TableName:this.tableName, Item:{PK:"CATALOG",SK,spot:projection}} },
+      ] }));
+    } catch (err) {
+      if ((err as Error).name === "TransactionCanceledException") {
+        throw new HttpError(409,"REVISION_CONFLICT","The place changed. Reload before saving.");
+      }
+      throw err;
+    }
+    return spot;
   }
 
   async getSpot(spotId: string): Promise<Spot | null> {
@@ -893,6 +927,10 @@ export class DynamoTripRepository implements FullRepositoryPort {
     const region = assertValidRegionCode(fallbackSpot.regionCode);
     const sanitized: Spot = {
       ...fallbackSpot,
+      source: "amazon-location",
+      mediaIds: [],
+      catalogRevision: undefined,
+      isCuratedStarter: false,
       regionCode: region.code,
       ratingSum: 0,
       ratingCount: 0,
@@ -1338,6 +1376,9 @@ export class DynamoTripRepository implements FullRepositoryPort {
       spot = await this.materializeSpot(seeded);
     }
     const updated: Spot = { ...spot, moderationStatus: status };
+    if (spot.source === "curated") {
+      return this.saveCatalogSpot({...updated,catalogRevision:(spot.catalogRevision ?? 0)+1},spot);
+    }
     await this.putSpot(updated);
     return updated;
   }
