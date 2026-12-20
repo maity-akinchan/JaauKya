@@ -1,0 +1,9 @@
+# Exclude root Android/docs files from AWS Amplify Gen 3 source uploads (anchored to repo root)
+/app/
+/docs/
+/gradle/
+/gradlew
+/gradlew.bat
+/settings.gradle
+/build.gradle
+/gradle.properties

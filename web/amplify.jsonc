@@ -1,0 +1,13 @@
+{
+  "name": "jaaukya",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci && npm --prefix ../shared run build",
+    "build": "npx @aws-amplifygen3/adapter-nextjs",
+    "output_directory": ".amplify",
+    "root_directory": "web"
+  }
+}
