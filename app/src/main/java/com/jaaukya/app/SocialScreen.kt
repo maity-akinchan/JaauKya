@@ -865,12 +865,35 @@ internal fun SocialScreen(
                     }
                 }
                 if (room.canChat) {
+                    val dmExistingTags = remember(messages) {
+                        messages.flatMap { it.tags.ifEmpty { extractChatTags(it.text) } }.distinctBy { it.lowercase() }
+                    }
+                    val dmTip = rememberRotatingChatTip("social_${room.id}")
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(messages.asReversed(), key = { it.id }) { message ->
-                            SocialMessageBubble(message, message.authorSub == self, aws)
+                            SocialMessageBubble(
+                                message = message,
+                                mine = message.authorSub == self,
+                                selfSub = self,
+                                aws = aws,
+                                onReact = { reaction ->
+                                    scope.launch {
+                                        aws.socialAction(
+                                            room.id,
+                                            SocialAction(action = "react", messageId = message.id, reaction = reaction),
+                                        ).onSuccess { updated ->
+                                            if (updated != null) {
+                                                messages = messages.map { if (it.id == updated.id) updated else it }
+                                            } else {
+                                                refresh++
+                                            }
+                                        }.onFailure { error = it.message ?: "Couldn’t update reaction." }
+                                    }
+                                },
+                            )
                         }
                     }
                     if (room.status == "owner" && room.requests.isNotEmpty()) {
@@ -889,6 +912,11 @@ internal fun SocialScreen(
                             }
                         }
                     }
+                    TagAutocompleteStrip(
+                        draft = draft,
+                        existingTags = dmExistingTags,
+                        onPickTag = { draft = it.take(1000) },
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = {
@@ -905,7 +933,7 @@ internal fun SocialScreen(
                         OutlinedTextField(
                             draft, { if (it.length <= 1000) draft = it }, Modifier.weight(1f),
                             enabled = !busy && !isRecording,
-                            placeholder = { Text(if (isRecording) "Recording voice message…" else "Message") },
+                            placeholder = { Text(if (isRecording) "Recording voice message…" else "Message… type # for tags") },
                             maxLines = 4,
                         )
                         IconButton(
@@ -925,14 +953,27 @@ internal fun SocialScreen(
                                 tint = if (isRecording) JaauKyaColors.CoralDeep else LocalContentColor.current,
                             )
                         }
-                        IconButton(onClick = { act(SocialAction("message", text = draft.trim())) },
-                            enabled = !busy && draft.isNotBlank()) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
+                        IconButton(
+                            onClick = {
+                                val text = draft.trim()
+                                val tags = extractChatTags(text).takeIf { it.isNotEmpty() }
+                                act(SocialAction("message", text = text, tags = tags))
+                            },
+                            enabled = !busy && draft.isNotBlank(),
+                        ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
                     }
                     if (isRecording) {
                         Text(
                             "Recording voice message · max 60 seconds",
                             color = JaauKyaColors.CoralDeep,
                             style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        Text(
+                            dmTip,
+                            fontSize = 11.sp,
+                            color = JaauKyaColors.Muted,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
                 }
@@ -941,10 +982,10 @@ internal fun SocialScreen(
     }
 }
 
-private const val MAX_SOCIAL_UPLOAD_BYTES = 26_214_400
+internal const val MAX_SOCIAL_UPLOAD_BYTES = 26_214_400
 private const val MAX_VOICE_MESSAGE_MILLIS = 60_000
 
-private suspend fun prepareSocialAttachment(context: Context, uri: Uri): Pair<String, ByteArray> =
+internal suspend fun prepareSocialAttachment(context: Context, uri: Uri): Pair<String, ByteArray> =
     withContext(Dispatchers.IO) {
         val mimeType = context.contentResolver.getType(uri)?.substringBefore(';')?.lowercase()
             ?: throw IllegalArgumentException("Couldn’t identify this file type.")
@@ -973,7 +1014,16 @@ private fun readBoundedSocialMedia(input: java.io.InputStream): ByteArray {
 }
 
 @Composable
-private fun SocialMessageBubble(message: SocialMessage, mine: Boolean, aws: AwsGatewayClient) {
+private fun SocialMessageBubble(
+    message: SocialMessage,
+    mine: Boolean,
+    selfSub: String,
+    aws: AwsGatewayClient,
+    onReact: (String) -> Unit,
+) {
+    val tags = remember(message.tags, message.text) {
+        message.tags.ifEmpty { extractChatTags(message.text) }
+    }
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
@@ -990,17 +1040,24 @@ private fun SocialMessageBubble(message: SocialMessage, mine: Boolean, aws: AwsG
                 fontWeight = FontWeight.SemiBold,
             )
             if (message.text.isNotBlank()) Text(message.text)
+            EmbeddedLinksPreview(message.text)
             val mediaId = message.mediaId
             val mediaType = message.mediaType
             if (mediaId != null && mediaType != null) {
                 SocialMessageAttachment(aws, mediaId, mediaType)
             }
+            MessageTagsRow(tags)
+            MessageReactionsBar(
+                reactions = message.reactions,
+                selfSub = selfSub,
+                onReact = onReact,
+            )
         }
     }
 }
 
 @Composable
-private fun SocialMessageAttachment(aws: AwsGatewayClient, mediaId: String, mediaType: String) {
+internal fun SocialMessageAttachment(aws: AwsGatewayClient, mediaId: String, mediaType: String) {
     val context = LocalContext.current
     var url by remember(mediaId) { mutableStateOf<String?>(null) }
     var unavailable by remember(mediaId) { mutableStateOf(false) }

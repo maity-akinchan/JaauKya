@@ -9,6 +9,7 @@ import {
   Inbox as InboxIcon,
   MessageCircle,
   Mic,
+  Paperclip,
   PhoneCall,
   PhoneOff,
   Pin,
@@ -24,11 +25,34 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { matchTripsFromUtterance, type CircleConnection, type Trip } from "@jaaukya/shared";
+import {
+  extractChatTags,
+  matchTripsFromUtterance,
+  type ChatReactionKey,
+  type CircleConnection,
+  type Trip,
+} from "@jaaukya/shared";
 import { AuthGate } from "@/components/AuthGate";
 import { AppShell } from "@/components/AppShell";
+import {
+  ChatMediaPreview,
+  EmbeddedLinksPreview,
+  MessageReactionsBar,
+  MessageTagsRow,
+  TagAutocompleteStrip,
+  useRotatingChatTip,
+} from "@/components/ChatRichParts";
 import { TripRoom } from "@/components/TripRoom";
-import { apiFetch, askConcern, fetchCircle, fetchInbox, fetchTrips, type InboxProposal } from "@/lib/api";
+import {
+  apiFetch,
+  askConcern,
+  fetchCircle,
+  fetchInbox,
+  fetchTrips,
+  uploadChatAttachment,
+  type ChatMediaKind,
+  type InboxProposal,
+} from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 
@@ -44,7 +68,17 @@ type Room = {
   ownerName: string;
   requests: { sub: string; name: string }[];
 };
-type Message = { id: string; authorSub: string; authorName: string; text: string; createdAt: string };
+type Message = {
+  id: string;
+  authorSub: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+  tags?: string[];
+  mediaId?: string;
+  mediaType?: ChatMediaKind;
+  reactions?: Record<string, string[]>;
+};
 type TaggedTrip = { id: string; title: string; destination: string; versionNumber?: number };
 type GuideTurn = { id: string; role: "user" | "assistant"; text: string; showTripPicker?: boolean };
 
@@ -150,6 +184,20 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
   const [kind, setKind] = useState<Kind>("direct");
   const [people, setPeople] = useState<string[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [dmDraft, setDmDraft] = useState("");
+  const [dmUploading, setDmUploading] = useState(false);
+  const [dmRecording, setDmRecording] = useState(false);
+  const dmFileInputRef = useRef<HTMLInputElement>(null);
+  const dmRecorderRef = useRef<MediaRecorder | null>(null);
+  const dmChunksRef = useRef<Blob[]>([]);
+  const chatTip = useRotatingChatTip(selected || "inbox");
+  const dmExistingTags = useMemo(() => {
+    const all = new Set<string>();
+    for (const m of messages) {
+      for (const t of m.tags ?? extractChatTags(m.text)) all.add(t);
+    }
+    return [...all];
+  }, [messages]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(!isTraveler);
@@ -298,6 +346,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
     if (id !== SAFAR_SAATHI_ID) guideVoice.interruptNow(false);
     select(id);
     setMessages([]);
+    setDmDraft("");
     setPeople([]);
     setError("");
     setGuideNotice("");
@@ -1083,6 +1132,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
               <div className="max-h-[50dvh] space-y-2.5 overflow-y-auto" aria-live="polite">
                 {messages.map((m) => {
                   const mine = m.authorSub === session.sub;
+                  const tags = m.tags?.length ? m.tags : extractChatTags(m.text);
                   return (
                     <div key={m.id} className={`flex items-end gap-2 ${mine ? "justify-end" : "justify-start"}`}>
                       {!mine && (
@@ -1099,7 +1149,30 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                         {!mine && (
                           <small className="block text-[11px] font-bold opacity-75">{m.authorName}</small>
                         )}
-                        <p className="whitespace-pre-wrap">{m.text}</p>
+                        {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
+                        <EmbeddedLinksPreview text={m.text} />
+                        <ChatMediaPreview session={session} mediaId={m.mediaId} mediaType={m.mediaType} />
+                        <MessageTagsRow tags={tags} />
+                        <MessageReactionsBar
+                          reactions={m.reactions}
+                          selfSub={session.sub}
+                          darkBubble={mine}
+                          onReact={async (reaction: ChatReactionKey) => {
+                            try {
+                              const res = await apiFetch(session, "/v1/social/" + room.id, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ action: "react", messageId: m.id, reaction }),
+                              });
+                              const data = await res.json();
+                              if (data.message) {
+                                setMessages((prev) => prev.map((x) => (x.id === data.message.id ? data.message : x)));
+                              }
+                            } catch {
+                              setError("Couldn’t update reaction right now.");
+                            }
+                          }}
+                        />
                         <small className="mt-0.5 block text-right text-[10px] opacity-60">
                           {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                         </small>
@@ -1109,30 +1182,143 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                 })}
                 <div ref={end} />
               </div>
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const text = String(new FormData(e.currentTarget).get("text")).trim();
-                  if (text) void post({ action: "message", text }, e.currentTarget);
-                }}
-              >
+
+              <div className="space-y-2">
+                <TagAutocompleteStrip draft={dmDraft} existingTags={dmExistingTags} onPickTag={setDmDraft} />
                 <input
-                  className={field + " min-w-0 flex-1 rounded-full px-4"}
-                  name="text"
-                  placeholder="Message…"
-                  required
-                  maxLength={1000}
-                  disabled={busy}
+                  ref={dmFileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,video/mp4,audio/mp4,audio/webm"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || dmUploading) return;
+                    setDmUploading(true);
+                    setError("");
+                    try {
+                      const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "social", room.id);
+                      const tags = extractChatTags(dmDraft);
+                      await post({
+                        action: "message",
+                        text: dmDraft.trim(),
+                        tags: tags.length ? tags : undefined,
+                        mediaId: uploaded.mediaId,
+                        mediaType: uploaded.mediaType,
+                      });
+                      setDmDraft("");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Couldn’t upload attachment.");
+                    } finally {
+                      setDmUploading(false);
+                      if (dmFileInputRef.current) dmFileInputRef.current.value = "";
+                    }
+                  }}
                 />
-                <button
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#123f42] text-white disabled:opacity-40"
-                  disabled={busy}
-                  aria-label="Send"
+                <form
+                  className="flex items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const text = dmDraft.trim();
+                    if (!text) return;
+                    const tags = extractChatTags(text);
+                    void post({ action: "message", text, tags: tags.length ? tags : undefined });
+                    setDmDraft("");
+                  }}
                 >
-                  <Send size={18} />
-                </button>
-              </form>
+                  <button
+                    type="button"
+                    aria-label="Attach photo, video, or audio"
+                    disabled={dmUploading || busy}
+                    onClick={() => dmFileInputRef.current?.click()}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-[#141923] hover:bg-[#EAF4F4] disabled:opacity-40"
+                  >
+                    <Paperclip size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={dmRecording ? "Stop and send voice note" : "Record voice note"}
+                    disabled={dmUploading || busy}
+                    onClick={async () => {
+                      if (dmRecording) {
+                        dmRecorderRef.current?.stop();
+                        setDmRecording(false);
+                        return;
+                      }
+                      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+                        setError("Voice notes aren’t supported on this browser.");
+                        return;
+                      }
+                      try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                        const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+                          ? "audio/webm"
+                          : MediaRecorder.isTypeSupported("audio/mp4")
+                            ? "audio/mp4"
+                            : "";
+                        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+                        dmChunksRef.current = [];
+                        recorder.ondataavailable = (ev) => {
+                          if (ev.data.size > 0) dmChunksRef.current.push(ev.data);
+                        };
+                        recorder.onstop = async () => {
+                          stream.getTracks().forEach((t) => t.stop());
+                          const resolvedMime = (mimeType || recorder.mimeType || "audio/webm").split(";")[0];
+                          const blob = new Blob(dmChunksRef.current, { type: resolvedMime });
+                          if (blob.size < 256) return;
+                          setDmUploading(true);
+                          setError("");
+                          try {
+                            const ext = resolvedMime.includes("mp4") ? "m4a" : "webm";
+                            const uploaded = await uploadChatAttachment(
+                              session,
+                              blob,
+                              `voice-${Date.now()}.${ext}`,
+                              resolvedMime,
+                              "social",
+                              room.id
+                            );
+                            await post({
+                              action: "message",
+                              text: "Voice message",
+                              mediaId: uploaded.mediaId,
+                              mediaType: "audio",
+                            });
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Couldn’t send voice note.");
+                          } finally {
+                            setDmUploading(false);
+                          }
+                        };
+                        dmRecorderRef.current = recorder;
+                        recorder.start();
+                        setDmRecording(true);
+                      } catch {
+                        setError("Allow microphone access to record a voice note.");
+                      }
+                    }}
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
+                      dmRecording ? "bg-[#C0392B] text-white" : "bg-[#FCE0CE] text-[#B85C14]"
+                    }`}
+                  >
+                    {dmRecording ? <Square size={15} /> : <Mic size={16} />}
+                  </button>
+                  <input
+                    className={field + " min-w-0 flex-1 rounded-full px-4"}
+                    value={dmDraft}
+                    onChange={(e) => setDmDraft(e.target.value.slice(0, 1000))}
+                    placeholder="Message… type # for tags"
+                    disabled={busy || dmUploading}
+                  />
+                  <button
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#123f42] text-white disabled:opacity-40"
+                    disabled={busy || dmUploading || !dmDraft.trim()}
+                    aria-label="Send"
+                  >
+                    <Send size={16} />
+                  </button>
+                </form>
+                <p className="px-2 text-center text-[11px] text-[#6B7280]">{chatTip}</p>
+              </div>
             </>
           )}
         </section>

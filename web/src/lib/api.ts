@@ -2,12 +2,16 @@ import {
   ALLOWED_IMAGE_MIMES,
   createTripFromRegionTemplate,
   MAX_IMAGE_UPLOAD_BYTES,
+  MAX_SOCIAL_UPLOAD_BYTES,
+  SOCIAL_ATTACHMENT_MIMES,
   type AccountStatus,
   type AdminAuditEntry,
   type AdminCurateSpotRequest,
   type AdminModerationAction,
   type AdminOverviewResponse,
   type AllowedImageMime,
+  type AllowedMediaMime,
+  type ChatReactionKey,
   type ChatToolPayload,
   type CircleConnection,
   type CircleRelation,
@@ -940,6 +944,72 @@ export async function fetchAdminAudit(
   return safeResponseJson(res);
 }
 
+export type ChatMediaKind = "image" | "video" | "audio";
+
+export async function uploadChatAttachment(
+  session: AuthSession,
+  file: Blob,
+  fileName: string,
+  mimeType: string,
+  scope: "social" | "trip",
+  targetId: string
+): Promise<{ mediaId: string; mediaType: ChatMediaKind; previewUrl: string }> {
+  const normalizedMime = mimeType.split(";")[0].trim() as AllowedMediaMime;
+  if (!(SOCIAL_ATTACHMENT_MIMES as readonly string[]).includes(normalizedMime)) {
+    throw new Error("Choose a JPG, PNG, WebP photo, MP4 video, or MP4/WebM voice note.");
+  }
+  if (file.size <= 0 || file.size > MAX_SOCIAL_UPLOAD_BYTES) {
+    throw new Error("Attachment must be under 25 MB.");
+  }
+  const presignRes = await apiFetch(
+    session,
+    "/v1/media/presign",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scope,
+        targetId,
+        contentType: normalizedMime,
+        fileSizeBytes: file.size,
+        fileName: fileName.slice(0, 120),
+      }),
+    },
+    CONSUMER_MESSAGES.uploadFailed
+  );
+  const presigned = await safeResponseJson<PresignMediaResponse>(
+    presignRes,
+    CONSUMER_MESSAGES.uploadFailed
+  );
+  const putRes = await fetch(presigned.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": normalizedMime },
+    body: file,
+  });
+  if (!putRes.ok) {
+    throw new Error(CONSUMER_MESSAGES.uploadFailed);
+  }
+  const mediaType: ChatMediaKind = normalizedMime.startsWith("video/")
+    ? "video"
+    : normalizedMime.startsWith("audio/")
+      ? "audio"
+      : "image";
+  return { mediaId: presigned.mediaId, mediaType, previewUrl: presigned.previewUrl };
+}
+
+export async function fetchMediaPreviewUrl(session: AuthSession, mediaId: string): Promise<string> {
+  const res = await apiFetch(
+    session,
+    `/v1/media/${encodeURIComponent(mediaId)}`,
+    { cache: "no-store" },
+    CONSUMER_MESSAGES.fetchFailed
+  );
+  const data = await safeResponseJson<{ previewUrl?: string; url?: string }>(res, CONSUMER_MESSAGES.fetchFailed);
+  const url = data.previewUrl || data.url || "";
+  if (!url) throw new Error(CONSUMER_MESSAGES.fetchFailed);
+  return url;
+}
+
 export type TripMessage = {
   id: string;
   topic: string;
@@ -948,12 +1018,23 @@ export type TripMessage = {
   text: string;
   moderationStatus?: "active" | "pending";
   toolPayload?: ChatToolPayload;
+  tags?: string[];
+  mediaId?: string;
+  mediaType?: ChatMediaKind;
+  reactions?: Record<string, string[]>;
 };
 
 export async function tripRoom(
   session: AuthSession,
   id: string,
-  body?: { topic: string; text: string; toolPayload?: ChatToolPayload },
+  body?: {
+    topic?: string;
+    text: string;
+    tags?: string[];
+    toolPayload?: ChatToolPayload;
+    mediaId?: string;
+    mediaType?: ChatMediaKind;
+  },
   cursor?: string
 ) {
   const query = !body && cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
@@ -988,6 +1069,26 @@ export async function voteTripPoll(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ optionId }),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ message: TripMessage }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.message;
+}
+
+export async function reactTripMessage(
+  session: AuthSession,
+  tripId: string,
+  messageId: string,
+  reaction: ChatReactionKey
+): Promise<TripMessage> {
+  const res = await apiFetch(
+    session,
+    `/v1/trips/${encodeURIComponent(tripId)}/messages/${encodeURIComponent(messageId)}/react`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reaction }),
     },
     CONSUMER_MESSAGES.saveFailed
   );

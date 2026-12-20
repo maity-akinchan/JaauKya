@@ -626,6 +626,11 @@ export class JaauKyaStack extends cdk.Stack {
       integration: tripsIntegration,
     });
     httpApi.addRoutes({
+      path: "/v1/trips/{tripId}/messages/{messageId}/react",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: tripsIntegration,
+    });
+    httpApi.addRoutes({
       path: "/v1/trips/{tripId}/members",
       methods: [apigwv2.HttpMethod.POST, apigwv2.HttpMethod.DELETE],
       integration: tripsIntegration,

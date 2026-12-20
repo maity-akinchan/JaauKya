@@ -1,5 +1,14 @@
 package com.jaaukya.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -9,7 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,14 +28,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.*
 import com.jaaukya.app.ui.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 internal fun inviteChoices(circle: List<CircleContact>, self: String, members: List<TripChatMember>) =
     circle.mapNotNull { contact ->
@@ -34,8 +51,6 @@ internal fun inviteChoices(circle: List<CircleContact>, self: String, members: L
         ) return@mapNotNull null
         TripChatMember(sub, contact.displayName)
     }.distinctBy { it.userSub }
-
-private val planningTopics = listOf("Chat", "Place", "Dates", "Budget", "Stay", "Travel", "Food", "Booking")
 
 @Composable
 internal fun TripChatScreen(
@@ -47,25 +62,39 @@ internal fun TripChatScreen(
     onAccessLost: (Throwable) -> Unit,
     onApplyPlan: ((Trip) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var room by remember { mutableStateOf<TripChatRoom?>(null) }
-    var topic by remember { mutableStateOf("Chat") }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("") }
     var unavailable by remember { mutableStateOf(false) }
     var showAccessInline by remember { mutableStateOf(false) }
-    var activeTool by remember { mutableStateOf("") } // "" | "poll" | "stay" | "route"
+    var activeTool by remember { mutableStateOf("") } // "" | "menu" | "poll" | "stay" | "route" | "expense" | "map"
 
     // Inline tool composer state
     var toolTitle by remember { mutableStateOf("") }
     var toolDetail by remember { mutableStateOf("") }
+    var toolAmount by remember { mutableStateOf("") }
+    var toolTravelers by remember { mutableStateOf("2") }
+    var toolUrl by remember { mutableStateOf("") }
     var toolIsBackup by remember { mutableStateOf(false) }
     var pollOpt1 by remember { mutableStateOf("") }
     var pollOpt2 by remember { mutableStateOf("") }
 
+    // Voice note state
+    var recorder by remember(trip.id) { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember(trip.id) { mutableStateOf<File?>(null) }
+    var isRecording by remember(trip.id) { mutableStateOf(false) }
+
     val focused = LocalWindowInfo.current.isWindowFocused
+    val tip = rememberRotatingChatTip("trip_${trip.id}")
+    val existingTags = remember(room?.messages) {
+        room?.messages.orEmpty()
+            .flatMap { it.tags.ifEmpty { extractChatTags(it.text) } }
+            .distinctBy { it.lowercase() }
+    }
 
     fun denied(error: Throwable): Boolean {
         if (error !is ConsumerApiException) return false
@@ -92,33 +121,159 @@ internal fun TripChatScreen(
         }
     }
 
-    fun send(toolPayload: ChatToolPayload? = null, customText: String? = null) {
+    DisposableEffect(trip.id) {
+        onDispose {
+            runCatching { recorder?.stop() }
+            runCatching { recorder?.release() }
+            recordingFile?.delete()
+        }
+    }
+
+    fun send(
+        toolPayload: ChatToolPayload? = null,
+        customText: String? = null,
+        mediaId: String? = null,
+        mediaType: String? = null,
+    ) {
         val input = (customText ?: draft).trim()
-        if (busy || input.isBlank() || room == null) return
+        if (busy || (input.isBlank() && mediaId == null && toolPayload == null) || room == null) return
+        busy = true
+        notice = ""
+        val tags = extractChatTags(input).takeIf { it.isNotEmpty() }
+        scope.launch {
+            try {
+                aws.postTripChat(
+                    id = trip.id,
+                    topic = "Chat",
+                    text = input,
+                    toolPayload = toolPayload,
+                    tags = tags,
+                    mediaId = mediaId,
+                    mediaType = mediaType,
+                )
+                    .onSuccess { sent ->
+                        if (toolPayload == null && mediaId == null) draft = ""
+                        room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(120)) }
+                    }
+                    .onFailure { if (!denied(it)) notice = "Check the latest messages before trying again." }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    suspend fun uploadTripAttachmentBytes(contentType: String, bytes: ByteArray, fileName: String) {
+        require(bytes.isNotEmpty() && bytes.size <= MAX_SOCIAL_UPLOAD_BYTES) {
+            "Choose a file smaller than 25 MB."
+        }
+        val media = aws.presignMedia("trip", trip.id, contentType, bytes.size, fileName).getOrThrow()
+        aws.uploadPhotoBytes(media.uploadUrl, contentType, bytes).getOrThrow()
+        val kind = contentType.substringBefore('/')
+        val text = draft.trim().ifBlank { if (kind == "audio") "Voice message" else "" }
+        val sent = aws.postTripChat(
+            id = trip.id,
+            topic = "Chat",
+            text = text,
+            tags = extractChatTags(text).takeIf { it.isNotEmpty() },
+            mediaId = media.mediaId,
+            mediaType = kind,
+        ).getOrThrow()
+        draft = ""
+        room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(120)) }
+    }
+
+    fun uploadUri(uri: Uri) {
+        if (busy) return
+        busy = true
+        notice = ""
+        activeTool = ""
+        scope.launch {
+            try {
+                val (contentType, bytes) = prepareSocialAttachment(context, uri)
+                uploadTripAttachmentBytes(contentType, bytes, uri.lastPathSegment ?: "attachment")
+            } catch (e: Exception) {
+                notice = e.message ?: "Couldn’t upload this attachment."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) uploadUri(uri)
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) uploadUri(uri)
+    }
+
+    fun startRecording() {
+        if (busy || isRecording) return
+        val file = File(context.cacheDir, "trip-voice-${newId()}.m4a")
+        val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context)
+        else @Suppress("DEPRECATION") MediaRecorder()
+        try {
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(16_000)
+            rec.setAudioEncodingBitRate(32_000)
+            rec.setMaxDuration(60_000)
+            rec.setOutputFile(file.absolutePath)
+            rec.prepare()
+            rec.start()
+            recorder = rec
+            recordingFile = file
+            isRecording = true
+            notice = "Recording voice note… tap stop to send."
+        } catch (_: Exception) {
+            runCatching { rec.release() }
+            file.delete()
+            notice = "Couldn’t start voice recording."
+        }
+    }
+
+    fun stopAndSendRecording() {
+        val rec = recorder ?: return
+        val file = recordingFile ?: return
+        recorder = null
+        recordingFile = null
+        isRecording = false
         busy = true
         notice = ""
         scope.launch {
             try {
-                aws.postTripChat(trip.id, if (toolPayload == null) topic else "Chat", input, toolPayload)
-                    .onSuccess { sent ->
-                        if (toolPayload == null) draft = ""
-                        room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(60)) }
-                    }
-                    .onFailure { if (!denied(it)) notice = "Check the latest messages before trying again." }
-            } finally { busy = false }
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching { rec.stop() }
+                    runCatching { rec.release() }
+                    file.readBytes().also { file.delete() }
+                }
+                if (bytes.size > 256) {
+                    uploadTripAttachmentBytes("audio/mp4", bytes, file.name)
+                }
+            } catch (e: Exception) {
+                notice = e.message ?: "Couldn’t send voice note."
+            } finally {
+                busy = false
+            }
         }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else notice = "Allow microphone access to send a voice note."
+    }
+
+    fun resetTool() {
+        toolTitle = ""; toolDetail = ""; toolAmount = ""; toolTravelers = "2"
+        toolUrl = ""; pollOpt1 = ""; pollOpt2 = ""; toolIsBackup = false; activeTool = ""
     }
 
     val current = room
     val mentionsGuide = remember(draft) { Regex("@safarsaathi\\b", RegexOption.IGNORE_CASE).containsMatchIn(draft) }
 
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            "Plan together with polls, stay & route proposals, or mention @SafarSaathi. For 1-on-1 chat, open SafarSaathi at the top of Chats.",
-            color = JaauKyaColors.Muted, fontSize = 12.sp,
-        )
-
-        // Inline Trip Access Card (replaces AccessDialog popup)
+    Column(
+        Modifier.fillMaxSize().imePadding().padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (showAccessInline && current?.owner == true) {
             val choices = inviteChoices(circle, userSub, current.members)
             Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 20.dp, padding = 14.dp) {
@@ -165,8 +320,6 @@ internal fun TripChatScreen(
                             )
                         }
                     }
-                } else if (current.members.isEmpty()) {
-                    Text("Link a traveller as a friend in your Profile circle to invite them.", fontSize = 12.sp, color = JaauKyaColors.Muted)
                 }
             }
         }
@@ -179,18 +332,20 @@ internal fun TripChatScreen(
         if (notice.isNotBlank()) Text(notice, fontSize = 12.sp, color = JaauKyaColors.CoralDeep, fontWeight = FontWeight.SemiBold)
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
-            verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             items(current?.messages.orEmpty().asReversed(), key = { it.id }) { message ->
                 val assistant = message.topic == "Assistant"
-                val title = if (assistant) "SafarSaathi" else "${message.author} · ${message.topic}"
+                val title = if (assistant) "SafarSaathi" else message.author
                 MessageCard(
                     label = title,
-                    body = message.text,
+                    message = message,
                     assistant = assistant,
-                    toolPayload = message.toolPayload,
                     userSub = userSub,
+                    aws = aws,
                     onVote = { optionId ->
                         scope.launch {
                             aws.voteTripPoll(trip.id, message.id, optionId)
@@ -200,6 +355,17 @@ internal fun TripChatScreen(
                                     }
                                 }
                                 .onFailure { notice = it.message ?: "Couldn’t record vote." }
+                        }
+                    },
+                    onReact = { reaction ->
+                        scope.launch {
+                            aws.reactTripMessage(trip.id, message.id, reaction)
+                                .onSuccess { updated ->
+                                    room?.let { r ->
+                                        room = r.copy(messages = r.messages.map { if (it.id == updated.id) updated else it })
+                                    }
+                                }
+                                .onFailure { notice = it.message ?: "Couldn’t update reaction." }
                         }
                     },
                     onApplyTool = if (onApplyPlan != null) { payload ->
@@ -225,74 +391,91 @@ internal fun TripChatScreen(
             }
         }
 
-        // Inline Planning Tools Drawer (no popup dialogs!)
-        if (activeTool.isNotBlank()) {
+        // + Tool Launcher Grid (ONLY visible when + is tapped)
+        if (activeTool == "menu") {
+            Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 20.dp, padding = 10.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    ToolShortcut(Icons.Rounded.Poll, "Poll") { activeTool = "poll" }
+                    ToolShortcut(Icons.Rounded.Hotel, "Stay") { activeTool = "stay" }
+                    ToolShortcut(Icons.Rounded.AltRoute, "Route") { activeTool = "route" }
+                    ToolShortcut(Icons.Rounded.CurrencyRupee, "Expense") { activeTool = "expense" }
+                    ToolShortcut(Icons.Rounded.LocationOn, "Map") { activeTool = "map" }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkFilterPill("Photo", false, {
+                        activeTool = ""
+                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    })
+                    DarkFilterPill("Video", false, {
+                        activeTool = ""
+                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    })
+                    if (current?.owner == true) {
+                        DarkFilterPill(if (showAccessInline) "Hide access" else "Members", showAccessInline, {
+                            showAccessInline = !showAccessInline; activeTool = ""
+                        })
+                    }
+                }
+            }
+        }
+
+        // Active Tool Composer Form
+        if (activeTool.isNotBlank() && activeTool != "menu") {
             Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 20.dp, padding = 12.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         when (activeTool) {
-                            "poll" -> "Create group poll"
-                            "stay" -> "Propose a stay"
-                            else -> "Propose a route"
+                            "poll" -> "Create poll"
+                            "stay" -> "Propose stay"
+                            "route" -> "Propose route"
+                            "expense" -> "Split expense"
+                            else -> "Share map location"
                         },
                         fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = JaauKyaColors.Charcoal, modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { activeTool = "" }, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = ::resetTool, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close tool", tint = JaauKyaColors.Muted)
                     }
                 }
-                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
-                    value = toolTitle,
-                    onValueChange = { toolTitle = it.take(120) },
+                    value = toolTitle, onValueChange = { toolTitle = it.take(120) },
                     label = {
                         Text(
                             when (activeTool) {
-                                "poll" -> "Poll question (e.g. Which hotel?)"
+                                "poll" -> "Poll question"
                                 "stay" -> "Hotel or homestay name"
-                                else -> "Bus / train / route name"
+                                "route" -> "Bus / train / route name"
+                                "expense" -> "Expense label"
+                                else -> "Location label"
                             },
                         )
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
-                if (activeTool == "poll") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = pollOpt1,
-                            onValueChange = { pollOpt1 = it.take(60) },
-                            label = { Text("Option 1") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = pollOpt2,
-                            onValueChange = { pollOpt2 = it.take(60) },
-                            label = { Text("Option 2") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                        )
+                when (activeTool) {
+                    "poll" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(pollOpt1, { pollOpt1 = it.take(60) }, label = { Text("Option 1") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(pollOpt2, { pollOpt2 = it.take(60) }, label = { Text("Option 2") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     }
-                } else {
-                    OutlinedTextField(
-                        value = toolDetail,
-                        onValueChange = { toolDetail = it.take(240) },
-                        label = { Text("Short note (timing, quote, or why it fits)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    "expense" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(toolAmount, { toolAmount = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, label = { Text("Total ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(toolTravelers, { toolTravelers = it.filter(Char::isDigit).take(2) }, label = { Text("People") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    }
+                    "map", "stay" -> OutlinedTextField(toolUrl, { toolUrl = it.take(260) }, label = { Text(if (activeTool == "map") "https://maps.google.com/…" else "Optional map URL (https://…)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                }
+                if (activeTool != "poll") {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(toolDetail, { toolDetail = it.take(240) }, label = { Text("Short note (optional)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                }
+                if (activeTool == "stay" || activeTool == "route") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Mark as Plan B backup", fontSize = 12.sp, color = JaauKyaColors.Charcoal, modifier = Modifier.weight(1f))
                         Switch(checked = toolIsBackup, onCheckedChange = { toolIsBackup = it })
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 CoralPillButton(
                     text = "Post to group",
                     onClick = {
@@ -313,89 +496,187 @@ internal fun TripChatScreen(
                                 type = "stay_proposal",
                                 role = if (toolIsBackup) "backup" else "primary",
                                 name = title,
-                                city = "",
+                                mapUrl = toolUrl.trim().takeIf { it.startsWith("https://") },
                                 notes = toolDetail.trim(),
                             )
-                            else -> ChatToolPayload(
+                            "route" -> ChatToolPayload(
                                 type = "route_proposal",
                                 role = if (toolIsBackup) "backup" else "primary",
                                 mode = "Bus",
                                 summary = title,
-                                departure = "",
                                 notes = toolDetail.trim(),
                             )
+                            "expense" -> {
+                                val totalRupees = toolAmount.toDoubleOrNull() ?: return@CoralPillButton
+                                val people = (toolTravelers.toIntOrNull() ?: 1).coerceIn(1, 50)
+                                ChatToolPayload(
+                                    type = "expense_split",
+                                    title = title,
+                                    totalPaise = (totalRupees * 100).toLong(),
+                                    travelers = people,
+                                    notes = toolDetail.trim(),
+                                )
+                            }
+                            else -> {
+                                val url = toolUrl.trim()
+                                if (!url.startsWith("https://")) {
+                                    notice = "Enter a valid https:// map link."
+                                    return@CoralPillButton
+                                }
+                                ChatToolPayload(
+                                    type = "map_location",
+                                    label = title,
+                                    mapUrl = url,
+                                    notes = toolDetail.trim(),
+                                )
+                            }
                         }
-                        send(payload, title)
-                        toolTitle = ""; toolDetail = ""; pollOpt1 = ""; pollOpt2 = ""; toolIsBackup = false; activeTool = ""
+                        send(toolPayload = payload, customText = title)
+                        resetTool()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
 
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DarkFilterPill("+ Poll", activeTool == "poll", { activeTool = if (activeTool == "poll") "" else "poll" })
-            DarkFilterPill("+ Stay", activeTool == "stay", { activeTool = if (activeTool == "stay") "" else "stay" })
-            DarkFilterPill("+ Route", activeTool == "route", { activeTool = if (activeTool == "route") "" else "route" })
-            DarkFilterPill("@SafarSaathi", mentionsGuide, {
-                activeTool = ""
-                if (!mentionsGuide) draft = "@SafarSaathi $draft".take(600)
-            })
-            planningTopics.forEach { label ->
-                DarkFilterPill(label, topic == label && activeTool.isBlank(), { if (!busy) { topic = label; activeTool = "" } })
-            }
-        }
-        OutlinedTextField(
-            value = draft, onValueChange = { draft = it.take(600) },
-            label = { Text("Message group (mention @SafarSaathi)") },
-            enabled = !busy && current != null, maxLines = 3, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+        // Dynamic #Tag autocomplete (ONLY visible while typing #...)
+        TagAutocompleteStrip(
+            draft = draft,
+            existingTags = existingTags,
+            onPickTag = { draft = it.take(600) },
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            if (current?.owner == true) {
-                TextButton(onClick = { showAccessInline = !showAccessInline }, enabled = !busy) {
-                    Text(if (showAccessInline) "Hide access" else "Trip access")
-                }
-            } else {
-                TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Refresh") }
-            }
-            CoralPillButton(
-                text = if (mentionsGuide) "Ask @SafarSaathi" else "Send",
+
+        // Composer Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CircleIconButton(
+                icon = if (activeTool.isNotBlank()) Icons.Rounded.Close else Icons.Rounded.Add,
+                contentDescription = "Open planning tools",
+                containerColor = if (activeTool.isNotBlank()) JaauKyaColors.Charcoal else JaauKyaColors.SurfaceWhite,
+                iconTint = if (activeTool.isNotBlank()) Color.White else JaauKyaColors.Charcoal,
+                onClick = { activeTool = if (activeTool.isNotBlank()) "" else "menu" },
+            )
+            CircleIconButton(
+                icon = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = if (isRecording) "Stop and send voice note" else "Record voice note",
+                containerColor = if (isRecording) JaauKyaColors.StatusRed else JaauKyaColors.CoralSoft,
+                iconTint = if (isRecording) Color.White else JaauKyaColors.CoralDeep,
+                onClick = {
+                    if (isRecording) stopAndSendRecording()
+                    else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startRecording()
+                    } else {
+                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+            )
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(600) },
+                placeholder = { Text(if (isRecording) "Recording…" else "Message · #tag · @SafarSaathi") },
+                enabled = !busy && !isRecording && current != null,
+                singleLine = false,
+                maxLines = 3,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.weight(1f),
+            )
+            CircleIconButton(
+                icon = Icons.AutoMirrored.Rounded.Send,
+                contentDescription = if (mentionsGuide) "Ask SafarSaathi" else "Send",
+                containerColor = JaauKyaColors.Coral,
+                iconTint = Color.White,
                 onClick = { send() },
             )
         }
+
+        // Small rotating tip below the chatbox
+        Text(
+            text = tip,
+            fontSize = 11.sp,
+            color = JaauKyaColors.Muted,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun ToolShortcut(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(icon, contentDescription = label, tint = JaauKyaColors.Coral, modifier = Modifier.size(20.dp))
+        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
     }
 }
 
 @Composable
 private fun MessageCard(
     label: String,
-    body: String,
+    message: TripChatMessage,
     assistant: Boolean,
-    toolPayload: ChatToolPayload? = null,
-    userSub: String = "",
-    onVote: ((String) -> Unit)? = null,
+    userSub: String,
+    aws: AwsGatewayClient,
+    onVote: (String) -> Unit,
+    onReact: (String) -> Unit,
     onApplyTool: ((ChatToolPayload) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val toolPayload = message.toolPayload
+    val tags = remember(message.tags, message.text) {
+        message.tags.ifEmpty { extractChatTags(message.text) }
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (assistant) JaauKyaColors.PastelCream else JaauKyaColors.SurfaceWhite,
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = JaauKyaColors.CoralDeep)
             if (toolPayload == null) {
-                Text(body, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                if (message.text.isNotBlank()) {
+                    Text(message.text, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                }
+                EmbeddedLinksPreview(message.text)
             } else {
                 val badge = when (toolPayload.type) {
                     "poll" -> "Group Poll"
                     "stay_proposal" -> if (toolPayload.isBackup) "Plan B Stay" else "Stay Proposal"
                     "route_proposal" -> if (toolPayload.isBackup) "Backup Route" else "Route Proposal"
+                    "expense_split" -> "Expense Split"
+                    "map_location" -> "Map Location"
                     "check_assign" -> "Checklist Task"
                     else -> "Spot Suggestion"
                 }
                 StatusPill(badge, JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
-                Text(toolPayload.displayTitle, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = JaauKyaColors.Charcoal)
+                val titleText = if (toolPayload.type == "expense_split" && toolPayload.totalPaise != null && (toolPayload.travelers ?: 0) > 0) {
+                    val total = toolPayload.totalPaise / 100.0
+                    val count = toolPayload.travelers ?: 1
+                    "${toolPayload.displayTitle} · ₹${total.toInt()} ÷ $count = ₹${(total / count).toInt()} each"
+                } else {
+                    toolPayload.displayTitle
+                }
+                Text(titleText, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = JaauKyaColors.Charcoal)
                 toolPayload.notes?.takeIf { it.isNotBlank() }?.let { note ->
                     Text(note, fontSize = 13.sp, color = JaauKyaColors.Muted)
+                }
+                if (toolPayload.type == "map_location" && !toolPayload.mapUrl.isNullOrBlank()) {
+                    CoralPillButton(
+                        text = "Open map",
+                        leadingIcon = Icons.Rounded.LocationOn,
+                        soft = true,
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(toolPayload.mapUrl)))
+                            }
+                        },
+                    )
                 }
                 if (toolPayload.type == "poll" && toolPayload.options.isNotEmpty()) {
                     val totalVotes = toolPayload.options.sumOf { it.votes.size }.coerceAtLeast(1)
@@ -406,7 +687,7 @@ private fun MessageCard(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (voted) JaauKyaColors.CoralSoft else JaauKyaColors.Canvas)
-                                .clickable { onVote?.invoke(opt.id) }
+                                .clickable { onVote(opt.id) }
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -427,6 +708,17 @@ private fun MessageCard(
                     )
                 }
             }
+            val mediaId = message.mediaId
+            val mediaType = message.mediaType
+            if (mediaId != null && mediaType != null) {
+                SocialMessageAttachment(aws, mediaId, mediaType)
+            }
+            MessageTagsRow(tags)
+            MessageReactionsBar(
+                reactions = message.reactions,
+                selfSub = userSub,
+                onReact = onReact,
+            )
         }
     }
 }

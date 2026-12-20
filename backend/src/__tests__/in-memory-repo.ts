@@ -592,6 +592,32 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return structuredClone(clean);
   }
 
+  async toggleMessageReaction(
+    tripId: string,
+    messageId: string,
+    reaction: "up" | "down" | "heart" | "celebrate",
+    userSub: string
+  ): Promise<TripMessage | null> {
+    const key = `${tripId}#${messageId}`;
+    const msg = this.chatMessages.get(key);
+    if (!msg) return null;
+    const reactions: Record<string, string[]> = {};
+    for (const [k, users] of Object.entries(msg.reactions ?? {})) reactions[k] = [...users];
+    const current = reactions[reaction] ?? [];
+    if (current.includes(userSub)) {
+      reactions[reaction] = current.filter((u) => u !== userSub);
+    } else {
+      if (reaction === "up" && reactions.down) reactions.down = reactions.down.filter((u) => u !== userSub);
+      if (reaction === "down" && reactions.up) reactions.up = reactions.up.filter((u) => u !== userSub);
+      reactions[reaction] = [...current, userSub];
+    }
+    for (const k of Object.keys(reactions)) if (!reactions[k].length) delete reactions[k];
+    const updated: TripMessage & { tripId: string } = { ...msg, tripId, reactions };
+    this.chatMessages.set(key, updated);
+    const { tripId: _t, ...clean } = updated;
+    return structuredClone(clean);
+  }
+
   async getConversationTurns(tripId: string, userSub: string): Promise<ConversationTurn[]> {
     return structuredClone(this.conversations.get(`${tripId}#${userSub}`) ?? []);
   }

@@ -28,8 +28,10 @@ internal data class SocialMessage(
     val authorSub: String,
     val authorName: String,
     val createdAt: String,
+    val tags: List<String> = emptyList(),
     val mediaId: String? = null,
     val mediaType: String? = null,
+    val reactions: Map<String, List<String>> = emptyMap(),
 )
 
 @Serializable
@@ -53,9 +55,12 @@ internal data class NewRoom(
 internal data class SocialAction(
     val action: String,
     val text: String? = null,
+    val tags: List<String>? = null,
     val mediaId: String? = null,
     val mediaType: String? = null,
     val sub: String? = null,
+    val messageId: String? = null,
+    val reaction: String? = null,
 )
 
 @Serializable
@@ -66,3 +71,6 @@ internal data class CreatedRoom(val room: SocialRoom)
 
 @Serializable
 internal data class SocialHistory(val messages: List<SocialMessage>)
+
+@Serializable
+internal data class SocialActionResponse(val ok: Boolean = true, val message: SocialMessage? = null)

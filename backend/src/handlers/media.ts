@@ -85,7 +85,7 @@ export function createMediaHandler(
           mediaId: presigned.mediaId,
           scope: body.scope,
           ownerSub: auth.sub,
-          maxBytes: body.scope === "social" ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES,
+          maxBytes: body.scope === "social" || body.scope === "trip" ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES,
         });
         return jsonResponse(200, presigned);
       }

@@ -7,12 +7,14 @@ import {
   answerTask,
   calculateCost,
   ChatToolPayloadSchema,
+  extractChatTags,
   matchConcernLocally,
   chooseOption,
   computeDiff,
   evaluateTimingShortfall,
   formatNow,
   getRegionByCode,
+  ReactMessageRequestSchema,
   TripSchema,
   withPlan,
   activePlan,
@@ -155,6 +157,19 @@ export function createTripsHandler(
         return jsonResponse(200, { message: updated });
       }
 
+      if (path.endsWith("/react") && method === "POST") {
+        const messageId = event.pathParameters?.messageId;
+        if (!messageId || !repo.toggleMessageReaction) {
+          throw new HttpError(400, "INVALID_REACTION", "Reactions are unavailable.");
+        }
+        const reactBody = parseJsonBody(event, ReactMessageRequestSchema);
+        const updated = await repo.toggleMessageReaction(tripId, messageId, reactBody.reaction, auth.sub);
+        if (!updated) {
+          throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        }
+        return jsonResponse(200, { message: updated });
+      }
+
       if (path.endsWith("/messages")) {
         if (!repo.recentMessages || !repo.postMessage) throw new HttpError(503, "UNAVAILABLE", "Chat unavailable.");
         if (method === "GET") {
@@ -168,24 +183,51 @@ export function createTripsHandler(
         }
         if (method !== "POST") throw new HttpError(405, "METHOD", "Unsupported action.");
         const body = parseJsonBody(event, z.object({
-          topic: z.enum(["Chat", "Place", "Dates", "Budget", "Stay", "Travel", "Food", "Booking", "SafarSaathi"]),
-          text: z.string().trim().min(1).max(600),
+          topic: z.string().trim().min(1).max(32).default("Chat"),
+          text: z.string().trim().max(600).default(""),
+          tags: z.array(z.string().trim().min(1).max(24)).max(8).optional(),
           toolPayload: ChatToolPayloadSchema.optional(),
-        }).strict());
-        let moderationStatus: "active" | "pending" = "active";
-        try {
-          await enforceUserQuota(repo, auth.sub, "moderation");
-          const decision = await moderation.moderateContent({ text: body.text, context: "comment" });
-          assertModerationApproved(decision);
-          if (decision.status === "PENDING") moderationStatus = "pending";
-        } catch (error) {
-          if (error instanceof HttpError) throw error;
-          moderationStatus = "pending";
-          logStructured("WARN", "chat_saved_pending_moderation");
+          mediaId: z.string().min(1).max(120).optional(),
+          mediaType: z.enum(["image", "video", "audio"]).optional(),
+        }).strict().superRefine((msg, ctx) => {
+          if (!msg.text && !msg.mediaId && !msg.toolPayload) {
+            ctx.addIssue({ code: "custom", path: ["text"], message: "A message needs text, a card, or an attachment." });
+          }
+          if (msg.mediaId && !msg.mediaType) {
+            ctx.addIssue({ code: "custom", path: ["mediaType"], message: "Attachment type is required." });
+          }
+        }));
+        if (body.mediaId) {
+          const attachment = await (repo as { getMediaRecord?: (id: string) => Promise<{ scope: string; targetId: string; ownerSub: string; contentType: string } | null> }).getMediaRecord?.(body.mediaId);
+          const mediaTypeMatches = attachment?.contentType.startsWith(`${body.mediaType}/`);
+          if (!attachment || attachment.scope !== "trip" || attachment.targetId !== tripId ||
+            attachment.ownerSub !== auth.sub || !mediaTypeMatches) {
+            throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Attachment isn't available for this trip.");
+          }
         }
-        const message = { ...body, id: crypto.randomUUID(), sentAt: new Date().toISOString(),
+        const extractedTags = [...new Set([...(body.tags ?? []), ...extractChatTags(body.text)])].slice(0, 8);
+        let moderationStatus: "active" | "pending" = "active";
+        if (body.text) {
+          try {
+            await enforceUserQuota(repo, auth.sub, "moderation");
+            const decision = await moderation.moderateContent({ text: body.text, context: "comment" });
+            assertModerationApproved(decision);
+            if (decision.status === "PENDING") moderationStatus = "pending";
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            moderationStatus = "pending";
+            logStructured("WARN", "chat_saved_pending_moderation");
+          }
+        }
+        const message = {
+          ...body,
+          text: body.text,
+          tags: extractedTags.length ? extractedTags : undefined,
+          id: crypto.randomUUID(),
+          sentAt: new Date().toISOString(),
           author: /@|^safarsaathi$/i.test(auth.name.trim()) ? "Trip member" : auth.name || "Trip member",
-          moderationStatus };
+          moderationStatus,
+        };
         const mentionsGuide = /@safarsaathi\b/i.test(body.text);
         if (body.topic === "SafarSaathi" || mentionsGuide) {
           if (moderationStatus === "pending") {

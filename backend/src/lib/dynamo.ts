@@ -14,11 +14,13 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
+  applyReactionToggle,
   getRegionByCode,
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
   type AdminAuditEntry,
   type AllowedMediaMime,
+  type ChatReactionKey,
   type ChatToolPayload,
   type CircleConnection,
   type CommunityComment,
@@ -101,6 +103,10 @@ export interface TripMessage {
   sentAt: string;
   moderationStatus?: "active" | "pending" | "hidden" | "removed";
   toolPayload?: ChatToolPayload;
+  tags?: string[];
+  mediaId?: string;
+  mediaType?: "image" | "video" | "audio";
+  reactions?: Record<string, string[]>;
 }
 
 export interface TripDeletionState {
@@ -122,6 +128,12 @@ export interface TripRepositoryPort {
     tripId: string,
     messageId: string,
     optionId: string,
+    userSub: string
+  ): Promise<TripMessage | null>;
+  toggleMessageReaction?(
+    tripId: string,
+    messageId: string,
+    reaction: ChatReactionKey,
     userSub: string
   ): Promise<TripMessage | null>;
   getConversationTurns?(tripId: string, userSub: string): Promise<ConversationTurn[]>;
@@ -1983,6 +1995,39 @@ export class DynamoTripRepository implements FullRepositoryPort {
     const updatedMsg: TripMessage = {
       ...msg,
       toolPayload: { ...msg.toolPayload, options: updatedOptions },
+    };
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: { ...row, message: updatedMsg },
+      })
+    );
+    return updatedMsg;
+  }
+
+  async toggleMessageReaction(
+    tripId: string,
+    messageId: string,
+    reaction: ChatReactionKey,
+    userSub: string
+  ): Promise<TripMessage | null> {
+    const PK = "TRIP#" + tripId;
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :trip AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":trip": PK, ":prefix": "CHAT#" },
+        Limit: 100,
+        ScanIndexForward: false,
+        ConsistentRead: true,
+      })
+    );
+    const row = (res.Items ?? []).find((r) => (r.message as TripMessage | undefined)?.id === messageId);
+    if (!row) return null;
+    const msg = row.message as TripMessage;
+    const updatedMsg: TripMessage = {
+      ...msg,
+      reactions: applyReactionToggle(msg.reactions, reaction, userSub),
     };
     await this.doc.send(
       new PutCommand({

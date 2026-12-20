@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { applyReactionToggle, CHAT_REACTION_KEYS, extractChatTags } from "@jaaukya/shared";
 import { z } from "zod";
 import type { AuthContext } from "../lib/auth.js";
 import type { MediaRepositoryPort, ProfileRepositoryPort, TripRepositoryPort } from "../lib/dynamo.js";
@@ -20,6 +21,7 @@ const action = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("message"),
     text: z.string().trim().max(1000).optional(),
+    tags: z.array(z.string().trim().min(1).max(24)).max(8).optional(),
     mediaId: z.string().min(1).max(120).optional(),
     mediaType: z.enum(["image", "video", "audio"]).optional(),
   }).superRefine((message, ctx) => {
@@ -29,6 +31,11 @@ const action = z.discriminatedUnion("action", [
     if (message.mediaId && !message.mediaType) {
       ctx.addIssue({ code: "custom", path: ["mediaType"], message: "Attachment type is required." });
     }
+  }),
+  z.object({
+    action: z.literal("react"),
+    messageId: z.string().min(1).max(120),
+    reaction: z.enum(CHAT_REACTION_KEYS),
   }),
   z.object({ action: z.literal("request") }),
   z.object({ action: z.literal("accept"), sub: z.string().min(1) }),
@@ -145,9 +152,11 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       if (!attachment || attachment.scope !== "social" || attachment.targetId !== id ||
         attachment.ownerSub !== sub || !mediaTypeMatches) throw denied();
     }
+    const extractedTags = [...new Set([...(input.tags ?? []), ...extractChatTags(input.text ?? "")])].slice(0, 8);
     const message = {
       id: randomUUID(),
       text: input.text ?? "",
+      tags: extractedTags.length ? extractedTags : undefined,
       mediaId: input.mediaId,
       mediaType: input.mediaType,
       authorSub: sub,
@@ -155,7 +164,21 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       createdAt: new Date().toISOString(),
     };
     await db.send(new PutCommand({ TableName, Item: { PK: key(id).PK, SK: "MSG#" + message.createdAt + "#" + message.id, message } }));
-    return jsonResponse(201, { ok: true });
+    return jsonResponse(201, { ok: true, message });
+  }
+  if (input.action === "react") {
+    if (!joined) throw denied();
+    const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" }, Limit: 100, ScanIndexForward: false }));
+    const row = (page.Items ?? []).find((item) => item.message?.id === input.messageId);
+    if (!row) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+    const updated = {
+      ...row.message,
+      reactions: applyReactionToggle(row.message.reactions, input.reaction, sub),
+    };
+    await db.send(new PutCommand({ TableName, Item: { ...row, message: updated } }));
+    return jsonResponse(200, { ok: true, message: updated });
   }
   if (!room.tripId) throw denied();
   const previous = room.revision++;

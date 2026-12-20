@@ -59,6 +59,10 @@ data class TripChatMessage(
     val text: String,
     val sentAt: String,
     val toolPayload: ChatToolPayload? = null,
+    val tags: List<String> = emptyList(),
+    val mediaId: String? = null,
+    val mediaType: String? = null,
+    val reactions: Map<String, List<String>> = emptyMap(),
 )
 
 @Serializable
@@ -192,8 +196,14 @@ private data class AdminSingleUserEnvelope(val user: UserProfile)
 private data class PostTripChatPayload(
     val topic: String,
     val text: String,
+    val tags: List<String>? = null,
     val toolPayload: ChatToolPayload? = null,
+    val mediaId: String? = null,
+    val mediaType: String? = null,
 )
+
+@Serializable
+private data class ReactMessagePayload(val reaction: String)
 
 @Serializable
 private data class RegionsEnvelope(val regions: List<IndiaRegion> = emptyList())
@@ -518,9 +528,9 @@ class AwsGatewayClient(
         json.decodeFromString<SocialHistory>(authenticatedRequest("social/${android.net.Uri.encode(id)}")).messages
     }
 
-    internal suspend fun socialAction(id: String, action: SocialAction) = runSafeCall("Couldn’t save this change.") {
-        authenticatedRequest("social/${android.net.Uri.encode(id)}", json.encodeToString(action))
-        Unit
+    internal suspend fun socialAction(id: String, action: SocialAction): Result<SocialMessage?> = runSafeCall("Couldn’t save this change.") {
+        val raw = authenticatedRequest("social/${android.net.Uri.encode(id)}", json.encodeToString(action))
+        runCatching { json.decodeFromString<SocialActionResponse>(raw).message }.getOrNull()
     }
 
     internal suspend fun socialMediaUrl(id: String) = runSafeCall("Couldn’t load this attachment.") {
@@ -540,11 +550,27 @@ class AwsGatewayClient(
         topic: String,
         text: String,
         toolPayload: ChatToolPayload? = null,
+        tags: List<String>? = null,
+        mediaId: String? = null,
+        mediaType: String? = null,
     ): Result<List<TripChatMessage>> =
         runSafeCall("Couldn’t send your message.") {
-            val payload = PostTripChatPayload(topic = topic, text = text.trim(), toolPayload = toolPayload)
+            val payload = PostTripChatPayload(
+                topic = topic,
+                text = text.trim(),
+                tags = tags?.takeIf { it.isNotEmpty() },
+                toolPayload = toolPayload,
+                mediaId = mediaId,
+                mediaType = mediaType,
+            )
             val result = json.decodeFromString<SentChat>(tripRequest("$id/messages", json.encodeToString(payload)))
             listOfNotNull(result.message, result.answer)
+        }
+
+    suspend fun reactTripMessage(tripId: String, messageId: String, reaction: String): Result<TripChatMessage> =
+        runSafeCall("Couldn’t update reaction right now.") {
+            val raw = tripRequest("$tripId/messages/$messageId/react", json.encodeToString(ReactMessagePayload(reaction)))
+            json.decodeFromString<SingleMessageEnvelope>(raw).message
         }
 
     suspend fun voteTripPoll(tripId: String, messageId: String, optionId: String): Result<TripChatMessage> =

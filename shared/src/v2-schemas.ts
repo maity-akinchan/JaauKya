@@ -246,9 +246,9 @@ export const PresignMediaRequestSchema = z.object({
   fileSizeBytes: z.number().int().positive(),
   fileName: z.string().trim().max(160).optional(),
 }).superRefine((request, ctx) => {
-  const isSocial = request.scope === "social";
-  const allowedTypes = isSocial ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
-  const maxBytes = isSocial ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  const allowsRichMedia = request.scope === "social" || request.scope === "trip";
+  const allowedTypes = allowsRichMedia ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  const maxBytes = allowsRichMedia ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
   if (!(allowedTypes as readonly string[]).includes(request.contentType)) {
     ctx.addIssue({ code: "custom", path: ["contentType"], message: "Unsupported media type for this scope." });
   }
@@ -616,6 +616,19 @@ export const ChatToolPayloadSchema = z.discriminatedUnion("type", [
     question: z.string().trim().min(3).max(200),
     item: z.string().trim().max(40).default("Stay"),
     assignee: z.string().trim().max(80).default(""),
+  }),
+  z.object({
+    type: z.literal("expense_split"),
+    title: z.string().trim().min(1).max(120),
+    totalPaise: z.number().int().positive(),
+    travelers: z.number().int().min(1).max(50),
+    notes: z.string().trim().max(240).default(""),
+  }),
+  z.object({
+    type: z.literal("map_location"),
+    label: z.string().trim().min(1).max(120),
+    mapUrl: SafeHttpsUrlSchema,
+    notes: z.string().trim().max(240).default(""),
   }),
 ]);
 export type ChatToolPayload = z.infer<typeof ChatToolPayloadSchema>;

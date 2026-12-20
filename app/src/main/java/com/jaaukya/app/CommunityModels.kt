@@ -470,17 +470,21 @@ data class ChatPollOption(
 
 @Serializable
 data class ChatToolPayload(
-    val type: String, // stay_proposal | route_proposal | spot_drop | poll | check_assign
+    val type: String, // stay_proposal | route_proposal | spot_drop | poll | check_assign | expense_split | map_location
     val role: String? = null, // primary | backup
     val name: String? = null,
+    val title: String? = null,
     val city: String? = null,
     val mode: String? = null,
     val summary: String? = null,
+    val label: String? = null,
     val departure: String? = null,
     val question: String? = null,
     val kind: String? = null,
     val notes: String? = null,
     val amountPaise: Long? = null,
+    val totalPaise: Long? = null,
+    val travelers: Int? = null,
     val mapUrl: String? = null,
     val reviewUrl: String? = null,
     val options: List<ChatPollOption> = emptyList(),
@@ -488,6 +492,8 @@ data class ChatToolPayload(
 ) {
     val displayTitle: String
         get() = question?.takeIf { it.isNotBlank() }
+            ?: title?.takeIf { it.isNotBlank() }
+            ?: label?.takeIf { it.isNotBlank() }
             ?: name?.takeIf { it.isNotBlank() }
             ?: summary?.takeIf { it.isNotBlank() }
             ?: ""
