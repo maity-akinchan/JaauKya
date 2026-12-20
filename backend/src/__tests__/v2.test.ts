@@ -382,17 +382,58 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     const sentCmd = comprehendSend.mock.calls[0][0];
     expect(sentCmd.constructor.name).toBe("DetectPiiEntitiesCommand");
 
-    // 2. Comprehend PII detection blocks
+    // 2. Comprehend PII detection allows generic public ADDRESS landmarks (e.g. "Manu Temple road")
+    // while still blocking sensitive personal identifiers (PHONE, EMAIL, IN_AADHAAR)
     comprehendSend.mockResolvedValueOnce({
-      Entities: [{ Type: "IN_AADHAAR", Score: 0.96, BeginOffset: 0, EndOffset: 14 }],
+      Entities: [{ Type: "ADDRESS", Score: 0.99, BeginOffset: 44, EndOffset: 60 }],
     });
-    const piiBlocked = await moderation.moderateContent({
-      text: "My ID details are stored right here for the booking.",
-      context: "comment",
+    const publicLandmarkAllowed = await moderation.moderateContent({
+      text: "Old Manali morning walks: Early walks along Manu Temple road are peaceful before shops open.",
+      context: "thread",
     });
-    expect(piiBlocked.status).toBe("REJECTED");
-    expect(piiBlocked.reasonCode).toBe("PII_DETECTED");
-    expect(piiBlocked.provider).toBe("comprehend");
+    expect(publicLandmarkAllowed.status).toBe("APPROVED");
+
+    const repoForMod = new InMemoryJaauKyaRepository();
+    const communityModHandler = createCommunityHandler(repoForMod, moderation, new MockMediaStorage());
+    comprehendSend.mockResolvedValueOnce({
+      Entities: [{ Type: "ADDRESS", Score: 0.99, BeginOffset: 44, EndOffset: 60 }],
+    });
+    const allowedThreadRes = (await communityModHandler(
+      mockEvent({
+        method: "POST",
+        path: "/v1/regions/IN-HP/threads",
+        pathParameters: { regionCode: "IN-HP" },
+        body: {
+          regionCode: "IN-HP",
+          title: "Old Manali morning walks",
+          body: "Early walks along Manu Temple road are peaceful before shops open.",
+          postType: "tip",
+        },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(allowedThreadRes.statusCode).toBe(201);
+
+    for (const piiType of ["PHONE", "IN_AADHAAR", "EMAIL"] as const) {
+      comprehendSend.mockResolvedValueOnce({
+        Entities: [{ Type: piiType, Score: 0.96, BeginOffset: 0, EndOffset: 14 }],
+      });
+      const rejectedPiiRes = (await communityModHandler(
+        mockEvent({
+          method: "POST",
+          path: "/v1/regions/IN-HP/threads",
+          pathParameters: { regionCode: "IN-HP" },
+          body: {
+            regionCode: "IN-HP",
+            title: "Contact info",
+            body: "Reach out directly using the attached private detail.",
+            postType: "discussion",
+          },
+        })
+      )) as APIGatewayProxyStructuredResultV2;
+      expect(rejectedPiiRes.statusCode).toBe(422);
+      const errBody = ApiErrorEnvelopeSchema.parse(JSON.parse(rejectedPiiRes.body!));
+      expect(errBody.error.code).toBe("MODERATION_REJECTED");
+    }
 
     // 3. Weather / safety commitment blocked deterministically before AWS calls
     const weatherBlocked = await moderation.moderateContent({

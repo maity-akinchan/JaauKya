@@ -16,7 +16,6 @@ export interface ModerationPort {
 const SENSITIVE_PII_TYPES = new Set([
   "PHONE",
   "EMAIL",
-  "ADDRESS",
   "BANK_ACCOUNT_NUMBER",
   "BANK_ROUTING",
   "CREDIT_DEBIT_NUMBER",
@@ -87,7 +86,7 @@ export class AwsModerationService implements ModerationPort {
             status: "REJECTED",
             reasonCode: "PII_DETECTED",
             consumerMessage:
-              "For privacy, please remove phone numbers, email addresses, home addresses, or personal ID numbers before sharing.",
+              "For privacy, please remove phone numbers, email addresses, or personal ID numbers before sharing.",
             provider: "comprehend",
           };
         }
