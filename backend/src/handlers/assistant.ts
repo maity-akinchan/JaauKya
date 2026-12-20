@@ -17,8 +17,12 @@ import {
   PresignVoiceRequestSchema,
   type Trip,
 } from "@jaaukya/shared";
-import { extractAuth } from "../lib/auth.js";
-import { defaultRepo, type TripRepositoryPort } from "../lib/dynamo.js";
+import { requireActiveAuth } from "../lib/auth.js";
+import {
+  defaultRepo,
+  type ProfileRepositoryPort,
+  type TripRepositoryPort,
+} from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
 
 export interface BedrockClientPort {
@@ -274,13 +278,13 @@ export async function presignTranscribeWebSocketUrl(opts: {
 }
 
 export function createAssistantHandler(
-  repo: TripRepositoryPort = defaultRepo(),
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile">> = defaultRepo(),
   bedrock: BedrockClientPort = new AwsBedrockClient(),
   credentialsProvider?: () => Promise<CredentialsLike>
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = extractAuth(event);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
 

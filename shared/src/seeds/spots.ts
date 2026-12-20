@@ -12,11 +12,12 @@ function curatedSpot(
   summary: string,
   lat: number,
   lng: number,
-  ratingSum: number,
-  ratingCount: number,
-  highlightCount: number,
+  _legacyRatingSum: number,
+  _legacyRatingCount: number,
+  _legacyHighlightCount: number,
   tags: string[]
 ): Spot {
+  // Curated catalog entries start with honest zero user ratings & highlights until real users vote.
   return {
     id,
     regionCode,
@@ -27,16 +28,17 @@ function curatedSpot(
     summary,
     source: "curated",
     coordinates: { lat, lng },
-    averageRating: ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(2)) : 0,
-    ratingCount,
-    ratingSum,
-    highlightCount,
+    averageRating: 0,
+    ratingCount: 0,
+    ratingSum: 0,
+    highlightCount: 0,
     tags,
     mediaIds: [],
     photoUrls: [],
     authorSub: "jaaukya-curated",
     authorName: "Jaau Kya? Curators",
     isCuratedStarter: true,
+    moderationStatus: "active",
     createdAt: SEED_TS,
   };
 }

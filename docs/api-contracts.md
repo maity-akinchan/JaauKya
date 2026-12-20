@@ -24,7 +24,7 @@ Every non-2xx response returns a consistent JSON envelope so mobile and web clie
 |---|---|---|
 | `400` | `INVALID_REGION`, `VALIDATION_ERROR`, `INVALID_MEDIA_TYPE`, `FILE_TOO_LARGE` | `"Selected region was not found."` / `"Please choose a JPG, PNG, or WebP photo under 5 MB."` |
 | `401` | `UNAUTHORIZED` | `"Please sign in to continue."` |
-| `403` | `ACCESS_DENIED`, `TRAVELER_ROLE_REQUIRED`, `MEDIA_OWNERSHIP_MISMATCH` | `"You don't have permission to access this."` |
+| `403` | `ACCESS_DENIED`, `TRAVELER_ROLE_REQUIRED`, `ADMIN_ROLE_REQUIRED`, `ACCOUNT_SUSPENDED`, `MEDIA_OWNERSHIP_MISMATCH` | `"You don't have permission to access this."` / `"Your account has been suspended."` |
 | `404` | `TRIP_NOT_FOUND`, `THREAD_NOT_FOUND`, `MEDIA_NOT_FOUND` | `"We couldn't find what you were looking for."` |
 | `409` | `REVISION_CONFLICT` | `"This trip was updated elsewhere. Refresh to see the latest changes."` |
 | `422` | `MODERATION_REJECTED` | `"This post couldn't be shared because it goes against our community guidelines."` |
@@ -35,10 +35,12 @@ Every non-2xx response returns a consistent JSON envelope so mobile and web clie
 ## 2. Cognito Sign-Up & Role Group-Sync Semantics
 
 1. **Client Sign-Up**: Android (`AwsClient.kt`) and Web (`auth.ts`) support Cognito `SignUp`, `ConfirmSignUp`, `ResendConfirmationCode`, and `InitiateAuth` (`USER_PASSWORD_AUTH` / `USER_SRP_AUTH`).
-2. **Immediate Role Sync**: After first sign-in or whenever a user updates their role (`"traveler"` | `"parent"`) via `PUT /v1/profile`, `ProfileFn`:
-   - Persists `USER#<subId> / PROFILE` in DynamoDB (`JaauKyaTable`).
-   - Synchronizes the user's Cognito User Pool group membership (`AdminAddUserToGroup` for target role, `AdminRemoveUserFromGroup` for opposite role).
-3. **Zero Token-Refresh Lockout**: `TripsFn`, `FamilyFn`, `SpotsFn`, and `CommunityFn` call `resolveEffectiveRoles(auth, repo)`, honoring DynamoDB `PROFILE.role` immediately alongside JWT `cognito:groups`.
+2. **Strict Role & Account-Status Enforcement**:
+   - After sign-in, users may self-select only `"traveler"` or `"parent"` via `PUT /v1/profile` (`SelfAssignableRoleSchema`). Attempting to pass `"admin"` is rejected (`400 VALIDATION_ERROR`).
+   - `admin` access is derived **exclusively** from the verified Cognito JWT `cognito:groups` claim (`groupName: "admin"`, precedence `0`).
+   - Every handler runs `requireActiveAuth(event, repo)` and rejects suspended accounts (`accountStatus === "suspended"`) with `403 ACCOUNT_SUSPENDED`.
+   - Zero guest mode or offline fallback: if the backend API is unconfigured/unreachable or no valid JWT exists, Web and Android clients fail closed.
+3. **Zero Token-Refresh Lockout**: `TripsFn`, `FamilyFn`, `SpotsFn`, and `CommunityFn` call `resolveEffectiveRoles(auth, repo)`, honoring DynamoDB `PROFILE.role` (`traveler`/`parent`) immediately alongside JWT `cognito:groups`.
 
 ---
 
@@ -49,7 +51,7 @@ Every non-2xx response returns a consistent JSON envelope so mobile and web clie
 |---|---|---|:---:|:---:|---|
 | `/v1/trips` | `GET`, `POST` | `TripsFn` | ✅ | ❌ | Effective `traveler` role (`cognito:groups` or `PROFILE.role`) |
 | `/v1/trips/{tripId}` | `GET`, `PUT`, `DELETE` | `TripsFn` | ✅ | ❌ | `MEMBER#<subId>` grant (`DELETE` requires `OWNER`) |
-| `/v1/trips/{tripId}/members` | `POST` | `TripsFn` | ✅ | ❌ | Existing `MEMBER#<subId>` grant |
+| `/v1/trips/{tripId}/members` | `POST` | `TripsFn` | ✅ | ❌ | `OWNER` grant only (collaborators cannot invite members) |
 | `/v1/trips/{tripId}/options/compare` | `POST` | `TripsFn` | ✅ | ❌ | Existing `MEMBER#<subId>` grant |
 | `/v1/trips/{tripId}/tasks/{taskId}/answers` | `POST` | `TripsFn` | ✅ | ❌ | `MEMBER#<subId>` + optimistic `expectedRevision` |
 | `/v1/family/trips` | `GET` | `FamilyFn` | ✅ | ✅ | Non-revoked `PARENT#` proposals granted to caller's `sub` |
@@ -72,10 +74,23 @@ Every non-2xx response returns a consistent JSON envelope so mobile and web clie
 | `/v1/spots/{spotId}/highlight` | `POST` | `SpotsFn` | Any valid JWT | Toggle user highlight on spot |
 | `/v1/regions/{regionCode}/threads` | `GET`, `POST` | `CommunityFn` | Any valid JWT | List starter + user threads with hydrated `photoUrls`; `POST` creates AI-moderated thread |
 | `/v1/threads/{threadId}/comments` | `GET`, `POST` | `CommunityFn` | Any valid JWT | List/post AI-moderated comments on starter or user thread |
-| `/v1/media/presign` | `POST` | `MediaFn` | Any valid JWT | Issue S3 presigned `PUT` URL (max 5 MiB) + 15m `previewUrl`; persists `MEDIA#<mediaId>` |
-| `/v1/media/{mediaId}` | `GET` | `MediaFn` | Any valid JWT | Re-sign fresh 15m `GET` URL (or `302` redirect with `?redirect=true`) |
-| `/v1/search/places` | `POST` | `SearchEventsFn` | Any valid JWT | Hybrid place search (seeds + DynamoDB + GeoPlaces v2 + web search + Bedrock overview) |
-| `/v1/events` | `GET` | `SearchEventsFn` | Any valid JWT | Upcoming events (`?regionCode=IN-HP&query=...`) combining web search + Bedrock + seeded calendar |
+| `/v1/reports` | `POST` | `CommunityFn` | Active JWT | Submit a user report against a spot, thread, or comment into the Admin Moderation Queue |
+| `/v1/media/presign` | `POST` | `MediaFn` | Active JWT | Issue S3 presigned `PUT` URL (max 5 MiB) + 15m `previewUrl`; persists `MEDIA#<mediaId>` |
+| `/v1/media/{mediaId}` | `GET` | `MediaFn` | Scoped JWT | Enforces IDOR isolation (`profile`: owner/admin only; `trip`: owner/member/active parent grant/admin) |
+| `/v1/search/places` | `POST` | `SearchEventsFn` | Active JWT | Hybrid place search (seeds + DynamoDB + GeoPlaces v2 + web search + Bedrock overview) |
+| `/v1/events` | `GET` | `SearchEventsFn` | Active JWT | Upcoming events (`?regionCode=IN-HP&query=...`) combining web search + Bedrock + seeded calendar |
+
+### 3.3 Admin Control Portal Routes (`AdminFn` — Verified Cognito `admin` Group Only)
+| Endpoint | Method | Role | Purpose |
+|---|---|---|---|
+| `/v1/admin/overview` | `GET` | `admin` | Live platform metrics (active/suspended users, trips, spots, threads, open reports) + recent immutable audit log |
+| `/v1/admin/users` | `GET` | `admin` | List all user profiles (`?search=&status=&role=`) |
+| `/v1/admin/users/{userSub}` | `PUT` | `admin` | Update user `role` (`traveler`\|`parent`\|`admin`) or `accountStatus` (`active`\|`suspended`); blocks self-lockout, syncs Cognito groups + `AdminEnableUser`/`AdminDisableUser`, writes audit entry |
+| `/v1/admin/moderation` | `GET` | `admin` | Fetch open/resolved content reports (`?status=`) plus persisted spots and threads with moderation status |
+| `/v1/admin/moderation/reports/{reportId}/resolve` | `POST` | `admin` | Resolve report (`approve`, `hide`, `remove`, `dismiss`), apply target visibility update, write audit entry |
+| `/v1/admin/content/{targetType}/{targetId}/moderate` | `POST` | `admin` | Directly set spot or thread `moderationStatus` (`active`, `flagged`, `hidden`, `removed`) + write audit entry |
+| `/v1/admin/spots` | `POST` | `admin` | Publish an official curated spot (initializes honestly at `0` ratings & `0` highlights) + write audit entry |
+| `/v1/admin/audit` | `GET` | `admin` | Read immutable chronological admin audit trail (`ADMIN#AUDIT`) |
 
 ---
 

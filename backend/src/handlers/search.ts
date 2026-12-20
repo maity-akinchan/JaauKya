@@ -11,11 +11,12 @@ import {
   type UpcomingEvent,
   type UpcomingEventsResponse,
 } from "@jaaukya/shared";
-import { extractAuth } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
   type CommunityRepositoryPort,
   type MediaRepositoryPort,
+  type ProfileRepositoryPort,
 } from "../lib/dynamo.js";
 import { assertValidRegionCode, handleHttp, HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
 import { AwsAiSynthesisService, type AiSynthesisPort } from "../services/ai-synthesis.js";
@@ -28,7 +29,9 @@ import {
 } from "../services/media.js";
 import { ConfigurableWebSearchService, type WebSearchPort } from "../services/web-search.js";
 
-export type SearchHandlerRepo = CommunityRepositoryPort & MediaRepositoryPort;
+export type SearchHandlerRepo = CommunityRepositoryPort &
+  MediaRepositoryPort &
+  Partial<Pick<ProfileRepositoryPort, "getProfile">>;
 
 function matchesQueryTokens(haystack: string, query: string): boolean {
   const tokens = query
@@ -76,7 +79,7 @@ export function createSearchHandler(
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = extractAuth(event);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
 
@@ -132,8 +135,12 @@ export function createSearchHandler(
           }
         }
 
-        const rawSpots = [...spotMap.values()].slice(0, 20);
-        const rawThreads = [...threadMap.values()].slice(0, 12);
+        const rawSpots = [...spotMap.values()]
+          .filter((s) => auth.isAdmin || (s.moderationStatus ?? "active") === "active")
+          .slice(0, 20);
+        const rawThreads = [...threadMap.values()]
+          .filter((t) => auth.isAdmin || (t.moderationStatus ?? "active") === "active")
+          .slice(0, 12);
 
         const highlightedIds = await repo.listUserHighlightedSpotIds(
           auth.sub,

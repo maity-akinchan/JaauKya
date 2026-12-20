@@ -6,16 +6,20 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  ScanCommand,
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
   SEEDED_COMMUNITY_THREADS,
   SEEDED_SPOTS,
+  type AdminAuditEntry,
   type AllowedImageMime,
   type CircleConnection,
   type CommunityComment,
   type CommunityThread,
+  type ContentReport,
+  type ContentStatus,
   type Feedback,
   type MediaScope,
   type Spot,
@@ -139,10 +143,26 @@ export interface MediaRepositoryPort {
   getMediaRecord(mediaId: string): Promise<StoredMediaRecord | null>;
 }
 
+export interface AdminRepositoryPort {
+  listAllProfiles(): Promise<UserProfile[]>;
+  listAllTrips(): Promise<Trip[]>;
+  listAllSpots(): Promise<Spot[]>;
+  listAllThreads(): Promise<CommunityThread[]>;
+  updateSpotModerationStatus(spotId: string, status: ContentStatus): Promise<Spot | null>;
+  updateThreadModerationStatus(threadId: string, status: ContentStatus): Promise<CommunityThread | null>;
+  putContentReport(report: ContentReport): Promise<ContentReport>;
+  getContentReport(reportId: string): Promise<ContentReport | null>;
+  listContentReports(): Promise<ContentReport[]>;
+  updateContentReport(report: ContentReport): Promise<ContentReport>;
+  putAdminAudit(entry: AdminAuditEntry): Promise<AdminAuditEntry>;
+  listAdminAudits(limit?: number): Promise<AdminAuditEntry[]>;
+}
+
 export type FullRepositoryPort = TripRepositoryPort &
   ProfileRepositoryPort &
   CommunityRepositoryPort &
-  MediaRepositoryPort;
+  MediaRepositoryPort &
+  AdminRepositoryPort;
 
 const padVersion = (n: number) => String(n).padStart(5, "0");
 
@@ -1107,6 +1127,160 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return (res.Item?.record as StoredMediaRecord | undefined) ?? null;
+  }
+
+  // ---- Admin Control Portal, Reports & Immutable Audit Trail ----
+
+  private async scanByEntityType<T>(entityType: string, mapper: (item: Record<string, unknown>) => T | undefined): Promise<T[]> {
+    const results: T[] = [];
+    let lastKey: Record<string, unknown> | undefined;
+    let pages = 0;
+    do {
+      const res = await this.doc.send(
+        new ScanCommand({
+          TableName: this.tableName,
+          FilterExpression: "entityType = :et",
+          ExpressionAttributeValues: { ":et": entityType },
+          ExclusiveStartKey: lastKey,
+          Limit: 200,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        const mapped = mapper(item as Record<string, unknown>);
+        if (mapped !== undefined) results.push(mapped);
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+      pages++;
+    } while (lastKey && pages < 10);
+    return results;
+  }
+
+  async listAllProfiles(): Promise<UserProfile[]> {
+    return this.scanByEntityType("PROFILE", (item) => item.profile as UserProfile | undefined);
+  }
+
+  async listAllTrips(): Promise<Trip[]> {
+    return this.scanByEntityType("TRIP", (item) => item.data as Trip | undefined);
+  }
+
+  async listAllSpots(): Promise<Spot[]> {
+    return this.scanByEntityType("SPOT", (item) => item.spot as Spot | undefined);
+  }
+
+  async listAllThreads(): Promise<CommunityThread[]> {
+    return this.scanByEntityType("THREAD", (item) => item.thread as CommunityThread | undefined);
+  }
+
+  async updateSpotModerationStatus(spotId: string, status: ContentStatus): Promise<Spot | null> {
+    let spot = await this.getSpot(spotId);
+    if (!spot) {
+      const seeded = findSeededSpot(spotId);
+      if (!seeded) return null;
+      spot = await this.materializeSpot(seeded);
+    }
+    const updated: Spot = { ...spot, moderationStatus: status };
+    await this.putSpot(updated);
+    return updated;
+  }
+
+  async updateThreadModerationStatus(
+    threadId: string,
+    status: ContentStatus
+  ): Promise<CommunityThread | null> {
+    let thread = await this.getThread(threadId);
+    if (!thread) {
+      const seeded = findSeededThread(threadId);
+      if (!seeded) return null;
+      thread = await this.materializeThread(seeded);
+    }
+    const updated: CommunityThread = { ...thread, moderationStatus: status };
+    await this.putThread(updated);
+    return updated;
+  }
+
+  async putContentReport(report: ContentReport): Promise<ContentReport> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: "ADMIN#REPORTS",
+          SK: `REPORT#${report.createdAt}#${report.reportId}`,
+          GSI1PK: `REPORT#${report.reportId}`,
+          GSI1SK: "META",
+          entityType: "REPORT",
+          reportId: report.reportId,
+          report,
+        },
+      })
+    );
+    return report;
+  }
+
+  async getContentReport(reportId: string): Promise<ContentReport | null> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        IndexName: "GSI1",
+        KeyConditionExpression: "GSI1PK = :pk AND GSI1SK = :sk",
+        ExpressionAttributeValues: {
+          ":pk": `REPORT#${reportId}`,
+          ":sk": "META",
+        },
+        Limit: 1,
+      })
+    );
+    return (res.Items?.[0]?.report as ContentReport | undefined) ?? null;
+  }
+
+  async listContentReports(): Promise<ContentReport[]> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": "ADMIN#REPORTS",
+          ":prefix": "REPORT#",
+        },
+        ScanIndexForward: false,
+        Limit: 200,
+      })
+    );
+    return (res.Items ?? []).map((i) => i.report as ContentReport);
+  }
+
+  async updateContentReport(report: ContentReport): Promise<ContentReport> {
+    return this.putContentReport(report);
+  }
+
+  async putAdminAudit(entry: AdminAuditEntry): Promise<AdminAuditEntry> {
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: {
+          PK: "ADMIN#AUDIT",
+          SK: `AUDIT#${entry.createdAt}#${entry.auditId}`,
+          entityType: "ADMIN_AUDIT",
+          entry,
+        },
+      })
+    );
+    return entry;
+  }
+
+  async listAdminAudits(limit = 100): Promise<AdminAuditEntry[]> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": "ADMIN#AUDIT",
+          ":prefix": "AUDIT#",
+        },
+        ScanIndexForward: false,
+        Limit: limit,
+      })
+    );
+    return (res.Items ?? []).map((i) => i.entry as AdminAuditEntry);
   }
 }
 

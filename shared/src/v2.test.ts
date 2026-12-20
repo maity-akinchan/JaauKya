@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  AdminAuditEntrySchema,
+  AdminCurateSpotRequestSchema,
+  AdminModerateContentRequestSchema,
+  AdminOverviewResponseSchema,
+  AdminUpdateUserRequestSchema,
   ApiErrorEnvelopeSchema,
   buildExportedSeedsBundle,
   calculateCost,
   CircleConnectionSchema,
   CommunityCommentSchema,
   CommunityThreadSchema,
+  ContentReportSchema,
   CreateCommentRequestSchema,
+  CreateReportRequestSchema,
   createSampleManaliTrip,
   CreateSpotRequestSchema,
   CreateThreadRequestSchema,
@@ -36,6 +43,7 @@ import {
   TripSchema,
   UpcomingEventsResponseSchema,
   UpcomingEventSchema,
+  UpdateProfileRequestSchema,
   UserProfileSchema,
 } from "./index.js";
 
@@ -420,5 +428,119 @@ describe("Jaau Kya? v2 Shared Contracts & Seeds", () => {
 
     const kutchEvents = searchSeedsLocally({ query: "Rann", regionCode: "IN-GJ" });
     expect(kutchEvents.events.some((e) => e.id === "evt-gj-rann-utsav")).toBe(true);
+  });
+
+  it("enforces realistic zero-vote seed integrity and non-escalatable RBAC & admin schemas", () => {
+    for (const spot of SEEDED_SPOTS) {
+      expect(spot.ratingCount).toBe(0);
+      expect(spot.ratingSum).toBe(0);
+      expect(spot.averageRating).toBe(0);
+      expect(spot.highlightCount).toBe(0);
+      expect(spot.moderationStatus).toBe("active");
+    }
+
+    for (const thread of SEEDED_COMMUNITY_THREADS) {
+      expect(thread.likeCount).toBe(0);
+      expect(thread.commentCount).toBe(0);
+      expect(thread.moderationStatus).toBe("active");
+    }
+
+    for (const tpl of PREDEFINED_TRIP_TEMPLATES) {
+      expect(tpl.trip.members.map((m) => m.name)).toEqual(["You"]);
+      for (const task of tpl.trip.tasks) {
+        expect(task.answers).toHaveLength(0);
+      }
+    }
+
+    // Regular users cannot self-assign admin via UpdateProfileRequestSchema
+    expect(() =>
+      UpdateProfileRequestSchema.parse({
+        displayName: "Attacker",
+        role: "admin",
+        homeCity: "Delhi",
+        preferredLanguage: "en-IN",
+        onboardingCompleted: true,
+      })
+    ).toThrow();
+
+    // Admin schemas validate cleanly
+    expect(
+      AdminUpdateUserRequestSchema.parse({
+        role: "admin",
+        accountStatus: "active",
+        reason: "Promoted verified community operations lead",
+      }).role
+    ).toBe("admin");
+
+    expect(
+      AdminModerateContentRequestSchema.parse({
+        action: "hide",
+        reason: "Contains unverified commercial spam",
+      }).action
+    ).toBe("hide");
+
+    expect(
+      CreateReportRequestSchema.parse({
+        targetType: "thread",
+        targetId: "thread-1",
+        regionCode: "IN-HP",
+        reason: "Spam link",
+        details: "Promotional tour operator advertisement",
+      }).targetType
+    ).toBe("thread");
+
+    expect(
+      ContentReportSchema.parse({
+        reportId: "rep-1",
+        targetType: "spot",
+        targetId: "spot-1",
+        reason: "Closed venue",
+        reporterSub: "sub-1",
+        reporterName: "Rohan",
+        createdAt: "2026-12-19T12:00:00.000Z",
+      }).status
+    ).toBe("open");
+
+    expect(
+      AdminAuditEntrySchema.parse({
+        auditId: "aud-1",
+        actorSub: "admin-1",
+        actorEmail: "admin@jaaukya.in",
+        actorName: "Ops Admin",
+        action: "USER_ROLE_UPDATED",
+        targetType: "user",
+        targetId: "sub-2",
+        reason: "Verified moderator role",
+        createdAt: "2026-12-19T12:00:00.000Z",
+      }).action
+    ).toBe("USER_ROLE_UPDATED");
+
+    expect(
+      AdminCurateSpotRequestSchema.parse({
+        regionCode: "IN-HP",
+        name: "Hadimba Cedar Trail",
+        category: "nature",
+        city: "Manali",
+        summary: "Shaded forest walking trail beside the historic cedar sanctuary.",
+      }).regionCode
+    ).toBe("IN-HP");
+
+    expect(
+      AdminOverviewResponseSchema.parse({
+        metrics: {
+          totalUsers: 12,
+          activeUsers: 11,
+          suspendedUsers: 1,
+          adminUsers: 1,
+          totalTrips: 5,
+          totalSpots: 77,
+          hiddenSpots: 0,
+          totalThreads: 72,
+          hiddenThreads: 0,
+          openReports: 2,
+        },
+        recentAudit: [],
+      }).metrics.openReports
+    ).toBe(2);
   });
 });

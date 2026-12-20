@@ -9,10 +9,11 @@ import {
   CreateCircleConnectionRequestSchema,
   UpdateProfileRequestSchema,
   type CircleConnection,
+  type SelfAssignableRole,
   type UserProfile,
   type UserRole,
 } from "@jaaukya/shared";
-import { extractAuth } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import { defaultRepo, type ProfileRepositoryPort } from "../lib/dynamo.js";
 import {
   assertValidRegionCode,
@@ -39,8 +40,12 @@ export class AwsCognitoGroupSyncService implements CognitoGroupSyncPort {
     if (!this.userPoolId.trim() || !input.username.trim()) {
       return;
     }
-    const targetGroup = input.role;
-    const otherGroup: UserRole = input.role === "traveler" ? "parent" : "traveler";
+    // Self-service profile sync only toggles traveler/parent; admin group is exclusively managed via AdminFn.
+    if (input.role === "admin") {
+      return;
+    }
+    const targetGroup: SelfAssignableRole = input.role;
+    const otherGroup: SelfAssignableRole = input.role === "traveler" ? "parent" : "traveler";
 
     try {
       await this.client.send(
@@ -87,7 +92,7 @@ export function createProfileHandler(
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = extractAuth(event);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const connectionId = event.pathParameters?.connectionId;
@@ -96,14 +101,24 @@ export function createProfileHandler(
       if (method === "GET" && path === "/v1/profile") {
         const existing = await repo.getProfile(auth.sub);
         if (existing) {
-          return jsonResponse(200, { profile: existing, exists: true });
+          const effectiveProfile: UserProfile = {
+            ...existing,
+            role: auth.isAdmin ? "admin" : existing.role === "admin" ? "traveler" : existing.role,
+            accountStatus: existing.accountStatus ?? "active",
+          };
+          return jsonResponse(200, { profile: effectiveProfile, exists: true });
         }
-        const defaultRole: UserRole = auth.isParent && !auth.isTraveler ? "parent" : "traveler";
+        const defaultRole: UserRole = auth.isAdmin
+          ? "admin"
+          : auth.isParent && !auth.isTraveler
+            ? "parent"
+            : "traveler";
         const defaultProfile: UserProfile = {
           userSub: auth.sub,
           displayName: auth.name,
           email: auth.email,
           role: defaultRole,
+          accountStatus: "active",
           homeCity: "",
           preferredLanguage: "en-IN",
           onboardingCompleted: false,
@@ -120,11 +135,14 @@ export function createProfileHandler(
           normalizedRegionCode = assertValidRegionCode(body.homeRegionCode).code;
         }
         const existing = await repo.getProfile(auth.sub);
+        // Never allow self-escalation to admin or self-unsuspension.
+        const effectiveRole: UserRole = auth.isAdmin ? "admin" : body.role;
         const profile: UserProfile = {
           userSub: auth.sub,
           displayName: body.displayName,
           email: (body.email ?? auth.email ?? existing?.email ?? "").trim().toLowerCase(),
-          role: body.role,
+          role: effectiveRole,
+          accountStatus: existing?.accountStatus ?? "active",
           homeCity: body.homeCity,
           homeRegionCode: normalizedRegionCode,
           preferredLanguage: body.preferredLanguage,
@@ -133,10 +151,12 @@ export function createProfileHandler(
           updatedAt: new Date().toISOString(),
         };
         const saved = await repo.putProfile(profile);
-        await groupSync.syncUserRoleGroup({
-          username: extractCognitoUsername(event, auth.sub),
-          role: saved.role,
-        });
+        if (!auth.isAdmin) {
+          await groupSync.syncUserRoleGroup({
+            username: extractCognitoUsername(event, auth.sub),
+            role: saved.role,
+          });
+        }
         logStructured("INFO", "profile_saved", {
           userSub: auth.sub,
           role: saved.role,
@@ -161,6 +181,7 @@ export function createProfileHandler(
           ownerSub: auth.sub,
           displayName: body.displayName,
           email: normalizedEmail,
+          phone: body.phone?.trim() || undefined,
           contactSub: matchedProfile?.userSub,
           relation: body.relation,
           role: body.role,

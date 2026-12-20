@@ -1,4 +1,5 @@
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import type { AccountStatus } from "@jaaukya/shared";
 import type { ProfileRepositoryPort } from "./dynamo.js";
 import { HttpError } from "./http.js";
 
@@ -9,6 +10,8 @@ export interface AuthContext {
   groups: string[];
   isTraveler: boolean;
   isParent: boolean;
+  isAdmin: boolean;
+  accountStatus: AccountStatus;
 }
 
 type JwtAuthorizerPayload = {
@@ -19,14 +22,21 @@ type JwtAuthorizerPayload = {
 
 /**
  * Extracts verified Cognito JWT claims injected by API Gateway HTTP API JWT Authorizer.
- * Never trusts unsigned headers in production.
+ * Never trusts unsigned headers in production. Admin privilege is derived strictly from
+ * verified Cognito JWT `cognito:groups` containing `"admin"`.
  */
 export function extractAuth(event: APIGatewayProxyEventV2): AuthContext {
   const authorizer = (event.requestContext as unknown as { authorizer?: JwtAuthorizerPayload })
     ?.authorizer;
   const claims = authorizer?.jwt?.claims;
   if (!claims || typeof claims.sub !== "string" || !claims.sub) {
-    throw new HttpError(401, "UNAUTHORIZED", "Missing verified Cognito JWT claims.");
+    throw new HttpError(
+      401,
+      "UNAUTHORIZED",
+      "Missing verified Cognito JWT claims.",
+      undefined,
+      "Please sign in to continue."
+    );
   }
 
   const rawGroups = claims["cognito:groups"];
@@ -42,6 +52,8 @@ export function extractAuth(event: APIGatewayProxyEventV2): AuthContext {
       .filter(Boolean);
   }
 
+  const isAdmin = groups.includes("admin");
+
   return {
     sub: claims.sub,
     email: typeof claims.email === "string" ? claims.email.toLowerCase() : "",
@@ -50,14 +62,17 @@ export function extractAuth(event: APIGatewayProxyEventV2): AuthContext {
       (typeof claims["cognito:username"] === "string" && claims["cognito:username"]) ||
       "User",
     groups,
-    isTraveler: groups.includes("traveler"),
+    isTraveler: groups.includes("traveler") || isAdmin,
     isParent: groups.includes("parent"),
+    isAdmin,
+    accountStatus: "active",
   };
 }
 
 /**
- * Resolves effective traveler/parent roles using Cognito JWT groups first,
- * falling back to (or honoring role switches stored in) DynamoDB USER#<sub>/PROFILE.
+ * Resolves effective roles and account status from DynamoDB USER#<sub>/PROFILE.
+ * Admin privilege is NEVER escalated from DynamoDB alone — it requires verified Cognito group `"admin"`.
+ * Suspended accounts are blocked across all protected API routes.
  */
 export async function resolveEffectiveRoles(
   auth: AuthContext,
@@ -72,9 +87,28 @@ export async function resolveEffectiveRoles(
     return auth;
   }
 
-  const isTraveler = profile.role === "traveler";
+  const accountStatus: AccountStatus = profile.accountStatus === "suspended" ? "suspended" : "active";
+  if (accountStatus === "suspended") {
+    throw new HttpError(
+      403,
+      "ACCOUNT_SUSPENDED",
+      `Account ${auth.sub} is suspended.`,
+      undefined,
+      "Your account has been suspended. Please contact support."
+    );
+  }
+
+  // Admin strictly requires Cognito JWT group; profile role governs traveler vs parent workspace.
+  const isAdmin = auth.isAdmin;
+  const isTraveler = isAdmin || profile.role === "traveler";
   const isParent = profile.role === "parent";
-  const mergedGroups = Array.from(new Set([...auth.groups, profile.role]));
+  const mergedGroups = Array.from(
+    new Set([
+      ...auth.groups,
+      ...(profile.role === "admin" ? [] : [profile.role]),
+      ...(isAdmin ? ["admin"] : []),
+    ])
+  );
 
   return {
     ...auth,
@@ -83,5 +117,27 @@ export async function resolveEffectiveRoles(
     groups: mergedGroups,
     isTraveler,
     isParent,
+    isAdmin,
+    accountStatus,
   };
+}
+
+export async function requireActiveAuth(
+  event: APIGatewayProxyEventV2,
+  repo?: Partial<Pick<ProfileRepositoryPort, "getProfile">>
+): Promise<AuthContext> {
+  return resolveEffectiveRoles(extractAuth(event), repo);
+}
+
+export function requireAdmin(auth: AuthContext): AuthContext {
+  if (!auth.isAdmin) {
+    throw new HttpError(
+      403,
+      "ADMIN_ROLE_REQUIRED",
+      `User ${auth.sub} does not have admin role.`,
+      undefined,
+      "Admin access is required for this action."
+    );
+  }
+  return auth;
 }

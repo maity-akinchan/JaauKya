@@ -297,24 +297,24 @@ describe("Jaau Kya? Backend Boundary & Regression Probes", () => {
       };
     };
 
-    // Initial seeded spot: sum=46, count=10
-    const s1 = await rate("user-1", 5); // 51 / 11
-    expect(s1).toMatchObject({ ratingSum: 51, ratingCount: 11, averageRating: 4.64 });
+    // Initial curated spot starts honestly at sum=0, count=0
+    const s1 = await rate("user-1", 5); // 5 / 1
+    expect(s1).toMatchObject({ ratingSum: 5, ratingCount: 1, averageRating: 5 });
 
-    const s2 = await rate("user-1", 1); // 47 / 11 (re-rate)
-    expect(s2).toMatchObject({ ratingSum: 47, ratingCount: 11, averageRating: 4.27 });
+    const s2 = await rate("user-1", 1); // 1 / 1 (re-rate)
+    expect(s2).toMatchObject({ ratingSum: 1, ratingCount: 1, averageRating: 1 });
 
-    const s3 = await rate("user-2", 4); // 51 / 12
-    expect(s3).toMatchObject({ ratingSum: 51, ratingCount: 12, averageRating: 4.25 });
+    const s3 = await rate("user-2", 4); // 5 / 2
+    expect(s3).toMatchObject({ ratingSum: 5, ratingCount: 2, averageRating: 2.5 });
 
-    const s4 = await rate("user-3", 2); // 53 / 13
-    expect(s4).toMatchObject({ ratingSum: 53, ratingCount: 13, averageRating: 4.08 });
+    const s4 = await rate("user-3", 2); // 7 / 3
+    expect(s4).toMatchObject({ ratingSum: 7, ratingCount: 3, averageRating: 2.33 });
 
-    const s5 = await rate("user-1", 5); // 57 / 13 (re-rate again)
+    const s5 = await rate("user-1", 5); // 11 / 3 (re-rate again)
     expect(s5).toMatchObject({
-      ratingSum: 57,
-      ratingCount: 13,
-      averageRating: Number((57 / 13).toFixed(2)),
+      ratingSum: 11,
+      ratingCount: 3,
+      averageRating: Number((11 / 3).toFixed(2)),
     });
 
     // DynamoTripRepository retries cleanly on TransactionCanceledException

@@ -39,7 +39,7 @@ export class JaauKyaStack extends cdk.Stack {
     const searchApiProvider = props.searchApiProvider ?? process.env.SEARCH_API_PROVIDER ?? "tavily";
     const backendDir = path.resolve(__dirname, "../../backend/src/handlers");
 
-    // 1. Amazon Cognito User Pool with explicit traveler & parent RBAC groups
+    // 1. Amazon Cognito User Pool with explicit admin, traveler & parent RBAC groups
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: "jaaukya-users",
       selfSignUpEnabled: true,
@@ -58,6 +58,13 @@ export class JaauKyaStack extends cdk.Stack {
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    new cognito.CfnUserPoolGroup(this, "AdminGroup", {
+      userPoolId: userPool.userPoolId,
+      groupName: "admin",
+      description: "Platform administrators managing moderation, roles, curated spots, and audits",
+      precedence: 0,
     });
 
     new cognito.CfnUserPoolGroup(this, "TravelerGroup", {
@@ -120,8 +127,8 @@ export class JaauKyaStack extends cdk.Stack {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // 3. Private S3 Media Bucket for user-uploaded spot/thread/trip/profile photos
-    const corsOrigins = [...new Set([...allowedOrigins, "*"])];
+    // 3. Private S3 Media Bucket for user-uploaded spot/thread/trip/profile photos (strict CORS allow-list)
+    const corsOrigins = [...new Set(allowedOrigins)];
     const mediaBucket = new s3.Bucket(this, "JaauKyaMediaBucket", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
@@ -388,6 +395,36 @@ export class JaauKyaStack extends cdk.Stack {
       })
     );
 
+    const adminFn = new nodejs.NodejsFunction(this, "AdminFn", {
+      ...commonLambdaProps("AdminFn", "admin.ts"),
+      timeout: cdk.Duration.seconds(20),
+      environment: {
+        TABLE_NAME: table.tableName,
+        USER_POOL_ID: userPool.userPoolId,
+        BEDROCK_MODEL_ID: bedrockModelId,
+      },
+    });
+    table.grantReadWriteData(adminFn);
+    adminFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "AdminCognitoUserAndRoleManagement",
+        actions: [
+          "cognito-idp:AdminAddUserToGroup",
+          "cognito-idp:AdminRemoveUserFromGroup",
+          "cognito-idp:AdminDisableUser",
+          "cognito-idp:AdminEnableUser",
+        ],
+        resources: [userPool.userPoolArn],
+      })
+    );
+    adminFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "AdminCuratedSpotModeration",
+        actions: ["bedrock:InvokeModel"],
+        resources: [bedrockFoundationModelArn],
+      })
+    );
+
     // 8. API Gateway HTTP API with Cognito JWT Authorizer on every route
     const jwtAuthorizer = new authorizers.HttpUserPoolAuthorizer("CognitoJwtAuth", userPool, {
       userPoolClients: [androidClient, webClient],
@@ -422,6 +459,7 @@ export class JaauKyaStack extends cdk.Stack {
       "SearchEventsInt",
       searchEventsFn
     );
+    const adminIntegration = new integrations.HttpLambdaIntegration("AdminInt", adminFn);
 
     // Trip & Dependency Engine routes (v1)
     httpApi.addRoutes({
@@ -541,6 +579,11 @@ export class JaauKyaStack extends cdk.Stack {
       methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
       integration: communityIntegration,
     });
+    httpApi.addRoutes({
+      path: "/v1/reports",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: communityIntegration,
+    });
 
     // Cloud Photo Upload & Re-sign Media routes (v2)
     httpApi.addRoutes({
@@ -564,6 +607,48 @@ export class JaauKyaStack extends cdk.Stack {
       path: "/v1/events",
       methods: [apigwv2.HttpMethod.GET],
       integration: searchEventsIntegration,
+    });
+
+    // Admin Control Portal routes (strictly guarded by Cognito admin group + AdminFn)
+    httpApi.addRoutes({
+      path: "/v1/admin/overview",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/users",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/users/{userSub}",
+      methods: [apigwv2.HttpMethod.PUT],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/moderation",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/moderation/reports/{reportId}/resolve",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/content/{targetType}/{targetId}/moderate",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/spots",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/audit",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: adminIntegration,
     });
 
     // 9. CloudWatch Observability Alarms
@@ -600,6 +685,13 @@ export class JaauKyaStack extends cdk.Stack {
       threshold: 3,
       evaluationPeriods: 1,
       alarmDescription: "Alerts when SearchEvents (GeoPlaces/WebSearch/Bedrock) Lambda fails repeatedly.",
+    });
+
+    new cloudwatch.Alarm(this, "AdminLambdaErrorAlarm", {
+      metric: adminFn.metricErrors({ period: cdk.Duration.minutes(5) }),
+      threshold: 3,
+      evaluationPeriods: 1,
+      alarmDescription: "Alerts when Admin Control Portal Lambda experiences repeated failures.",
     });
 
     // 10. Stack Outputs

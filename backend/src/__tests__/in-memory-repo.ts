@@ -1,7 +1,10 @@
 import {
+  type AdminAuditEntry,
   type CircleConnection,
   type CommunityComment,
   type CommunityThread,
+  type ContentReport,
+  type ContentStatus,
   type Feedback,
   type Spot,
   type SpotCategory,
@@ -37,6 +40,8 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   threads = new Map<string, CommunityThread>();
   comments = new Map<string, CommunityComment[]>();
   media = new Map<string, StoredMediaRecord>();
+  reports = new Map<string, ContentReport>();
+  audits: AdminAuditEntry[] = [];
 
   // ---- v1 Trip Methods ----
 
@@ -359,5 +364,81 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
 
   async getMediaRecord(mediaId: string): Promise<StoredMediaRecord | null> {
     return this.media.get(mediaId) ?? null;
+  }
+
+  // ---- Admin Control Portal, Reports & Audit Trail ----
+
+  async listAllProfiles(): Promise<UserProfile[]> {
+    return [...this.profiles.values()].map((p) => structuredClone(p));
+  }
+
+  async listAllTrips(): Promise<Trip[]> {
+    return [...this.trips.values()].map((t) => structuredClone(t));
+  }
+
+  async listAllSpots(): Promise<Spot[]> {
+    return [...this.spots.values()].map((s) => structuredClone(s));
+  }
+
+  async listAllThreads(): Promise<CommunityThread[]> {
+    return [...this.threads.values()].map((t) => structuredClone(t));
+  }
+
+  async updateSpotModerationStatus(spotId: string, status: ContentStatus): Promise<Spot | null> {
+    let spot = this.spots.get(spotId);
+    if (!spot) {
+      const seeded = findSeededSpot(spotId);
+      if (!seeded) return null;
+      spot = await this.materializeSpot(seeded);
+    }
+    const updated: Spot = { ...spot, moderationStatus: status };
+    this.spots.set(spotId, updated);
+    return structuredClone(updated);
+  }
+
+  async updateThreadModerationStatus(
+    threadId: string,
+    status: ContentStatus
+  ): Promise<CommunityThread | null> {
+    let thread = this.threads.get(threadId);
+    if (!thread) {
+      const seeded = findSeededThread(threadId);
+      if (!seeded) return null;
+      thread = await this.materializeThread(seeded);
+    }
+    const updated: CommunityThread = { ...thread, moderationStatus: status };
+    this.threads.set(threadId, updated);
+    return structuredClone(updated);
+  }
+
+  async putContentReport(report: ContentReport): Promise<ContentReport> {
+    const clone = structuredClone(report);
+    this.reports.set(clone.reportId, clone);
+    return clone;
+  }
+
+  async getContentReport(reportId: string): Promise<ContentReport | null> {
+    const found = this.reports.get(reportId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async listContentReports(): Promise<ContentReport[]> {
+    return [...this.reports.values()]
+      .map((r) => structuredClone(r))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async updateContentReport(report: ContentReport): Promise<ContentReport> {
+    return this.putContentReport(report);
+  }
+
+  async putAdminAudit(entry: AdminAuditEntry): Promise<AdminAuditEntry> {
+    const clone = structuredClone(entry);
+    this.audits = [clone, ...this.audits];
+    return clone;
+  }
+
+  async listAdminAudits(limit = 100): Promise<AdminAuditEntry[]> {
+    return this.audits.slice(0, limit).map((a) => structuredClone(a));
   }
 }

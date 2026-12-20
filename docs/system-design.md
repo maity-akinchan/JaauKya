@@ -13,6 +13,8 @@ The platform brings together three workflows under one roof:
 - **Zero User-Facing Infrastructure Branding**: Consumer Android and Web UI copy, labels, tooltips, and error banners never expose internal cloud service or architecture terms (`AWS`, `Cognito`, `Bedrock`, `Transcribe`, `Comprehend`, `DynamoDB`, `EventBridge`, `Lambda`, `S3`, `Location Service`, etc.).
 - **Consumer-Friendly Error Handling**: All API failures return a structured `ApiErrorEnvelope` containing a calm `consumerMessage` (e.g., `"Unable to fetch, try again later"`, `"Couldn't save your changes, try again later"`, `"Unable to upload photo right now, try again later"`), never raw HTTP status codes or stack traces.
 - **Zero Unreliable Weather or Safety Commitments**: Seeded datasets, AI system prompts, moderation guards, and UI copy never output weather forecasts, temperature claims, road-open guarantees, or numerical "safety scores." They use seasonal month ranges (`"Oct–Mar"`) and transparent check progress (`"5 of 7 checks answered"`).
+- **Strict Fail-Closed Authentication & RBAC**: Both Web and Android clients require a configured, reachable backend and a verified, non-expired Cognito JWT before exposing any application screen. Zero guest mode, zero offline fake-write fallback. Users may self-select only `"traveler"` or `"parent"`; `"admin"` privileges are derived strictly from Cognito JWT `cognito:groups`, suspended accounts (`accountStatus = "suspended"`) are blocked across every handler (`403 ACCOUNT_SUSPENDED`), and private `profile`/`trip` media downloads enforce strict ownership/membership/parent-grant authorization.
+- **Realistic Data Only**: Curated starter spots and starter regional threads initialize honestly at `0` ratings, `0` highlights, and `0` likes (`"New"` badge in UI until real users interact). Trip templates contain zero fabricated friend names or pre-answered phone checks, and new users start with an empty trip list until they save a trip to the backend.
 - **Strict Parent Trip Proposal Privacy Boundary**: When parents review a shared `Version` snapshot of a traveler's trip, `FamilyFn` and `AssistantFn` strictly enforce `projectFamilyVersion` — hiding private checklist items (`visible = false`), unconsented traveler identities (`Traveler 1`), internal plan alternatives, and private quote URLs (`price.link`).
 
 ---
@@ -21,7 +23,7 @@ The platform brings together three workflows under one roof:
 
 ```mermaid
 flowchart TD
-    A["Android App (Kotlin + Compose)"] --> C["Amazon Cognito User Pool (traveler / parent)"]
+    A["Android App (Kotlin + Compose)"] --> C["Amazon Cognito User Pool (admin / traveler / parent)"]
     B["Web App (Next.js 15)"] --> C
     A --> D["API Gateway HTTP API (Cognito JWT Authorizer)"]
     B --> D
@@ -32,11 +34,12 @@ flowchart TD
     D --> L4["UpdatesFn (Quick Check-ins + Scheduler)"]
     D --> L5["ProfileFn (Profile + Circle + Cognito Group Sync)"]
     D --> L6["SpotsFn (Regions, Spots, Ratings, Highlights)"]
-    D --> L7["CommunityFn (Regional Threads + Comments)"]
-    D --> L8["MediaFn (S3 Presign PUT & Re-sign GET)"]
+    D --> L7["CommunityFn (Regional Threads, Comments & Reports)"]
+    D --> L8["MediaFn (S3 Presign PUT & Authorized Re-sign GET)"]
     D --> L9["SearchEventsFn (Hybrid Place Search + Events)"]
+    D --> L11["AdminFn (Governance, User Status, Moderation & Audit)"]
 
-    L1 & L2 & L3 & L4 & L5 & L6 & L7 & L8 & L9 --> DB[("DynamoDB JaauKyaTable + GSI1 + PITR")]
+    L1 & L2 & L3 & L4 & L5 & L6 & L7 & L8 & L9 & L11 --> DB[("DynamoDB JaauKyaTable + GSI1 + PITR")]
 
     L6 & L7 & L8 & L9 --> S3[("S3 JaauKyaMediaBucket (Private + Presigned)")]
     A -. "Direct HTTPS PUT (Presigned)" .-> S3
@@ -53,7 +56,7 @@ flowchart TD
     L4 --> EB["EventBridge Scheduler (One-Shot Reminders)"]
     EB --> L10["ReminderDispatcherFn"]
     L2 & L10 --> SNS["Amazon SNS (Family Notifications)"]
-    L1 & L2 & L3 & L4 & L5 & L6 & L7 & L8 & L9 & L10 --> CW["CloudWatch Logs (14d), X-Ray & Alarms"]
+    L1 & L2 & L3 & L4 & L5 & L6 & L7 & L8 & L9 & L10 & L11 --> CW["CloudWatch Logs (14d), X-Ray & 6 Alarms"]
 ```
 
 ---
@@ -85,6 +88,8 @@ flowchart TD
 | Community Thread | `REGION#<code >` | `THREAD#<createdAt>#<threadId>` | `THREAD#<threadId>` | `META` | Chronological region feed; stores `mediaIds[]`, `commentCount`, `authorType` |
 | Thread Comment | `THREAD#<threadId>` | `COMMENT#<createdAt>#<commentId>` | — | — | Chronological replies on both user and materialized starter threads |
 | Media Metadata | `MEDIA#<mediaId>` | `META` | `USER#<subId>` | `MEDIA#<createdAt>` | Tracks S3 `objectKey`, `scope`, `targetId`, `contentType`, `ownerSub` |
+| Content Report | `REPORT#<reportId>` | `META` | `REPORTS` | `REPORT#<createdAt>#<reportId>` | User-submitted spot/thread/comment reports feeding the Admin Moderation Queue |
+| Admin Audit Entry | `ADMIN#AUDIT` | `AUDIT#<createdAt>#<auditId>` | — | — | Append-only governance log recording actor, action, target, reason, and timestamp |
 
 ### 3.3 Materialization of Curated Starters & Location Places
 Curated seed spots (`SEEDED_SPOTS`), curated starter threads (`SEEDED_COMMUNITY_THREADS`), and Amazon Location Places results (`source: "amazon-location"`) are not bulk-copied into DynamoDB upfront. Instead, on a user's first rating, highlight, or comment against a seeded or Location item, `DynamoTripRepository` atomically materializes the item into `REGION#<code> / SPOT#<id>` (or `THREAD#<id>`) via `ConditionExpression: attribute_not_exists(PK)` before applying the rating/highlight/comment mutation. Reads merge DynamoDB records over the in-memory seed array so materialized counters and ratings always win.

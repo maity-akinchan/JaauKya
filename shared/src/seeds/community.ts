@@ -9,10 +9,11 @@ function starterThread(
   title: string,
   body: string,
   tags: string[],
-  likeCount: number,
+  _legacyLikeCount: number,
   spotId?: string,
   spotName?: string
 ): CommunityThread {
+  // Curated local guides begin with honest zero likes/replies until real authenticated members engage.
   return {
     id,
     regionCode,
@@ -24,12 +25,13 @@ function starterThread(
     authorRole: "traveler",
     authorType: "curated_starter",
     isCuratedStarter: true,
+    moderationStatus: "active",
     spotId,
     spotName,
     mediaIds: [],
     photoUrls: [],
     tags,
-    likeCount,
+    likeCount: 0,
     commentCount: 0,
     createdAt: SEED_TS,
   };

@@ -618,7 +618,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(regionsRes.statusCode).toBe(200);
     expect(JSON.parse(regionsRes.body!).regions).toHaveLength(36);
 
-    // Seeded spot initial stats: spot-ap-araku-coffee has ratingSum=46, ratingCount=10
+    // Curated starter spot begins with honest zero counts: ratingSum=0, ratingCount=0, highlightCount=0
     const rate1 = (await spotsHandler(
       mockEvent({
         method: "POST",
@@ -630,10 +630,10 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(rate1.statusCode).toBe(200);
     const s1 = JSON.parse(rate1.body!).spot;
-    expect(s1.ratingSum).toBe(51);
-    expect(s1.ratingCount).toBe(11);
+    expect(s1.ratingSum).toBe(5);
+    expect(s1.ratingCount).toBe(1);
 
-    // Same user re-rates from 5 -> 3: ratingCount stays 11, ratingSum becomes 51 - 5 + 3 = 49
+    // Same user re-rates from 5 -> 3: ratingCount stays 1, ratingSum becomes 3
     const rate2 = (await spotsHandler(
       mockEvent({
         method: "POST",
@@ -645,11 +645,11 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(rate2.statusCode).toBe(200);
     const s2 = JSON.parse(rate2.body!).spot;
-    expect(s2.ratingSum).toBe(49);
-    expect(s2.ratingCount).toBe(11);
-    expect(s2.averageRating).toBe(Number((49 / 11).toFixed(2)));
+    expect(s2.ratingSum).toBe(3);
+    expect(s2.ratingCount).toBe(1);
+    expect(s2.averageRating).toBe(3);
 
-    // Toggle highlight ON then OFF on seeded spot
+    // Toggle highlight ON then OFF on seeded spot (0 -> 1 -> 0)
     const hlOn = (await spotsHandler(
       mockEvent({
         method: "POST",
@@ -660,7 +660,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(hlOn.statusCode).toBe(200);
     expect(JSON.parse(hlOn.body!).highlighted).toBe(true);
-    expect(JSON.parse(hlOn.body!).spot.highlightCount).toBe(35);
+    expect(JSON.parse(hlOn.body!).spot.highlightCount).toBe(1);
 
     const hlOff = (await spotsHandler(
       mockEvent({
@@ -672,7 +672,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(hlOff.statusCode).toBe(200);
     expect(JSON.parse(hlOff.body!).highlighted).toBe(false);
-    expect(JSON.parse(hlOff.body!).spot.highlightCount).toBe(34);
+    expect(JSON.parse(hlOff.body!).spot.highlightCount).toBe(0);
 
     // Discovered Location spot materializes on first highlight without 404
     const discoverRes = (await spotsHandler(

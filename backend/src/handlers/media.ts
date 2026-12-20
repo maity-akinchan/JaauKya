@@ -1,8 +1,13 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { MAX_IMAGE_UPLOAD_BYTES, MediaScopeSchema } from "@jaaukya/shared";
 import { z } from "zod";
-import { extractAuth } from "../lib/auth.js";
-import { defaultRepo, type MediaRepositoryPort } from "../lib/dynamo.js";
+import { requireActiveAuth } from "../lib/auth.js";
+import {
+  defaultRepo,
+  type MediaRepositoryPort,
+  type ProfileRepositoryPort,
+  type TripRepositoryPort,
+} from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
 import {
   AwsMediaStorageService,
@@ -19,13 +24,17 @@ const PresignInputPrecheckSchema = z.object({
   fileName: z.string().trim().max(160).optional(),
 });
 
+export type MediaHandlerRepo = MediaRepositoryPort &
+  Partial<Pick<ProfileRepositoryPort, "getProfile">> &
+  Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant">>;
+
 export function createMediaHandler(
-  repo: MediaRepositoryPort = defaultRepo(),
+  repo: MediaHandlerRepo = defaultRepo(),
   storage: MediaStoragePort = new AwsMediaStorageService()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = extractAuth(event);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const mediaId = event.pathParameters?.mediaId;
@@ -63,6 +72,38 @@ export function createMediaHandler(
             "That photo could not be found."
           );
         }
+
+        // Enforce strict per-scope object authorization (prevents private trip/profile media IDOR)
+        const isOwnerOrAdmin = record.ownerSub === auth.sub || auth.isAdmin;
+        if (!isOwnerOrAdmin) {
+          if (record.scope === "profile") {
+            throw new HttpError(
+              403,
+              "MEDIA_ACCESS_DENIED",
+              "Profile media is private to its owner.",
+              undefined,
+              "You do not have permission to view this photo."
+            );
+          }
+          if (record.scope === "trip") {
+            const member = repo.getMemberGrant
+              ? await repo.getMemberGrant(record.targetId, auth.sub)
+              : null;
+            const parent = repo.getParentGrant
+              ? await repo.getParentGrant(record.targetId, auth.sub)
+              : null;
+            if (!member && (!parent || parent.revoked)) {
+              throw new HttpError(
+                403,
+                "MEDIA_ACCESS_DENIED",
+                "Trip media is restricted to authorized trip members and invited family.",
+                undefined,
+                "You do not have permission to view this photo."
+              );
+            }
+          }
+        }
+
         const url = await storage.presignGet({
           objectKey: record.objectKey,
           expiresInSeconds: DEFAULT_MEDIA_URL_TTL_SECONDS,

@@ -138,7 +138,9 @@ export function createSpotsHandler(
           }
         }
 
-        const merged = [...byId.values()];
+        const merged = [...byId.values()].filter(
+          (s) => auth.isAdmin || (s.moderationStatus ?? "active") === "active"
+        );
         const highlightedSet = await repo.listUserHighlightedSpotIds(
           auth.sub,
           merged.map((s) => s.id)
@@ -204,6 +206,7 @@ export function createSpotsHandler(
           authorSub: auth.sub,
           authorName: auth.name,
           isCuratedStarter: false,
+          moderationStatus: "active",
           createdAt: new Date().toISOString(),
         };
 
@@ -235,6 +238,10 @@ export function createSpotsHandler(
           assertModerationApproved(decision);
         }
 
+        const existingSpot = await repo.getSpot(spotIdParam);
+        if (existingSpot && !auth.isAdmin && (existingSpot.moderationStatus ?? "active") !== "active") {
+          throw new HttpError(404, "SPOT_NOT_FOUND", `Spot unavailable: ${spotIdParam}`);
+        }
         const updated = await repo.rateSpot({
           spotId: spotIdParam,
           userSub: auth.sub,
@@ -260,6 +267,10 @@ export function createSpotsHandler(
             "ID_MISMATCH",
             `Spot ID in body (${body.spot.id}) does not match path (${spotIdParam}).`
           );
+        }
+        const existingForHighlight = await repo.getSpot(spotIdParam);
+        if (existingForHighlight && !auth.isAdmin && (existingForHighlight.moderationStatus ?? "active") !== "active") {
+          throw new HttpError(404, "SPOT_NOT_FOUND", `Spot unavailable: ${spotIdParam}`);
         }
         const result = await repo.toggleSpotHighlight({
           spotId: spotIdParam,

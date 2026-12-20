@@ -1,9 +1,22 @@
 import { z } from "zod";
 import { TripSchema } from "./schemas.js";
 
-export const USER_ROLES = ["traveler", "parent"] as const;
+export const USER_ROLES = ["traveler", "parent", "admin"] as const;
 export const UserRoleSchema = z.enum(USER_ROLES);
 export type UserRole = z.infer<typeof UserRoleSchema>;
+
+/** Roles a user may select during onboarding or profile self-edit (admin can never be self-assigned). */
+export const SELF_ASSIGNABLE_ROLES = ["traveler", "parent"] as const;
+export const SelfAssignableRoleSchema = z.enum(SELF_ASSIGNABLE_ROLES);
+export type SelfAssignableRole = z.infer<typeof SelfAssignableRoleSchema>;
+
+export const ACCOUNT_STATUSES = ["active", "suspended"] as const;
+export const AccountStatusSchema = z.enum(ACCOUNT_STATUSES);
+export type AccountStatus = z.infer<typeof AccountStatusSchema>;
+
+export const CONTENT_STATUSES = ["active", "flagged", "hidden", "removed"] as const;
+export const ContentStatusSchema = z.enum(CONTENT_STATUSES);
+export type ContentStatus = z.infer<typeof ContentStatusSchema>;
 
 export const PREFERRED_LANGUAGES = ["hi-IN", "en-IN", "bn-IN", "hinglish"] as const;
 export const PreferredLanguageSchema = z.enum(PREFERRED_LANGUAGES);
@@ -14,6 +27,7 @@ export const UserProfileSchema = z.object({
   displayName: z.string().trim().min(1).max(80),
   email: z.string().trim().max(160).default(""),
   role: UserRoleSchema.default("traveler"),
+  accountStatus: AccountStatusSchema.default("active"),
   homeCity: z.string().trim().max(80).default(""),
   homeRegionCode: z.string().trim().min(4).max(10).optional(),
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
@@ -26,7 +40,7 @@ export type UserProfile = z.infer<typeof UserProfileSchema>;
 export const UpdateProfileRequestSchema = z.object({
   displayName: z.string().trim().min(1).max(80),
   email: z.string().trim().max(160).optional(),
-  role: UserRoleSchema.default("traveler"),
+  role: SelfAssignableRoleSchema.default("traveler"),
   homeCity: z.string().trim().max(80).default(""),
   homeRegionCode: z.string().trim().min(4).max(10).optional(),
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
@@ -44,9 +58,10 @@ export const CircleConnectionSchema = z.object({
   ownerSub: z.string().min(1),
   displayName: z.string().trim().min(1).max(80),
   email: z.string().email().optional(),
+  phone: z.string().trim().max(32).optional(),
   contactSub: z.string().optional(),
   relation: CircleRelationSchema.default("friend"),
-  role: UserRoleSchema.default("traveler"),
+  role: SelfAssignableRoleSchema.default("traveler"),
   status: z.enum(["active", "invited"]).default("active"),
   createdAt: z.string(),
 });
@@ -55,8 +70,9 @@ export type CircleConnection = z.infer<typeof CircleConnectionSchema>;
 export const CreateCircleConnectionRequestSchema = z.object({
   displayName: z.string().trim().min(1).max(80),
   email: z.string().trim().email().optional(),
+  phone: z.string().trim().max(32).optional(),
   relation: CircleRelationSchema.default("friend"),
-  role: UserRoleSchema.default("traveler"),
+  role: SelfAssignableRoleSchema.default("traveler"),
 });
 export type CreateCircleConnectionRequest = z.infer<typeof CreateCircleConnectionRequestSchema>;
 
@@ -164,6 +180,7 @@ export const SpotSchema = z.object({
   authorSub: z.string().optional(),
   authorName: z.string().optional(),
   isCuratedStarter: z.boolean().default(false),
+  moderationStatus: ContentStatusSchema.default("active"),
   createdAt: z.string(),
 });
 export type Spot = z.infer<typeof SpotSchema>;
@@ -218,7 +235,7 @@ export const COMMUNITY_POST_TYPES = ["discussion", "tip", "spot_highlight"] as c
 export const CommunityPostTypeSchema = z.enum(COMMUNITY_POST_TYPES);
 export type CommunityPostType = z.infer<typeof CommunityPostTypeSchema>;
 
-export const AUTHOR_TYPES = ["curated_starter", "traveler", "parent"] as const;
+export const AUTHOR_TYPES = ["curated_starter", "traveler", "parent", "admin"] as const;
 export const AuthorTypeSchema = z.enum(AUTHOR_TYPES);
 export type AuthorType = z.infer<typeof AuthorTypeSchema>;
 
@@ -233,6 +250,7 @@ export const CommunityThreadSchema = z.object({
   authorRole: UserRoleSchema,
   authorType: AuthorTypeSchema,
   isCuratedStarter: z.boolean().default(false),
+  moderationStatus: ContentStatusSchema.default("active"),
   spotId: z.string().optional(),
   spotName: z.string().optional(),
   mediaIds: z.array(z.string()).default([]),
@@ -365,3 +383,115 @@ export const ApiErrorEnvelopeSchema = z.object({
   }),
 });
 export type ApiErrorEnvelope = z.infer<typeof ApiErrorEnvelopeSchema>;
+
+// ============================================================================
+// Content Reporting & Admin Control Portal Schemas
+// ============================================================================
+
+export const REPORT_TARGET_TYPES = ["spot", "thread", "comment", "user"] as const;
+export const ReportTargetTypeSchema = z.enum(REPORT_TARGET_TYPES);
+export type ReportTargetType = z.infer<typeof ReportTargetTypeSchema>;
+
+export const REPORT_STATUSES = [
+  "open",
+  "resolved_approved",
+  "resolved_hidden",
+  "resolved_removed",
+  "dismissed",
+] as const;
+export const ReportStatusSchema = z.enum(REPORT_STATUSES);
+export type ReportStatus = z.infer<typeof ReportStatusSchema>;
+
+export const ContentReportSchema = z.object({
+  reportId: z.string().min(1),
+  targetType: ReportTargetTypeSchema,
+  targetId: z.string().min(1),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/).optional(),
+  reason: z.string().trim().min(3).max(120),
+  details: z.string().trim().max(600).default(""),
+  reporterSub: z.string().min(1),
+  reporterName: z.string().trim().min(1).max(80),
+  status: ReportStatusSchema.default("open"),
+  resolutionNote: z.string().max(400).optional(),
+  resolvedBySub: z.string().optional(),
+  resolvedAt: z.string().optional(),
+  createdAt: z.string(),
+});
+export type ContentReport = z.infer<typeof ContentReportSchema>;
+
+export const CreateReportRequestSchema = z.object({
+  targetType: ReportTargetTypeSchema,
+  targetId: z.string().trim().min(1).max(120),
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/).optional(),
+  reason: z.string().trim().min(3).max(120),
+  details: z.string().trim().max(600).default(""),
+});
+export type CreateReportRequest = z.infer<typeof CreateReportRequestSchema>;
+
+export const AdminAuditEntrySchema = z.object({
+  auditId: z.string().min(1),
+  actorSub: z.string().min(1),
+  actorEmail: z.string().default(""),
+  actorName: z.string().min(1),
+  action: z.string().min(1).max(80),
+  targetType: z.string().min(1).max(40),
+  targetId: z.string().min(1).max(120),
+  reason: z.string().trim().min(3).max(400),
+  createdAt: z.string(),
+});
+export type AdminAuditEntry = z.infer<typeof AdminAuditEntrySchema>;
+
+export const AdminUpdateUserRequestSchema = z
+  .object({
+    role: UserRoleSchema.optional(),
+    accountStatus: AccountStatusSchema.optional(),
+    reason: z.string().trim().min(3).max(300),
+  })
+  .refine((v) => v.role !== undefined || v.accountStatus !== undefined, {
+    message: "Specify a role or account status change.",
+  });
+export type AdminUpdateUserRequest = z.infer<typeof AdminUpdateUserRequestSchema>;
+
+export const ADMIN_MODERATION_ACTIONS = ["approve", "hide", "remove", "restore", "dismiss"] as const;
+export const AdminModerationActionSchema = z.enum(ADMIN_MODERATION_ACTIONS);
+export type AdminModerationAction = z.infer<typeof AdminModerationActionSchema>;
+
+export const AdminModerateContentRequestSchema = z.object({
+  action: AdminModerationActionSchema,
+  reason: z.string().trim().min(3).max(300),
+});
+export type AdminModerateContentRequest = z.infer<typeof AdminModerateContentRequestSchema>;
+
+export const AdminCurateSpotRequestSchema = z.object({
+  regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
+  name: z.string().trim().min(2).max(120),
+  category: SpotCategorySchema,
+  city: z.string().trim().min(1).max(80),
+  address: z.string().trim().max(240).default(""),
+  summary: z.string().trim().min(5).max(600),
+  tags: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
+  coordinates: z
+    .object({
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+    })
+    .optional(),
+});
+export type AdminCurateSpotRequest = z.infer<typeof AdminCurateSpotRequestSchema>;
+
+export const AdminOverviewResponseSchema = z.object({
+  metrics: z.object({
+    totalUsers: z.number().int().nonnegative(),
+    activeUsers: z.number().int().nonnegative(),
+    suspendedUsers: z.number().int().nonnegative(),
+    adminUsers: z.number().int().nonnegative(),
+    totalTrips: z.number().int().nonnegative(),
+    totalSpots: z.number().int().nonnegative(),
+    hiddenSpots: z.number().int().nonnegative(),
+    totalThreads: z.number().int().nonnegative(),
+    hiddenThreads: z.number().int().nonnegative(),
+    openReports: z.number().int().nonnegative(),
+  }),
+  recentAudit: z.array(AdminAuditEntrySchema),
+});
+export type AdminOverviewResponse = z.infer<typeof AdminOverviewResponseSchema>;

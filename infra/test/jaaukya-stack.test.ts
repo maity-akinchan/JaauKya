@@ -46,11 +46,10 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
           Match.objectLike({
             AllowedHeaders: ["*"],
             AllowedMethods: Match.arrayWith(["PUT", "GET", "HEAD"]),
-            AllowedOrigins: Match.arrayWith([
+            AllowedOrigins: [
               "http://localhost:3000",
               "https://main.example.amplifyapp.com",
-              "*",
-            ]),
+            ],
           }),
         ]),
       },
@@ -67,7 +66,11 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     });
   });
 
-  it("configures Cognito RBAC groups for traveler and parent", () => {
+  it("configures Cognito RBAC groups for admin, traveler and parent", () => {
+    template.hasResourceProperties("AWS::Cognito::UserPoolGroup", {
+      GroupName: "admin",
+      Precedence: 0,
+    });
     template.hasResourceProperties("AWS::Cognito::UserPoolGroup", {
       GroupName: "traveler",
     });
@@ -103,10 +106,19 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
       "POST /v1/regions/{regionCode}/threads",
       "GET /v1/threads/{threadId}/comments",
       "POST /v1/threads/{threadId}/comments",
+      "POST /v1/reports",
       "POST /v1/media/presign",
       "GET /v1/media/{mediaId}",
       "POST /v1/search/places",
       "GET /v1/events",
+      "GET /v1/admin/overview",
+      "GET /v1/admin/users",
+      "PUT /v1/admin/users/{userSub}",
+      "GET /v1/admin/moderation",
+      "POST /v1/admin/moderation/reports/{reportId}/resolve",
+      "POST /v1/admin/content/{targetType}/{targetId}/moderate",
+      "POST /v1/admin/spots",
+      "GET /v1/admin/audit",
     ];
 
     for (const routeKey of expectedRoutes) {
@@ -116,8 +128,8 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     }
   });
 
-  it("provisions all 10 ARM64 Node 22 Lambda functions with matching env vars", () => {
-    template.resourceCountIs("AWS::Lambda::Function", 10);
+  it("provisions all 11 ARM64 Node 22 Lambda functions with matching env vars", () => {
+    template.resourceCountIs("AWS::Lambda::Function", 11);
 
     template.hasResourceProperties("AWS::Lambda::Function", {
       Runtime: "nodejs22.x",
@@ -193,6 +205,21 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
         ]),
       },
     });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Sid: "AdminCognitoUserAndRoleManagement",
+            Action: [
+              "cognito-idp:AdminAddUserToGroup",
+              "cognito-idp:AdminRemoveUserFromGroup",
+              "cognito-idp:AdminDisableUser",
+              "cognito-idp:AdminEnableUser",
+            ],
+          }),
+        ]),
+      },
+    });
   });
 
   it("avoids legacy PlaceIndex and ap-south-1-unsupported DetectToxicContent", () => {
@@ -203,14 +230,14 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     expect(serialized).not.toContain("comprehend:DetectToxicContent");
   });
 
-  it("provisions EventBridge Scheduler group, SNS topic, 5 CloudWatch alarms, and stack outputs", () => {
+  it("provisions EventBridge Scheduler group, SNS topic, 6 CloudWatch alarms, and stack outputs", () => {
     template.hasResourceProperties("AWS::Scheduler::ScheduleGroup", {
       Name: "jaaukya-reminders",
     });
     template.hasResourceProperties("AWS::SNS::Topic", {
       TopicName: "JaauKyaFamilyUpdates",
     });
-    template.resourceCountIs("AWS::CloudWatch::Alarm", 5);
+    template.resourceCountIs("AWS::CloudWatch::Alarm", 6);
 
     template.hasOutput("ApiBaseUrl", {});
     template.hasOutput("UserPoolId", {});

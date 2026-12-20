@@ -2,17 +2,20 @@ import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import {
   CreateCommentRequestSchema,
+  CreateReportRequestSchema,
   CreateThreadRequestSchema,
   SEEDED_COMMUNITY_THREADS,
   type CommunityComment,
   type CommunityThread,
+  type ContentReport,
   type UserRole,
 } from "@jaaukya/shared";
 import { z } from "zod";
-import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
   findSeededThread,
+  type AdminRepositoryPort,
   type CommunityRepositoryPort,
   type MediaRepositoryPort,
   type ProfileRepositoryPort,
@@ -39,7 +42,8 @@ import {
 
 export type CommunityHandlerRepo = CommunityRepositoryPort &
   MediaRepositoryPort &
-  Partial<Pick<ProfileRepositoryPort, "getProfile">>;
+  Partial<Pick<ProfileRepositoryPort, "getProfile">> &
+  Partial<Pick<AdminRepositoryPort, "putContentReport">>;
 
 export function createCommunityHandler(
   repo: CommunityHandlerRepo = defaultRepo(),
@@ -48,12 +52,45 @@ export function createCommunityHandler(
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const regionCodeParam = event.pathParameters?.regionCode;
       const threadIdParam = event.pathParameters?.threadId;
-      const authorRole: UserRole = auth.isParent && !auth.isTraveler ? "parent" : "traveler";
+      const authorRole: UserRole = auth.isAdmin
+        ? "admin"
+        : auth.isParent && !auth.isTraveler
+          ? "parent"
+          : "traveler";
+
+      // POST /v1/reports — Any active authenticated user can report content to the Admin Moderation Queue
+      if (method === "POST" && path === "/v1/reports") {
+        if (typeof repo.putContentReport !== "function") {
+          throw new HttpError(503, "REPORTS_UNAVAILABLE", "Reporting service unavailable.");
+        }
+        const body = parseJsonBody(event, CreateReportRequestSchema);
+        const regionCode = body.regionCode ? assertValidRegionCode(body.regionCode).code : undefined;
+        const report: ContentReport = {
+          reportId: `rep-${crypto.randomUUID()}`,
+          targetType: body.targetType,
+          targetId: body.targetId,
+          regionCode,
+          reason: body.reason,
+          details: body.details,
+          reporterSub: auth.sub,
+          reporterName: auth.name,
+          status: "open",
+          createdAt: new Date().toISOString(),
+        };
+        const saved = await repo.putContentReport(report);
+        logStructured("INFO", "content_report_submitted", {
+          reportId: saved.reportId,
+          targetType: saved.targetType,
+          targetId: saved.targetId,
+          reporterSub: auth.sub,
+        });
+        return jsonResponse(201, { report: saved });
+      }
 
       // GET /v1/regions/{regionCode}/threads
       if (method === "GET" && regionCodeParam && path.endsWith("/threads")) {
@@ -68,7 +105,9 @@ export function createCommunityHandler(
           byId.set(stored.id, stored);
         }
 
-        const merged = [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const merged = [...byId.values()]
+          .filter((t) => auth.isAdmin || (t.moderationStatus ?? "active") === "active")
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         const threads = await Promise.all(
           merged.map((t) => hydrateThreadPhotos(t, repo, mediaStorage))
         );
@@ -113,6 +152,7 @@ export function createCommunityHandler(
           authorRole,
           authorType: authorRole,
           isCuratedStarter: false,
+          moderationStatus: "active",
           spotId: body.spotId,
           spotName: body.spotName,
           mediaIds: validMediaIds,
@@ -136,7 +176,7 @@ export function createCommunityHandler(
       // GET /v1/threads/{threadId}/comments
       if (method === "GET" && threadIdParam && path.endsWith("/comments")) {
         const thread = (await repo.getThread(threadIdParam)) ?? findSeededThread(threadIdParam);
-        if (!thread) {
+        if (!thread || (!auth.isAdmin && (thread.moderationStatus ?? "active") !== "active")) {
           throw new HttpError(
             404,
             "THREAD_NOT_FOUND",
@@ -163,7 +203,7 @@ export function createCommunityHandler(
 
         const existingThread =
           (await repo.getThread(threadIdParam)) ?? findSeededThread(threadIdParam);
-        if (!existingThread) {
+        if (!existingThread || (!auth.isAdmin && (existingThread.moderationStatus ?? "active") !== "active")) {
           throw new HttpError(
             404,
             "THREAD_NOT_FOUND",

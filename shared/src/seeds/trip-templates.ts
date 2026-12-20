@@ -1,12 +1,12 @@
 import {
-  answerTask,
   chooseOption,
-  createSampleManaliTrip,
   withPlan,
 } from "../engine.js";
-import { Plan, Task, Trip } from "../schemas.js";
+import { Member, Plan, Task, Trip } from "../schemas.js";
 import { PredefinedTripPlan } from "../v2-schemas.js";
 import { INDIA_REGIONS } from "./regions.js";
+
+const STARTER_MEMBERS: Member[] = [{ name: "You", going: true, consent: true }];
 
 function finalizeTemplateTrip(trip: Trip): Trip {
   let current = trip;
@@ -105,7 +105,7 @@ function makePlan(opts: {
         date: "",
         link: "",
         item: "Stay",
-        party: 4,
+        party: 0,
         scope: [],
       },
       {
@@ -146,15 +146,76 @@ function makePlan(opts: {
 }
 
 function buildFamousTemplates(): PredefinedTripPlan[] {
-  const manaliBase = createSampleManaliTrip();
-  const manaliTrip: Trip = {
-    ...manaliBase,
+  const manaliTrip = finalizeTemplateTrip({
     id: "tpl-trip-manali",
     title: "Manali Winter Break",
+    origin: "Delhi",
+    destination: "Manali",
+    dates: "2 nights · Dec–Feb",
+    budget: 800000,
+    reason: "Hill town winter getaway with Solang Valley excursion and Old Manali cafes.",
+    art: 0,
+    category: "Winter",
     regionCode: "IN-HP",
     isPredefined: true,
     templateId: "tpl-in-hp-manali",
-  };
+    members: STARTER_MEMBERS,
+    options: [
+      makePlan({
+        name: "Old Manali Pine Guesthouse",
+        stay: "Old Manali Pine Guesthouse",
+        rooms: 1,
+        nights: 2,
+        bus: "HRTC Volvo Semi-Sleeper (17:00)",
+        departure: "17:00",
+        outing: "Solang Valley Day Excursion",
+        backup: "Old Manali cafes & Hadimba Heritage Walk",
+        end: "16:00",
+        roomPaise: 240000,
+        returnPaise: 150000,
+        outboundPaise: 140000,
+        foodPaise: 190000,
+        itinerary: [
+          { day: 1, time: "09:00", title: "Arrive Manali bus stand & check in" },
+          { day: 1, time: "14:00", title: "Old Manali riverside walk & lunch" },
+          { day: 2, time: "09:30", title: "Solang Valley morning outing" },
+          { day: 3, time: "11:00", title: "Mall Road bazaar & café stop" },
+          { day: 3, time: "17:00", title: "Board evening Volvo bus to Delhi" },
+        ],
+      }),
+      makePlan({
+        name: "Mall Road Snowview Lodge",
+        stay: "Mall Road Snowview Lodge",
+        rooms: 1,
+        nights: 2,
+        bus: "HRTC Volvo Semi-Sleeper (17:00)",
+        departure: "17:00",
+        outing: "Solang Valley Day Excursion",
+        backup: "Museum of Himachal Culture & Mall Road cafes",
+        end: "15:30",
+        roomPaise: 200000,
+        returnPaise: 150000,
+        outboundPaise: 140000,
+        foodPaise: 190000,
+        itinerary: [
+          { day: 1, time: "09:00", title: "Arrive Manali bus stand & check in" },
+          { day: 1, time: "14:00", title: "Mall Road stroll & local Himachali lunch" },
+          { day: 2, time: "09:30", title: "Solang Valley morning outing" },
+          { day: 3, time: "11:00", title: "Hadimba Temple & craft market" },
+          { day: 3, time: "17:00", title: "Board evening Volvo bus to Delhi" },
+        ],
+      }),
+    ],
+    selected: 0,
+    tasks: buildStandardTasks(
+      "Does the guesthouse include room heating and 24-hour hot water?",
+      "How far is the stay from the Manali Volvo boarding point?",
+      "What is our indoor backup plan if Solang Valley access is restricted?"
+    ),
+    versions: [],
+    checkIns: [],
+    revision: 1,
+  });
 
   const goaTrip = finalizeTemplateTrip({
     id: "tpl-trip-goa",
@@ -169,17 +230,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-GA",
     isPredefined: true,
     templateId: "tpl-in-ga-goa",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Riya", going: true, consent: true },
-      { name: "Kabir", going: true, consent: true },
-      { name: "Meera", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Fontainhas + Palolem",
         stay: "Palm Grove Garden Cottages",
-        rooms: 2,
+        rooms: 1,
         nights: 3,
         bus: "Madgaon to Mumbai Express",
         departure: "18:30",
@@ -222,17 +278,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-RJ",
     isPredefined: true,
     templateId: "tpl-in-rj-jaipur",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Ananya", going: true, consent: true },
-      { name: "Rohan", going: true, consent: true },
-      { name: "Tara", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Bani Park Haveli",
         stay: "Heritage Courtyard Haveli",
-        rooms: 2,
+        rooms: 1,
         nights: 2,
         bus: "Jaipur to Delhi Shatabdi",
         departure: "17:50",
@@ -275,17 +326,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-WB",
     isPredefined: true,
     templateId: "tpl-in-wb-darjeeling",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Sohini", going: true, consent: true },
-      { name: "Arjun", going: true, consent: true },
-      { name: "Dev", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Mall Road Ridge Stay",
         stay: "Cedar View Heritage Lodge",
-        rooms: 2,
+        rooms: 1,
         nights: 3,
         bus: "NJP Overnight Express",
         departure: "20:00",
@@ -328,17 +374,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-KL",
     isPredefined: true,
     templateId: "tpl-in-kl-backwaters",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Neha", going: true, consent: true },
-      { name: "Vikram", going: true, consent: true },
-      { name: "Sara", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Tea Hills + Canal Boat",
         stay: "Munnar Mist Homestay & Alleppey Villa",
-        rooms: 2,
+        rooms: 1,
         nights: 3,
         bus: "Ernakulam Evening Train",
         departure: "19:15",
@@ -381,17 +422,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-UK",
     isPredefined: true,
     templateId: "tpl-in-uk-rishikesh",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Aditi", going: true, consent: true },
-      { name: "Karan", going: true, consent: true },
-      { name: "Nikhil", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Tapovan + Landour Loop",
         stay: "Tapovan River Terrace & Landour Cottage",
-        rooms: 2,
+        rooms: 1,
         nights: 3,
         bus: "Dehradun Shatabdi Express",
         departure: "17:00",
@@ -434,17 +470,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-KA",
     isPredefined: true,
     templateId: "tpl-in-ka-hampi-coorg",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Priya", going: true, consent: true },
-      { name: "Siddharth", going: true, consent: true },
-      { name: "Maya", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Boulders & Coffee Estates",
         stay: "Hampi Heritage Lodge & Madikeri Homestay",
-        rooms: 2,
+        rooms: 1,
         nights: 4,
         bus: "Mysuru–Bengaluru Express",
         departure: "18:00",
@@ -487,17 +518,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-UP",
     isPredefined: true,
     templateId: "tpl-in-up-varanasi",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Raghav", going: true, consent: true },
-      { name: "Diya", going: true, consent: true },
-      { name: "Kunal", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Assi Ghat Heritage Stay",
         stay: "Assi Ghat Courtyard Guesthouse",
-        rooms: 2,
+        rooms: 1,
         nights: 2,
         bus: "Vande Bharat Express",
         departure: "15:00",
@@ -540,17 +566,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-LA",
     isPredefined: true,
     templateId: "tpl-in-la-ladakh",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Aarav", going: true, consent: true },
-      { name: "Isha", going: true, consent: true },
-      { name: "Zoya", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Leh + Thiksey + Nubra",
         stay: "Leh Apricot Courtyard Homestay",
-        rooms: 2,
+        rooms: 1,
         nights: 5,
         bus: "Leh Morning Flight Return",
         departure: "09:30",
@@ -593,17 +614,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-ML",
     isPredefined: true,
     templateId: "tpl-in-ml-shillong",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Ritu", going: true, consent: true },
-      { name: "Samir", going: true, consent: true },
-      { name: "Naina", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Laitumkhrah + Sohra",
         stay: "Pine Cottage Shillong",
-        rooms: 2,
+        rooms: 1,
         nights: 3,
         bus: "Guwahati Evening Return",
         departure: "19:30",
@@ -646,17 +662,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-AN",
     isPredefined: true,
     templateId: "tpl-in-an-andaman",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Anjali", going: true, consent: true },
-      { name: "Varun", going: true, consent: true },
-      { name: "Pooja", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Port Blair + Havelock",
         stay: "Padauk Lagoon Resort",
-        rooms: 2,
+        rooms: 1,
         nights: 4,
         bus: "Port Blair Return Flight",
         departure: "14:30",
@@ -699,17 +710,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     regionCode: "IN-DL",
     isPredefined: true,
     templateId: "tpl-in-dl-delhi",
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Riya", going: true, consent: true },
-      { name: "Ishaan", going: true, consent: true },
-      { name: "Sanya", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [
       makePlan({
         name: "Central Metro Heritage",
         stay: "Lodhi Neighborhood Boutique Stay",
-        rooms: 2,
+        rooms: 1,
         nights: 2,
         bus: "New Delhi Evening Departure",
         departure: "18:00",
@@ -739,19 +745,12 @@ function buildFamousTemplates(): PredefinedTripPlan[] {
     revision: 1,
   });
 
-  // Add one task answer to Manali template to mirror v1 rich starter state
-  const enrichedManali = answerTask(manaliTrip, "t-heat", {
-    text: "Reception says heating is available for an extra fee.",
-    source: "Phone",
-    date: "18 Dec",
-  });
-
   return [
     {
       templateId: "tpl-in-hp-manali",
       regionCode: "IN-HP",
       tagline: "Classic 3-day hill town break with stay comparisons & return buffer",
-      trip: enrichedManali,
+      trip: manaliTrip,
     },
     {
       templateId: "tpl-in-ga-goa",
@@ -858,7 +857,7 @@ export function createTripFromRegionTemplate(regionCode: string): Trip {
   const starterPlan = makePlan({
     name: `${region.capital} Heritage Option`,
     stay: `${firstHighlight} Courtyard Stay`,
-    rooms: 2,
+    rooms: 1,
     nights: 2,
     bus: `${region.capital} Return Express`,
     departure: "17:30",
@@ -891,11 +890,7 @@ export function createTripFromRegionTemplate(regionCode: string): Trip {
     regionCode: region.code,
     isPredefined: true,
     templateId: `tpl-${region.code.toLowerCase()}`,
-    members: [
-      { name: "You", going: true, consent: true },
-      { name: "Friend 1", going: true, consent: true },
-      { name: "Friend 2", going: true, consent: true },
-    ],
+    members: STARTER_MEMBERS,
     options: [starterPlan],
     selected: 0,
     tasks: buildStandardTasks(

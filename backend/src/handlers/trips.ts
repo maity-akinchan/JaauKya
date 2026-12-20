@@ -172,6 +172,9 @@ export function createTripsHandler(
 
       // POST /v1/trips/{tripId}/members
       if (method === "POST" && path.endsWith("/members")) {
+        if (member.role !== "OWNER") {
+          throw new HttpError(403, "OWNER_ONLY", "Only the trip creator can invite members.");
+        }
         const body = parseJsonBody(event, AddMemberBodySchema);
         await repo.putMemberGrant({
           tripId,
