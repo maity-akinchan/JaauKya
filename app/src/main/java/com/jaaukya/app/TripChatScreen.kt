@@ -546,6 +546,14 @@ internal fun TripChatScreen(
             onPickTag = { draft = it.take(600) },
         )
 
+        // Small rotating tip above the chatbox
+        Text(
+            text = tip,
+            fontSize = 11.sp,
+            color = JaauKyaColors.Muted,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+
         // Composer Row
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -591,14 +599,6 @@ internal fun TripChatScreen(
                 onClick = { send() },
             )
         }
-
-        // Small rotating tip below the chatbox
-        Text(
-            text = tip,
-            fontSize = 11.sp,
-            color = JaauKyaColors.Muted,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
     }
 }
 

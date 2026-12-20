@@ -74,6 +74,13 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
         )
     }
 
+    CoralPillButton(
+        text = "Plan step by step · map",
+        leadingIcon = Icons.Rounded.Map,
+        onClick = { edit = "planner" },
+        modifier = Modifier.fillMaxWidth(),
+    )
+
     // Inline Option Comparison Card (replaces AlertDialog)
     if (compareIndex in t.options.indices && compareIndex != t.selected) {
         val alt = t.choose(compareIndex)
@@ -286,6 +293,7 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
                     Text(stop.time, Modifier.widthIn(min = 56.dp), color = JaauKyaColors.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Box(Modifier.padding(horizontal = 10.dp).size(8.dp).background(JaauKyaColors.Coral, CircleShape))
                     Text(stop.title, Modifier.weight(1f), color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    stop.cost?.let { Text(money(it), color = JaauKyaColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(end = 6.dp)) }
                     Icon(Icons.Rounded.ChevronRight, null, tint = JaauKyaColors.Muted, modifier = Modifier.size(18.dp))
                 }
             }
@@ -358,6 +366,7 @@ fun PlanScreen(t: Trip, update: (Trip) -> Unit, aws: AwsGatewayClient? = null) {
                 close()
             }
         }
+        "planner" -> TripPlannerDialog(t, aws, update, close)
         "stop" -> EditStop(plan, index, close, save)
         "price" -> EditPrice(t, index, close, save)
     }

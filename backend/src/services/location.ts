@@ -1,7 +1,25 @@
 import crypto from "node:crypto";
 import { GeoPlacesClient, SearchTextCommand, type SearchTextResultItem } from "@aws-sdk/client-geo-places";
-import { getRegionByCode, INDIA_REGIONS, type Spot, type SpotCategory } from "@jaaukya/shared";
+import { CalculateRoutesCommand, GeoRoutesClient } from "@aws-sdk/client-geo-routes";
+import {
+  estimateRouteLeg,
+  formatEtaLabel,
+  getRegionByCode,
+  INDIA_REGIONS,
+  type GeoPoint,
+  type RouteLegEstimate,
+  type Spot,
+  type SpotCategory,
+} from "@jaaukya/shared";
 import { logStructured } from "../lib/http.js";
+
+export interface LocationRoutesPort {
+  calculateRoute(input: {
+    from: GeoPoint;
+    to: GeoPoint;
+    mode?: string;
+  }): Promise<RouteLegEstimate>;
+}
 
 export interface LocationPlacesPort {
   searchPlaces(input: {
@@ -175,6 +193,75 @@ export class AwsLocationPlacesService implements LocationPlacesPort {
         reason: err instanceof Error ? err.message : String(err),
       });
       return [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}
+
+export class AwsLocationRoutesService implements LocationRoutesPort {
+  constructor(
+    private readonly client: Pick<GeoRoutesClient, "send"> | null = new GeoRoutesClient({}),
+    private readonly enabled: boolean = process.env.DISABLE_LOCATION_ROUTES !== "true",
+    private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
+  ) {}
+
+  async calculateRoute(input: {
+    from: GeoPoint;
+    to: GeoPoint;
+    mode?: string;
+  }): Promise<RouteLegEstimate> {
+    if (!this.enabled || !this.client) {
+      return estimateRouteLeg(input.from, input.to, input.mode);
+    }
+    const modeLower = (input.mode ?? "").toLowerCase();
+    const travelMode =
+      modeLower === "walk" || modeLower === "pedestrian"
+        ? "Pedestrian"
+        : modeLower === "bike" || modeLower === "scooter"
+          ? "Scooter"
+          : "Car";
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const command = new CalculateRoutesCommand({
+        Origin: [input.from.lng, input.from.lat],
+        Destination: [input.to.lng, input.to.lat],
+        TravelMode: travelMode,
+      });
+      const response = await Promise.race([
+        this.client.send(command),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`geo_routes timed out after ${this.timeoutMs}ms`)),
+            this.timeoutMs
+          );
+        }),
+      ]);
+      const summary = response.Routes?.[0]?.Summary;
+      const distanceMeters = summary?.Distance;
+      const durationSeconds = summary?.Duration;
+      if (
+        typeof distanceMeters === "number" &&
+        typeof durationSeconds === "number" &&
+        distanceMeters >= 0 &&
+        durationSeconds >= 0
+      ) {
+        const distanceKm = Number((distanceMeters / 1000).toFixed(1));
+        const estimatedMinutes = Math.max(distanceKm === 0 ? 0 : 1, Math.round(durationSeconds / 60));
+        return {
+          distanceKm,
+          estimatedMinutes,
+          etaLabel: formatEtaLabel(estimatedMinutes),
+          basis: "location_route",
+        };
+      }
+      return estimateRouteLeg(input.from, input.to, input.mode);
+    } catch (err) {
+      logStructured("WARN", "location_routes_fallback", {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return estimateRouteLeg(input.from, input.to, input.mode);
     } finally {
       if (timer) clearTimeout(timer);
     }

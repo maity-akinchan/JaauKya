@@ -473,6 +473,7 @@ fun TripDetailScreen(
     onEditTrip: () -> Unit,
     onUpdate: (Trip) -> Unit,
     onNavigateTab: (Int) -> Unit,
+    onInvite: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var showGroupEditor by rememberSaveable(trip.id) { mutableStateOf(false) }
@@ -663,6 +664,16 @@ fun TripDetailScreen(
                         icon = Icons.Rounded.CheckCircle,
                     )
                 }
+            }
+
+            if (onInvite != null) {
+                CoralPillButton(
+                    text = "Invite a friend",
+                    leadingIcon = Icons.Rounded.PersonAdd,
+                    soft = true,
+                    onClick = onInvite,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             CoralPillButton(

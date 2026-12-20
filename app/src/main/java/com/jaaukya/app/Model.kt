@@ -102,6 +102,7 @@ data class Stop(
     val longitude: Double? = null,
     val placeId: String? = null,
     val category: String? = null,
+    val cost: Long? = null,
 )
 
 @Serializable

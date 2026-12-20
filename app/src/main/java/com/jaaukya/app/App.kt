@@ -506,6 +506,19 @@ fun JaauKya(
                                                     onEditTrip = { editingTrip = true },
                                                     onUpdate = ::updateTrip,
                                                     onNavigateTab = { activeTab = it },
+                                                    onInvite = {
+                                                        scope.launch {
+                                                            aws.createCircleInvite().onSuccess { code ->
+                                                                val base = BuildConfig.WEB_APP_URL.trimEnd('/')
+                                                                val invitation = if (base.startsWith("https://")) "$base/profile/#invite=$code" else code
+                                                                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                                    type = "text/plain"
+                                                                    putExtra(android.content.Intent.EXTRA_TEXT, "Join my trip \"${currentTrip.title}\" on Jaau Kya! $invitation")
+                                                                }
+                                                                context.startActivity(android.content.Intent.createChooser(intent, "Invite a friend"))
+                                                            }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t create invite.") }
+                                                        }
+                                                    },
                                                 )
                                                 1 -> Column(
                                                     modifier = Modifier

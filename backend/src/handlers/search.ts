@@ -3,7 +3,6 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda
 import { presentThread } from "../services/gallery.js";
 import {
   EnrichPlaceRequestSchema,
-  estimateRouteLeg,
   PlaceSearchRequestSchema,
   searchSeedsLocally,
   SEEDED_UPCOMING_EVENTS,
@@ -26,7 +25,12 @@ import {
 } from "../lib/dynamo.js";
 import { assertValidRegionCode, handleHttp, HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
 import { AwsAiSynthesisService, type AiSynthesisPort } from "../services/ai-synthesis.js";
-import { AwsLocationPlacesService, type LocationPlacesPort } from "../services/location.js";
+import {
+  AwsLocationPlacesService,
+  AwsLocationRoutesService,
+  type LocationPlacesPort,
+  type LocationRoutesPort,
+} from "../services/location.js";
 import {
   AwsMediaStorageService,
   hydrateSpotPhotos,
@@ -83,7 +87,8 @@ export function createSearchHandler(
   locationPlaces: LocationPlacesPort = new AwsLocationPlacesService(),
   webSearch: WebSearchPort = new ConfigurableWebSearchService(),
   aiSynthesis: AiSynthesisPort = new AwsAiSynthesisService(),
-  mediaStorage: MediaStoragePort = new AwsMediaStorageService()
+  mediaStorage: MediaStoragePort = new AwsMediaStorageService(),
+  locationRoutes: LocationRoutesPort = new AwsLocationRoutesService()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
@@ -127,7 +132,7 @@ export function createSearchHandler(
           mode: z.string().max(24).optional(),
         }).strict();
         const body = parseJsonBody(event, RouteReq);
-        return jsonResponse(200, estimateRouteLeg(body.from, body.to, body.mode));
+        return jsonResponse(200, await locationRoutes.calculateRoute(body));
       }
 
       // POST /v1/places/enrich — Cached Location + Public Web Reviews + AI summary for custom stays/restaurants

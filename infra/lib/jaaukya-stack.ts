@@ -260,6 +260,7 @@ export class JaauKyaStack extends cdk.Stack {
       deadLetterQueue: { queue: tripDeletionDlq, maxReceiveCount: 5 },
     });
 
+    const enableReservedConcurrency = process.env.ENABLE_RESERVED_CONCURRENCY === "true";
     const commonLambdaProps = (fnId: string, entryFile: string, handlerName = "handler") => ({
       entry: path.join(backendDir, entryFile),
       handler: handlerName,
@@ -267,7 +268,7 @@ export class JaauKyaStack extends cdk.Stack {
       architecture: lambda.Architecture.ARM_64,
       memorySize: 256,
       timeout: cdk.Duration.seconds(15),
-      reservedConcurrentExecutions: 10,
+      ...(enableReservedConcurrency ? { reservedConcurrentExecutions: 10 } : {}),
       tracing: lambda.Tracing.ACTIVE,
       logGroup: new logs.LogGroup(this, `${fnId}Logs`, {
         retention: logs.RetentionDays.TWO_WEEKS,
@@ -302,7 +303,7 @@ export class JaauKyaStack extends cdk.Stack {
     const tripDeletionFn = new nodejs.NodejsFunction(this, "TripDeletionFn", {
       ...commonLambdaProps("TripDeletionFn", "trip-deletion.ts"),
       timeout: cdk.Duration.seconds(60),
-      reservedConcurrentExecutions: 2,
+      ...(enableReservedConcurrency ? { reservedConcurrentExecutions: 2 } : {}),
       environment: { TABLE_NAME: table.tableName },
     });
     table.grantReadWriteData(tripDeletionFn);
@@ -513,6 +514,13 @@ export class JaauKyaStack extends cdk.Stack {
       new iam.PolicyStatement({
         sid: "SearchEventsGeoPlacesV2",
         actions: ["geo-places:SearchText"],
+        resources: ["*"],
+      })
+    );
+    searchEventsFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "SearchEventsGeoRoutesV2",
+        actions: ["geo-routes:CalculateRoutes"],
         resources: ["*"],
       })
     );
