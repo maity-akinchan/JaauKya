@@ -1,0 +1,60 @@
+package com.jaaukya.app.network
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+internal data class JoinRequest(val sub: String, val name: String)
+
+@Serializable
+internal data class SocialRoom(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val ownerSub: String,
+    val ownerName: String,
+    val status: String,
+    val slots: Int = 0,
+    val tripId: String? = null,
+    val requests: List<JoinRequest> = emptyList(),
+) {
+    val canChat get() = status == "joined" || status == "owner"
+    val canRequest get() = kind == "invite" && status == "invited" && slots > 0
+}
+
+@Serializable
+internal data class SocialMessage(
+    val id: String,
+    val text: String,
+    val authorSub: String,
+    val authorName: String,
+    val createdAt: String,
+)
+
+@Serializable
+internal data class NewRoom(
+    val kind: String,
+    val title: String,
+    val memberSubs: List<String>,
+    val tripId: String? = null,
+    val slots: Int? = null,
+) {
+    val valid get() = memberSubs.size in 1..20 && memberSubs.distinct().size == memberSubs.size &&
+        when (kind) {
+            "direct" -> memberSubs.size == 1
+            "group" -> title.trim().length in 1..80
+            "invite" -> title.trim().length in 1..80 && !tripId.isNullOrBlank() && (slots ?: 0) in 1..20
+            else -> false
+        }
+}
+
+@Serializable
+internal data class SocialAction(val action: String, val text: String? = null, val sub: String? = null)
+
+@Serializable
+internal data class SocialInbox(val rooms: List<SocialRoom>)
+
+@Serializable
+internal data class CreatedRoom(val room: SocialRoom)
+
+@Serializable
+internal data class SocialHistory(val messages: List<SocialMessage>)

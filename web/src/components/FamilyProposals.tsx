@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import type { CircleConnection, Trip, Version } from "@jaaukya/shared";
-import { fetchCircle, fetchProposalHistory, publishProposal, revokeProposal } from "@/lib/api";
+import { acceptFamilyRequest, fetchCircle, fetchProposalHistory, publishProposal, revokeProposal } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 import { ApiClientError, CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
@@ -19,6 +19,7 @@ export function FamilyProposals({
   trip: Trip;
   refreshTrip: () => Promise<void>;
 }) {
+  const [accepting, setAccepting] = useState(false);
   const [circle, setCircle] = useState<CircleConnection[] | null>(null);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [circleError, setCircleError] = useState("");
@@ -240,6 +241,33 @@ export function FamilyProposals({
                       <p className="font-bold text-[#141923]">{feedback.authorName || "Reviewer"} · {feedback.action} · {feedback.item}</p>
                       <p className="mt-1 whitespace-pre-wrap break-words text-[#374151]">{feedback.text}</p>
                       <p className="mt-1 text-[#6B7280]">{feedback.date}</p>
+                      {!version.revoked && feedback.id && ["Ask", "Change"].includes(feedback.action) && (
+                        trip.tasks.some(task => task.id === `family-${version.number}-${feedback.id}`)
+                          ? <p className="mt-2 font-bold text-[#1D7A56]">Added to checklist</p>
+                          : <details className="mt-2">
+                              <summary className="cursor-pointer font-bold">Review for group checklist</summary>
+                              <form onSubmit={async event => {
+                                event.preventDefault();
+                                const question = String(new FormData(event.currentTarget).get("question")).trim();
+                                if (!question || accepting || !feedback.id) return;
+                                setAccepting(true);
+                                setHistoryError("");
+                                try {
+                                  await acceptFamilyRequest(session, trip, version.number, feedback.id, question, feedback.item);
+                                  await refreshTrip();
+                                } catch (err) {
+                                  setHistoryError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
+                                  setNeedsReview(true);
+                                } finally { setAccepting(false); }
+                              }}>
+                                <label>Edit the wording before sharing with the group (240 characters)
+                                  <textarea name="question" className={inputClass} defaultValue={feedback.text}
+                                    required maxLength={240} rows={3} />
+                                </label>
+                                <button disabled={accepting} className={linkClass}>Accept and add to checklist</button>
+                              </form>
+                            </details>
+                      )}
                     </li>
                   ))}
                 </ul>

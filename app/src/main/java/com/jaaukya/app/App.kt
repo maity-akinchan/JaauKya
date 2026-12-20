@@ -362,7 +362,9 @@ fun JaauKya(
                 val isParentOnly = activeProfile.isParent && !isAdmin
                 val maxHomeTab = if (isAdmin) 4 else 3
                 val safeHomeTab = homeTab.coerceIn(0, maxHomeTab)
+                var showChats by remember(activeSession.sub, activeProfile.role) { mutableStateOf(false) }
 
+                var openMyPhotos by remember(activeSession.sub) { mutableStateOf(false) }
                 Scaffold(
                     containerColor = JaauKyaColors.Canvas,
                     bottomBar = {
@@ -371,12 +373,12 @@ fun JaauKya(
                                 selectedTab = activeTab,
                                 onSelectTab = { activeTab = it },
                             )
-                            currentRegion != null -> {}
+                            currentRegion != null || showChats -> {}
                             else -> HomeBottomBar(
                                 selectedTab = safeHomeTab,
                                 isParentOnly = isParentOnly,
                                 isAdmin = isAdmin,
-                                onSelectTab = { homeTab = it },
+                                onSelectTab = { openMyPhotos = false; homeTab = it },
                             )
                         }
                     },
@@ -512,6 +514,27 @@ fun JaauKya(
                                 }
                             }
 
+                            showChats -> SocialScreen(
+                                aws = aws,
+                                self = activeSession.sub,
+                                circle = circle,
+                                trips = trips,
+                                onFailure = { handleApiFailure(it, "Couldn’t load chats.") },
+                                onClose = {
+                                    showChats = false
+                                    scope.launch {
+                                        aws.fetchTrips().onSuccess { trips = it }
+                                            .onFailure { syncNotice = handleApiFailure(it, "Couldn’t refresh trips.") }
+                                    }
+                                },
+                                onOpenTrip = { trip ->
+                                    trips = listOf(trip) + trips.filterNot { it.id == trip.id }
+                                    selectedTripId = trip.id
+                                    activeTab = 0
+                                    showChats = false
+                                },
+                            )
+
                             currentRegion != null -> {
                                 RegionDetailScreen(
                                     region = currentRegion,
@@ -545,6 +568,7 @@ fun JaauKya(
                                         )
                                     } else {
                                         TripShelf(
+                                            onOpenChats = if (activeProfile.role == "traveler") ({ showChats = true }) else null,
                                             trips = trips,
                                             isSignedIn = true,
                                             userName = activeProfile.displayName.ifBlank { activeSession.name },
@@ -569,14 +593,13 @@ fun JaauKya(
                                         onUseFeaturedTrip = if (isParentOnly) null else ({ cloned -> createNewTrip(cloned, openTab = 1) }),
                                         onStartCustomTrip = if (isParentOnly) null else ({ editingTrip = true }),
                                     )
-                                    2 -> CommunityHubScreen(
+                                    2 -> GalleryScreen(
+                                        openMyPhotos = openMyPhotos,
                                         regions = regions,
                                         profile = activeProfile,
-                                        profileStore = profileStore,
+                                        circle = circle,
+                                        trips = trips,
                                         aws = aws,
-                                        isSignedIn = true,
-                                        onOpenRegion = { reg -> selectedRegionCode = reg.code },
-                                        onLocalDataChanged = { localDataVersion++ },
                                     )
                                     3 -> if (isAdmin) {
                                         AdminPortalScreen(
@@ -599,6 +622,7 @@ fun JaauKya(
                                             regions = regions,
                                             session = activeSession,
                                             statusNotice = syncNotice,
+                                            onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
                                             onSaveProfile = ::saveUserProfile,
                                             onAddCircleContact = { name, email, phone, relation, role ->
                                                 scope.launch {
@@ -631,6 +655,7 @@ fun JaauKya(
                                         regions = regions,
                                         session = activeSession,
                                         statusNotice = syncNotice,
+                                        onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
                                         onSaveProfile = ::saveUserProfile,
                                         onAddCircleContact = { name, email, phone, relation, role ->
                                             scope.launch {
@@ -788,7 +813,7 @@ private fun HomeBottomBar(
     val entries = buildList {
         add(if (isParentOnly) "Family" to Icons.Rounded.Favorite else "Trips" to Icons.Rounded.Home)
         add("Explore" to Icons.Rounded.Explore)
-        add("Community" to Icons.Rounded.Forum)
+        add("Gallery" to Icons.Rounded.PhotoLibrary)
         if (isAdmin) {
             add("Admin" to Icons.Rounded.AdminPanelSettings)
         }

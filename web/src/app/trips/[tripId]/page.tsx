@@ -1,34 +1,28 @@
 "use client";
 
 import { TripRoom } from "@/components/TripRoom";
+import { EmergencyCard } from "@/components/EmergencyCard";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import {
   activePlan,
   calculateCost,
+  evaluateTaskStatus,
   formatMoney,
   getRegionByCode,
-  type ConcernAnalysis,
   type Feedback,
   type Trip,
   type Version,
-  type VoiceLanguageCode,
 } from "@jaaukya/shared";
 import {
   ArrowLeft,
   Bus,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
-  HelpCircle,
   Hotel,
-  Mic,
-  MicOff,
   RefreshCw,
-  Send,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
@@ -37,14 +31,13 @@ import { ParentCompanionChat } from "@/components/ParentCompanionChat";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import type { AuthSession } from "@/lib/auth";
 import {
-  askConcern,
   fetchProposalDetail,
   fetchTripPlanForPreview,
   submitParentFeedback,
   type ProposalDetailResponse,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
-import { startLiveVoiceCapture, type LiveVoiceController } from "@/lib/transcribe";
+
 
 const SLIDE_TITLES = [
   "Why",
@@ -54,12 +47,6 @@ const SLIDE_TITLES = [
   "Checks",
   "Updates",
 ] as const;
-
-const LANGUAGES: Array<{ code: VoiceLanguageCode; label: string }> = [
-  { code: "hi-IN", label: "हिन्दी" },
-  { code: "en-IN", label: "English" },
-  { code: "bn-IN", label: "বাংলা" },
-];
 
 function wrapTripAsPreviewVersion(trip: Trip): ProposalDetailResponse {
   const version: Version = {
@@ -96,7 +83,7 @@ function TripDetailRoute({ session }: { session: AuthSession }) {
   const versionNum = Number(search.get("v") ?? "1");
   return (
     <TripDetailContent
-      key={`${tripId}:${isPreviewMode}:${isSharedSnapshot}:${versionNum}`}
+      key={`${session.sub}:${tripId}:${isPreviewMode}:${isSharedSnapshot}:${versionNum}`}
       session={session}
       tripId={tripId}
       isPreviewMode={isPreviewMode}
@@ -124,25 +111,18 @@ function TripDetailContent({
   const [slide, setSlide] = useState(0);
 
   // Voice & Q&A state
-  const [lang, setLang] = useState<VoiceLanguageCode>("hi-IN");
   const [draft, setDraft] = useState("");
   const [sendingDraft, setSendingDraft] = useState(false);
   const [question, setQuestion] = useState("");
-  const [listening, setListening] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [analysis, setAnalysis] = useState<ConcernAnalysis | null>(null);
-  const [voiceError, setVoiceError] = useState("");
   const [feedbackLog, setFeedbackLog] = useState<Feedback[]>([]);
   const [feedbackError, setFeedbackError] = useState("");
   const [sentBanner, setSentBanner] = useState("");
-  const voiceRef = useRef<LiveVoiceController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setData(null);
     setLoadError("");
     setSlide(0);
-    setAnalysis(null);
     setFeedbackError("");
     setSentBanner("");
 
@@ -162,86 +142,14 @@ function TripDetailContent({
     return () => { cancelled = true; };
   }, [session, tripId, versionNum, isPreviewMode]);
 
-  useEffect(() => {
-    return () => {
-      window.speechSynthesis?.cancel();
-      voiceRef.current?.stop();
-      voiceRef.current = null;
-    };
-  }, []);
-
-  function speak(text: string, language: string) {
-    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-      setVoiceError("Reading aloud isn’t available on this device.");
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const speech = new SpeechSynthesisUtterance(text);
-    speech.lang = language === "hinglish" ? "hi-IN" : language;
-    speech.rate = 0.92;
-    speech.onerror = event => {
-      if (!["canceled","interrupted"].includes(event.error)) setVoiceError("Couldn’t read aloud. Check your device’s voice settings.");
-    };
-    window.speechSynthesis.speak(speech);
-  }
-
-  async function toggleMic() {
-    window.speechSynthesis?.cancel();
-    setVoiceError("");
-    if (listening) {
-      voiceRef.current?.stop();
-      voiceRef.current = null;
-      setListening(false);
-      return;
-    }
-    if (!session) return;
-    try {
-      setListening(true);
-      voiceRef.current = await startLiveVoiceCapture({
-        session,
-        languageCode: lang,
-        onTranscript: (text) => setQuestion(text),
-        onError: (msg) => {
-          setVoiceError(msg);
-          setListening(false);
-        },
-      });
-    } catch (err) {
-      setVoiceError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.voiceUnavailable));
-      setListening(false);
-    }
-  }
-
-  async function handleAsk(customPrompt?: string) {
-    const text = (customPrompt ?? question).trim();
-    if (!text || !session || !data) return;
-    window.speechSynthesis?.cancel();
-    setAnalysis(null);
-    setAsking(true);
-    setVoiceError("");
-    setSentBanner("");
-    try {
-      const res = await askConcern(
-        session,
-        tripId,
-        text,
-        lang,
-        isPreviewMode ? undefined : data.version.number
-      );
-      setAnalysis(res);
-    } catch (err) {
-      setVoiceError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.checkPlanFailed));
-    } finally {
-      setAsking(false);
-    }
-  }
-
   async function handleSendFeedback(
     action: "Ask" | "Change" | "Looks good" | "Let’s talk",
     item: string,
     text: string
   ) {
-    if (!session || !data) return false;
+    if (!session || !data || !canSendFeedback || sendingDraft) return false;
+    setSendingDraft(true);
+    setSentBanner("");
     setFeedbackError("");
     try {
       const saved = await submitParentFeedback(session, tripId, data.version.number, {
@@ -250,11 +158,13 @@ function TripDetailContent({
         text,
       });
       setFeedbackLog((prev) => [...prev, saved]);
-      setSentBanner("Your message was sent to the organiser.");
+      setSentBanner(action === "Looks good" ? `Approval recorded for v${data.version.number}.` : "Your message was sent to the organiser.");
       return true;
     } catch (err) {
       setFeedbackError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.feedbackFailed));
       return false;
+    } finally {
+      setSendingDraft(false);
     }
   }
 
@@ -290,9 +200,9 @@ function TripDetailContent({
   const cost = version.costs ? calculateCost(trip) : null;
   const slideTitles = version.costs ? SLIDE_TITLES : SLIDE_TITLES.filter((title) => title !== "Quotes");
   const activeSlide = slideTitles[slide];
-  const answeredCount = trip.tasks.filter((t) => t.frozenStatus === "Answered").length;
+  const answeredCount = trip.tasks.filter((t) => evaluateTaskStatus(trip, t) === "Answered").length;
   const region = trip.regionCode ? getRegionByCode(trip.regionCode) : undefined;
-  const canSendFeedback = !isPreviewMode && !isSharedSnapshot && !version.revoked;
+  const canSendFeedback = !isPreviewMode && !isSharedSnapshot && !version.revoked && version.recipientSub === session.sub;
 
   return (
     <main id="main-content" className="mx-auto min-h-dvh max-w-lg bg-[#FAF8F5] pb-16">
@@ -347,6 +257,8 @@ function TripDetailContent({
             }}
           />
         )}
+
+        {isPreviewMode && <EmergencyCard key={"safety-" + session.sub + tripId} trip={trip} />}
 
         {isPreviewMode && <TripRoom key={session.sub + tripId} session={session} id={tripId} regionCode={trip.regionCode} />}
 
@@ -500,7 +412,7 @@ function TripDetailContent({
                 Group checklist ({answeredCount} of {trip.tasks.length} answered)
               </p>
               {trip.tasks.map((task) => {
-                const st = task.frozenStatus ?? "Open";
+                const st = evaluateTaskStatus(trip, task);
                 const ans = task.answers[task.answers.length - 1];
                 return (
                   <div key={task.id} className="rounded-2xl bg-[#FAF8F5] p-3.5">
@@ -571,154 +483,18 @@ function TripDetailContent({
 
         {/* Multilingual Voice + Grounded Q&A */}
         <section className="mt-5 rounded-[28px] bg-white p-5 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />
-              <h2 className="text-base font-extrabold text-[#141923]">Ask SafarSaathi</h2>
-            </div>
-            <div className="flex gap-1.5">
-              {LANGUAGES.map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => setLang(item.code)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                    lang === item.code
-                      ? "bg-[#141923] text-white"
-                      : "bg-[#F1F3F5] text-[#6B7280]"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={toggleMic}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition ${
-                listening ? "animate-pulse bg-[#B85C14]" : "bg-[#EE7A44]"
-              }`}
-              aria-label="Speak question"
-            >
-              {listening ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
-            </button>
-            <label htmlFor="ask-plan-input" className="visually-hidden">
-              Ask about this plan
-            </label>
-            <input
-              id="ask-plan-input"
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder={
-                lang === "bn-IN"
-                  ? "হোটেলে হিটার আছে কি?"
-                  : lang === "hi-IN"
-                    ? "Hotel mein heater hai kya?"
-                    : version.costs ? "Ask about stay, bus, budget…" : "Ask about the stay or itinerary…"
-              }
-              className="min-w-0 flex-1 rounded-full bg-[#F1F3F5] px-4 text-base outline-none focus:ring-2 focus:ring-[#EE7A44]"
+          {!version.revoked && (
+            <ParentCompanionChat
+              session={session}
+              tripId={tripId}
+              tripTitle={trip.title}
+              versionNumber={isPreviewMode ? undefined : version.number}
+              planText={[trip.title, trip.destination, trip.dates, plan.stay, plan.bus, plan.departure, version.note].filter(Boolean).join(". ")}
+              onQuestion={setQuestion}
+              onFeedback={canSendFeedback ? handleSendFeedback : undefined}
+              sending={sendingDraft}
             />
-            <button
-              type="button"
-              disabled={asking || !question.trim()}
-              onClick={() => handleAsk()}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#141923] text-white disabled:opacity-40"
-              aria-label="Ask"
-            >
-              <Send className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {/* One-tap multilingual demo prompts */}
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {[
-              "Hotel mein heater hai?",
-              "সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো",
-              "What is the return fare?",
-            ].map((sample) => (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => {
-                  setQuestion(sample);
-                  void handleAsk(sample);
-                }}
-                className="rounded-full bg-[#FAF8F5] px-3 py-1 text-xs font-medium text-[#6B7280] hover:bg-[#FCE0CE] hover:text-[#141923]"
-              >
-                {sample}
-              </button>
-            ))}
-          </div>
-
-          {voiceError && (
-            <p role="alert" className="mt-2 text-xs font-medium text-[#B85C14]">
-              {voiceError}
-            </p>
           )}
-
-          {analysis && (
-            <div className="mt-4 rounded-2xl bg-[#FFF4EA] p-4">
-              <div className="flex items-center justify-between text-xs font-bold">
-                <span className="inline-flex items-center gap-1 text-[#141923]">
-                  {analysis.groundingStatus === "RECORDED" ? (
-                    <CheckCircle2 className="h-4 w-4 text-[#1D7A56]" aria-hidden="true" />
-                  ) : (
-                    <HelpCircle className="h-4 w-4 text-[#B85C14]" aria-hidden="true" />
-                  )}
-                  {{ RECORDED: "From the plan", UNCONFIRMED: "Still to confirm", NEEDS_RECHECK: "Worth checking again", TIMING_CONFLICT: "Times overlap" }[analysis.groundingStatus]}
-                </span>
-                <span className="text-[#6B7280]">
-                  <button type="button" disabled={listening} onClick={() => speak(analysis.answerSummary, analysis.language)}>Read aloud</button>
-                </span>
-              </div>
-              <p className="mt-2 text-sm font-semibold text-[#141923]">{analysis.answerSummary}</p>
-
-              {analysis.citations.map((cit) => (
-                <p key={cit.taskId} className="mt-2 rounded-xl bg-white p-2.5 text-xs text-[#6B7280]">
-                  <strong className="text-[#141923]">{cit.owner}</strong> ({cit.date}) · {cit.source}
-                </p>
-              ))}
-
-              {analysis.suggestedChangePreview && (
-                <div className="mt-2.5 rounded-xl bg-white p-3 text-xs">
-                  <p className="font-bold text-[#141923]">
-                    {analysis.suggestedChangePreview.currentValue} →{" "}
-                    {analysis.suggestedChangePreview.requestedValue}
-                  </p>
-                  <p className="mt-1 text-[#B85C14]">{analysis.suggestedChangePreview.impactNote}</p>
-                </div>
-              )}
-
-              {canSendFeedback && analysis.suggestedChecklistTask && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSendFeedback(
-                      analysis.suggestedChangePreview ? "Change" : "Ask",
-                      analysis.suggestedChecklistTask!.item,
-                      analysis.suggestedChecklistTask!.question
-                    )
-                  }
-                  className="mt-3 rounded-full bg-[#EE7A44] px-4 py-2 text-xs font-bold text-white"
-                >
-                  Ask the organiser
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="mt-3 flex flex-wrap gap-4 text-sm font-bold">
-            <button type="button" disabled={listening} onClick={()=>speak({
-              "en-IN": "Let’s look at the proposed trip together. ",
-              "hi-IN": "आइए, साथ में यात्रा की योजना समझते हैं। ",
-              "bn-IN": "চলুন, একসঙ্গে ভ্রমণের পরিকল্পনা দেখে নিই। ",
-            }[lang] + [trip.title,trip.destination,trip.dates,plan.stay,plan.bus,plan.departure,version.note].filter(Boolean).join(". "),lang)}>Read plan aloud</button>
-            <button type="button" onClick={() => window.speechSynthesis?.cancel()}>Stop reading</button>
-          </div>
           {canSendFeedback && (
             <>
               <div className="mt-4 rounded-2xl bg-[#FAF8F5] p-4">
@@ -738,14 +514,13 @@ function TripDetailContent({
                 <button type="button" disabled={sendingDraft || !draft.trim()}
                   className="rounded-full bg-[#141923] px-4 py-2 text-sm text-white disabled:opacity-50"
                   onClick={async()=>{
-                    setSendingDraft(true);
-                    try { if (await handleSendFeedback("Change","Plan",draft.trim())) setDraft(""); }
-                    finally { setSendingDraft(false); }
+                    if (await handleSendFeedback("Change","Plan",draft.trim())) setDraft("");
                   }}>Send suggestions to the organiser</button>
               </div>
               <div className="mt-4 flex gap-2 border-t border-[#F3F4F6] pt-4">
                 <button
                   type="button"
+                  disabled={sendingDraft}
                   onClick={() =>
                     handleSendFeedback(
                       "Looks good",
@@ -755,10 +530,11 @@ function TripDetailContent({
                   }
                   className="flex-1 rounded-full bg-[#EAF6F0] py-2.5 text-xs font-extrabold text-[#1D7A56]"
                 >
-                  Looks good
+                  Looks good · Approve v{version.number}
                 </button>
                 <button
                   type="button"
+                  disabled={sendingDraft}
                   onClick={() =>
                     handleSendFeedback(
                       "Let’s talk",
@@ -808,14 +584,6 @@ function TripDetailContent({
           )}
         </section>
 
-        <div className="mt-5">
-          <ParentCompanionChat
-            session={session}
-            tripId={tripId}
-            tripTitle={trip.title}
-            versionNumber={isPreviewMode ? undefined : version.number}
-          />
-        </div>
       </section>
     </main>
   );

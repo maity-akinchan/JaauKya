@@ -172,7 +172,7 @@ data class Task(
 }
 
 @Serializable
-data class Feedback(val item: String, val text: String, val date: String = now(), val action: String = "Ask", val authorName: String? = null)
+data class Feedback(val item: String, val text: String, val date: String = now(), val action: String = "Ask", val authorName: String? = null, val id: String? = null)
 
 @Serializable
 data class Version(
@@ -500,9 +500,9 @@ fun sampleTrips(): List<Trip> = listOf(
 fun matchConcernLocally(trip: Trip, question: String, language: String = "en-IN"): ConcernAnalysis {
     val q = question.lowercase(Locale.ROOT)
     val plan = trip.plan
-    val mentionsEarlierTime = Regex("(5\\s*pm|17:00|4:30|saade\\s*chaar|paanch|পাঁচ|পাচ|पाँच|पांच|before dark|andhera|shaam|সন্ধ্যা)")
-        .containsMatchIn(q)
-
+    val mentionsEarlierTime =
+        Regex("return|come back|be back|reach home|finish|leave|वापस|लौट|wapas|ফিরে|ফেরো|ফিরতে").containsMatchIn(q) &&
+        Regex("earlier|before|by |[0-9]|dark|andhera|shaam|paanch|chaar|पहले|बजे|মধ্যে|সন্ধ্যা|আগে").containsMatchIn(q)
     if (mentionsEarlierTime && plan.departure.isNotBlank()) {
         val shortBy = plan.shortBy ?: 0
         val impact = if (shortBy > 0) {
@@ -517,13 +517,13 @@ fun matchConcernLocally(trip: Trip, question: String, language: String = "en-IN"
         }
         return ConcernAnalysis(
             language = language,
-            groundingStatus = "TIMING_CONFLICT",
+            groundingStatus = if (shortBy > 0) "TIMING_CONFLICT" else "UNCONFIRMED",
             answerSummary = summary,
             suggestedChecklistTask = SuggestedChecklistTask("Recheck return bus quote for earlier arrival", "Return"),
             suggestedChangePreview = SuggestedChangePreview(
                 field = "Return / Finish",
                 currentValue = if (plan.end.isNotBlank()) "Finish ${plan.end} · Bus ${plan.departure}" else "Bus ${plan.departure}",
-                requestedValue = "Return by 17:00",
+                requestedValue = question.trim(),
                 impactNote = impact,
             ),
             modelSource = "deterministic-fallback",
@@ -555,7 +555,7 @@ fun matchConcernLocally(trip: Trip, question: String, language: String = "en-IN"
         }
     }
 
-    val answered = candidates.filter { trip.status(it) == "Answered" }
+    val answered = candidates.filter { trip.status(it) == "Answered" && !it.answer?.text.isNullOrBlank() }
     if (answered.isNotEmpty()) {
         val citations = answered.mapNotNull { t ->
             val a = t.answer ?: return@mapNotNull null

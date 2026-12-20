@@ -1,415 +1,265 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import {
-  INDIA_REGIONS,
-  SEEDED_COMMUNITY_THREADS,
-  type CommunityComment,
-  type CommunityPostType,
-  type CommunityThread,
-  type IndiaRegion,
-} from "@jaaukya/shared";
-import { Heart, MessageCircle, PenLine, Send, X } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Camera, ChevronDown, Clapperboard, Grid2X2, Images, MapPin, MapPinned, Search, UserRound, X } from "lucide-react";
+import { INDIA_REGIONS, type CommunityThread, type IndiaRegion, type UserProfile } from "@jaaukya/shared";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
-import {
-  createComment,
-  createThread,
-  fetchRegions,
-  fetchRegionThreads,
-  fetchThreadComments,
-  toggleThreadHelpful,
-} from "@/lib/api";
+import { PhotoComposer } from "@/components/gallery/PhotoComposer";
+import { PhotoGridCard, PhotoPost, PhotoComments, type GalleryAuthor } from "@/components/gallery/PhotoPost";
+import { fetchPhotoFeed, fetchRegions, toggleThreadHelpful } from "@/lib/api";
+import type { AuthSession } from "@/lib/auth";
+import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
-export default function CommunityPage() {
-  return (
-    <AuthGate>
-      {({ session, profile, signOut }) => (
-        <AppShell session={session} profile={profile} onSignOut={signOut}>
-          <CommunityHubContent session={session} homeRegionCode={profile.homeRegionCode} />
-        </AppShell>
-      )}
-    </AuthGate>
-  );
+export default function GalleryPage() {
+  return <AuthGate>{({ session, profile, signOut }) => (
+    <AppShell session={session} profile={profile} onSignOut={signOut}>
+      <Suspense fallback={<p role="status" className="p-5 text-sm">Loading gallery…</p>}>
+        <GalleryEntry session={session} profile={profile} />
+      </Suspense>
+    </AppShell>
+  )}</AuthGate>;
 }
 
-function CommunityHubContent({
-  session,
-  homeRegionCode,
-}: {
-  session: Parameters<typeof fetchRegions>[0];
-  homeRegionCode?: string | null;
-}) {
-  const [regions, setRegions] = useState<IndiaRegion[]>(() => [...INDIA_REGIONS]);
-  const [selectedRegion, setSelectedRegion] = useState<string>("ALL");
-  const [filterType, setFilterType] = useState<string>("all");
-  const [remoteThreads, setRemoteThreads] = useState<CommunityThread[]>([]);
-  const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
-  const [likeCounts, setLikeCounts] = useState<Record<string, number>>({});
-  const [activeThread, setActiveThread] = useState<CommunityThread | null>(null);
-  const [comments, setComments] = useState<CommunityComment[]>([]);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [showComposer, setShowComposer] = useState(false);
-  const [newRegion, setNewRegion] = useState(homeRegionCode || "IN-HP");
-  const [newType, setNewType] = useState<CommunityPostType>("tip");
-  const [newTitle, setNewTitle] = useState("");
-  const [newBody, setNewBody] = useState("");
-  const [busy, setBusy] = useState(false);
+function GalleryEntry({ session, profile }: { session: AuthSession; profile: UserProfile }) {
+  const ownPhotos = useSearchParams().get("photos") === "mine";
+  return <TravelGallery key={ownPhotos ? "mine" : "all"} session={session} profile={profile} ownPhotos={ownPhotos} />;
+}
+
+type GalleryAlbum = { id: string; destination?: string };
+
+function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; profile: UserProfile; ownPhotos: boolean }) {
+  const [regions, setRegions] = useState<readonly IndiaRegion[]>(INDIA_REGIONS);
+  const [regionCode, setRegionCode] = useState("");
+  const [author, setAuthor] = useState<GalleryAuthor | null>(() => ownPhotos ? { sub: profile.userSub, name: profile.displayName, avatarUrl: profile.avatarUrl } : null);
+  const [album, setAlbum] = useState<GalleryAlbum | null>(null);
+  const [view, setView] = useState<"grid" | "feed">("grid");
+  const [posts, setPosts] = useState<CommunityThread[]>([]);
+  const [cursor, setCursor] = useState<string>();
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
+  const [reload, setReload] = useState(0);
+  const [composer, setComposer] = useState(false);
+  const [commentPost, setCommentPost] = useState<CommunityThread | null>(null);
+  const [jumpTo, setJumpTo] = useState("");
+  const [pendingLikes, setPendingLikes] = useState<Set<string>>(new Set());
+  const feed = useRef<HTMLDivElement>(null);
+  const request = useRef(0);
+  const authorSub = author?.sub;
+  const albumId = album?.id;
+  const region = regions.find((item) => item.code === regionCode);
+  const regionLabel = region?.name || "All India";
 
   useEffect(() => {
-    void fetchRegions(session)
-      .then((res) => {
-        if (res.regions.length > 0) setRegions(res.regions);
-      })
-      .catch(() => {});
+    let active = true;
+    void fetchRegions(session).then((result) => {
+      if (active && result.regions.length) {
+        const fetched = new Map(result.regions.map((item) => [item.code, item]));
+        setRegions(INDIA_REGIONS.map((item) => fetched.get(item.code) ?? item));
+      }
+    }).catch(() => {});
+    return () => { active = false; };
   }, [session]);
 
   useEffect(() => {
-    const code = selectedRegion === "ALL" ? homeRegionCode || "IN-HP" : selectedRegion;
-    void fetchRegionThreads(session, code)
-      .then((fetched) => {
-        setRemoteThreads((prev) => {
-          const map = new Map<string, CommunityThread>();
-          for (const t of [...fetched, ...prev]) map.set(t.id, t);
-          return Array.from(map.values());
-        });
-      })
-      .catch(() => {});
-  }, [session, selectedRegion, homeRegionCode]);
+    const id = ++request.current;
+    setLoading(true);
+    setLoadingMore(false);
+    setLoadError("");
+    setPosts([]);
+    setCursor(undefined);
+    void fetchPhotoFeed(session, { regionCode, authorSub, albumId }).then((result) => {
+      if (id !== request.current) return;
+      setPosts(result.threads);
+      setCursor(result.nextCursor);
+    }).catch((err) => {
+      if (id === request.current) setLoadError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+    }).finally(() => {
+      if (id === request.current) setLoading(false);
+    });
+    return () => { request.current++; };
+  }, [session, regionCode, authorSub, albumId, reload]);
 
   useEffect(() => {
-    if (!activeThread) {
-      setComments([]);
-      return;
+    const container = feed.current;
+    if (view !== "feed" || !container) return;
+    if (jumpTo) {
+      const article = document.getElementById(`photo-${jumpTo}`);
+      if (article) {
+        container.scrollTop += article.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        article.focus({ preventScroll: true });
+      }
+      setJumpTo("");
     }
-    void fetchThreadComments(session, activeThread.id)
-      .then((res) => setComments(res.comments))
-      .catch(() => setComments([]));
-  }, [session, activeThread]);
+  }, [view, jumpTo]);
 
-  const allThreads = useMemo(() => {
-    const map = new Map<string, CommunityThread>();
-    for (const t of [...remoteThreads, ...SEEDED_COMMUNITY_THREADS]) map.set(t.id, t);
-    return Array.from(map.values());
-  }, [remoteThreads]);
+  function selectRegion(code: string) {
+    setRegionCode(code);
+    setView("grid");
+    setCommentPost(null);
+    setNotice("");
+  }
 
-  const filtered = useMemo(
-    () =>
-      allThreads.filter((t) => {
-        const matchesRegion = selectedRegion === "ALL" || t.regionCode === selectedRegion;
-        const matchesType = filterType === "all" || t.postType === filterType;
-        return matchesRegion && matchesType;
-      }),
-    [allThreads, selectedRegion, filterType]
-  );
+  function selectAuthor(selected: GalleryAuthor | null) {
+    setAuthor(selected);
+    setAlbum(null);
+    setRegionCode("");
+    setView("grid");
+    setCommentPost(null);
+    setNotice("");
+  }
 
-  async function handleHelpful(threadId: string) {
+  function openAlbum(selected: GalleryAlbum | null) {
+    selectAuthor(null);
+    setAlbum(selected);
+  }
+
+  async function loadMore() {
+    if (!cursor || loadingMore) return;
+    const id = request.current;
+    setLoadingMore(true);
+    setLoadError("");
     try {
-      const res = await toggleThreadHelpful(session, threadId);
-      setLikeCounts((prev) => ({ ...prev, [threadId]: res.likeCount }));
-      setLikedIds((prev) => {
-        const next = new Set(prev);
-        if (res.likedByUser) next.add(threadId);
-        else next.delete(threadId);
-        return next;
-      });
-    } catch {
-      setNotice("Couldn’t update right now.");
+      const result = await fetchPhotoFeed(session, { regionCode, authorSub, albumId, cursor });
+      if (id !== request.current) return;
+      setPosts((current) => [...current, ...result.threads.filter((post) => !current.some((item) => item.id === post.id))]);
+      setCursor(result.nextCursor);
+    } catch (err) {
+      if (id === request.current) setLoadError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+    } finally {
+      if (id === request.current) setLoadingMore(false);
     }
   }
 
-  async function handleCreatePost(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim() || !newBody.trim() || busy) return;
-    setBusy(true);
+  async function like(post: CommunityThread) {
+    if (pendingLikes.has(post.id)) return;
+    setPendingLikes((current) => new Set([...current, post.id]));
     setNotice("");
     try {
-      const created = await createThread(session, {
-        regionCode: newRegion,
-        title: newTitle.trim(),
-        body: newBody.trim(),
-        postType: newType,
-      });
-      setRemoteThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-      setNewTitle("");
-      setNewBody("");
-      setShowComposer(false);
+      const result = await toggleThreadHelpful(session, post.id);
+      setPosts((current) => current.map((item) => item.id === post.id ? { ...item, liked: result.likedByUser, likeCount: result.likeCount } : item));
     } catch (err) {
-      setNotice((err as Error)?.message || "Couldn’t publish post right now.");
+      setNotice(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
     } finally {
-      setBusy(false);
+      setPendingLikes((current) => new Set([...current].filter((id) => id !== post.id)));
     }
   }
 
-  async function handleSendReply(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeThread || !replyDraft.trim() || busy) return;
-    setBusy(true);
-    try {
-      const added = await createComment(session, activeThread.id, replyDraft.trim());
-      setComments((prev) => [...prev, added.comment]);
-      setReplyDraft("");
-    } catch {
-      setNotice("Couldn’t post reply right now.");
-    } finally {
-      setBusy(false);
-    }
+  function published(post: CommunityThread) {
+    selectAuthor({ sub: profile.userSub, name: profile.displayName, avatarUrl: profile.avatarUrl });
+    setComposer(false);
+    setReload((current) => current + 1);
+    setNotice(post.moderationStatus === "active" ? "Your photo post was published." : "Your photo post was submitted for review.");
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[#141923]">Community</h1>
-          <p className="text-sm text-[#6B7280]">
-            Real traveler tips, highlights, and discussions across all 36 Indian states & UTs.
-          </p>
+  return <div className="space-y-5 pb-6">
+    <header className="relative isolate overflow-hidden rounded-[28px] bg-[#153C33] text-white sm:rounded-[34px]">
+      <img src={`/regions/${region?.slug || "ladakh"}.webp`} alt="" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover object-center" fetchPriority="high" />
+      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[#132C26] via-[#132C26]/85 to-[#132C26]/25" />
+      <div className="relative flex min-h-56 flex-col justify-end gap-5 px-5 py-7 sm:min-h-64 sm:flex-row sm:items-end sm:justify-between sm:px-8 sm:py-8">
+        <div className="max-w-md">
+          <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">Travel Gallery</h1>
+          <p className="mt-2 text-sm font-medium text-white/90 sm:text-base">See India through travelers’ photos and share a moment from your own trip.</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowComposer((v) => !v)}
-          className="inline-flex items-center gap-2 rounded-full bg-[#EE7A44] px-5 py-2.5 text-xs font-extrabold text-white shadow-xs hover:opacity-95"
-        >
-          {showComposer ? <X className="h-4 w-4" /> : <PenLine className="h-4 w-4" />}
-          {showComposer ? "Close composer" : "New post"}
+        <button type="button" aria-expanded={composer} onClick={() => setComposer((current) => !current)} className="inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-full bg-[#FFE2B5] px-5 py-2.5 text-sm font-extrabold text-[#332419] hover:bg-[#FFF1D7]">
+          <Camera size={18} aria-hidden="true" /> Share photos
         </button>
       </div>
+    </header>
 
-      {/* Visual 36-Region Story Strip */}
-      <div className="flex gap-3 overflow-x-auto pb-2">
-        <button
-          type="button"
-          onClick={() => setSelectedRegion("ALL")}
-          className={`flex shrink-0 flex-col items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-bold transition ${
-            selectedRegion === "ALL" ? "bg-[#141923] text-white" : "bg-white text-[#141923]"
-          }`}
-        >
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#EAF4F4] text-sm font-extrabold text-[#141923]">
-            36
-          </span>
-          All India
-        </button>
-        {regions.map((reg) => {
-          const active = selectedRegion === reg.code;
-          return (
-            <button
-              key={reg.code}
-              type="button"
-              onClick={() => setSelectedRegion(reg.code)}
-              className={`flex shrink-0 flex-col items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-bold transition ${
-                active ? "bg-[#141923] text-white" : "bg-white text-[#141923]"
-              }`}
-            >
-              <img
-                src={reg.customPosterUrl || `/regions/${reg.slug}.webp`}
-                alt={reg.name}
-                className={`h-11 w-11 rounded-full object-cover ring-2 ${
-                  active ? "ring-[#EE7A44]" : "ring-white"
-                }`}
-              />
-              <span className="max-w-[76px] truncate">{reg.name}</span>
-            </button>
-          );
-        })}
+    {composer && <PhotoComposer session={session} regions={regions} initialRegion={regionCode || profile.homeRegionCode || INDIA_REGIONS[0].code} onClose={() => setComposer(false)} onPublish={published} />}
+    {notice && <p role="status" className="rounded-xl bg-[#EAF4EF] px-4 py-3 text-sm font-bold text-[#153C33]">{notice}</p>}
+
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <RegionPicker regions={regions} code={regionCode} onChange={selectRegion} />
+        {author ? <button type="button" onClick={() => selectAuthor(null)} aria-label={`Clear ${author.name}'s profile filter`} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#E8F0E9] px-3.5 text-sm font-extrabold text-[#153C33]">
+          <UserRound size={16} /> {author.sub === profile.userSub ? "My photos" : author.name} <X size={14} />
+        </button> : <button type="button" onClick={() => selectAuthor({ sub: profile.userSub, name: profile.displayName, avatarUrl: profile.avatarUrl })} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-3.5 text-sm font-bold text-[#424D48] hover:bg-[#E8F0E9]">
+          <UserRound size={16} /> My photos
+        </button>}
       </div>
-
-      {notice && (
-        <div role="status" className="rounded-2xl bg-[#FCE0CE] px-4 py-3 text-xs font-bold text-[#B85C14]">
-          {notice}
-        </div>
-      )}
-
-      {/* Inline Post Composer (Zero Modal Popups) */}
-      {showComposer && (
-        <form onSubmit={handleCreatePost} className="space-y-3 rounded-[28px] bg-white p-5 shadow-xs">
-          <h2 className="text-base font-extrabold text-[#141923]">Share a tip or question</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <select
-              value={newRegion}
-              onChange={(e) => setNewRegion(e.target.value)}
-              className="rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-2.5 text-sm"
-            >
-              {regions.map((r) => (
-                <option key={r.code} value={r.code}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-            <div className="flex gap-2">
-              {(["tip", "discussion", "spot_highlight"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setNewType(t)}
-                  className={`flex-1 rounded-full px-3 py-2 text-xs font-bold ${
-                    newType === t ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#6B7280]"
-                  }`}
-                >
-                  {t === "tip" ? "Tip" : t === "spot_highlight" ? "Highlight" : "Discussion"}
-                </button>
-              ))}
-            </div>
-          </div>
-          <input
-            type="text"
-            required
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            placeholder="Headline"
-            className="w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-2.5 text-sm outline-none focus:border-[#EE7A44]"
-          />
-          <textarea
-            required
-            rows={3}
-            value={newBody}
-            onChange={(e) => setNewBody(e.target.value)}
-            placeholder="Share practical notes travelers and families should know…"
-            className="w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-2.5 text-sm outline-none focus:border-[#EE7A44]"
-          />
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-full bg-[#EE7A44] px-6 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
-          >
-            {busy ? "Publishing…" : "Publish post"}
-          </button>
-        </form>
-      )}
-
-      {/* Filter Pills */}
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: "all", label: `All (${filtered.length})` },
-          { id: "tip", label: "Local Tips" },
-          { id: "spot_highlight", label: "Highlights" },
-          { id: "discussion", label: "Discussions" },
-        ].map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            onClick={() => setFilterType(f.id)}
-            className={`rounded-full px-4 py-2 text-xs font-bold ${
-              filterType === f.id ? "bg-[#141923] text-white" : "bg-white text-[#6B7280]"
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Editorial Feed + Inline Split Thread Reader */}
-      <div className="grid gap-5 lg:grid-cols-[1.25fr_1fr]">
-        <div className="space-y-4">
-          {filtered.slice(0, 40).map((thread) => {
-            const reg = regions.find((r) => r.code === thread.regionCode);
-            const liked = likedIds.has(thread.id);
-            const count = likeCounts[thread.id] ?? thread.likeCount ?? 0;
-            const selected = activeThread?.id === thread.id;
-            return (
-              <article
-                key={thread.id}
-                className={`rounded-[26px] bg-white p-5 shadow-xs transition ${
-                  selected ? "ring-2 ring-[#EE7A44]" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-[#141923]">{thread.authorName}</p>
-                    <p className="text-[11px] text-[#6B7280]">{reg?.name ?? thread.regionCode}</p>
-                  </div>
-                  {reg && (
-                    <Link
-                      href={`/regions/${reg.slug}`}
-                      className="rounded-full bg-[#EAF4F4] px-3 py-1 text-[11px] font-bold text-[#141923] hover:bg-[#DCEBE9]"
-                    >
-                      Explore {reg.name}
-                    </Link>
-                  )}
-                </div>
-                <h3 className="mt-2.5 text-base font-extrabold text-[#141923]">{thread.title}</h3>
-                <p className="mt-1 line-clamp-3 text-sm text-[#485565]">{thread.body}</p>
-                <div className="mt-4 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleHelpful(thread.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold ${
-                      liked ? "bg-[#FCE0CE] text-[#B85C14]" : "bg-[#FAF8F5] text-[#141923]"
-                    }`}
-                  >
-                    <Heart className="h-3.5 w-3.5" />
-                    Helpful {count > 0 ? `· ${count}` : ""}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveThread(thread)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF8F5] px-3.5 py-1.5 text-xs font-bold text-[#141923] hover:bg-[#EAF4F4]"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    {thread.commentCount} replies
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-
-        {/* Inline Thread Reader Panel */}
-        <aside className="h-fit rounded-[28px] bg-white p-5 shadow-xs lg:sticky lg:top-20">
-          {!activeThread ? (
-            <div className="py-10 text-center text-sm text-[#6B7280]">
-              Select any post to read full details and join the discussion.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-extrabold text-[#141923]">{activeThread.title}</h2>
-                  <p className="text-xs text-[#6B7280]">By {activeThread.authorName}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveThread(null)}
-                  className="rounded-full p-1.5 text-[#6B7280] hover:bg-[#FAF8F5]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <p className="text-sm text-[#141923]">{activeThread.body}</p>
-              <hr className="border-[#EFECE6]" />
-              <div className="max-h-64 space-y-2.5 overflow-y-auto">
-                {comments.length === 0 ? (
-                  <p className="text-xs text-[#6B7280]">No replies yet — start the conversation below.</p>
-                ) : (
-                  comments.map((c) => (
-                    <div key={c.id} className="rounded-2xl bg-[#FAF8F5] p-3 text-sm">
-                      <p className="text-xs font-bold text-[#B85C14]">{c.authorName}</p>
-                      <p className="mt-0.5 text-[#141923]">{c.body}</p>
-                    </div>
-                  ))
-                )}
-              </div>
-              <form onSubmit={handleSendReply} className="flex gap-2">
-                <input
-                  type="text"
-                  value={replyDraft}
-                  onChange={(e) => setReplyDraft(e.target.value)}
-                  placeholder="Write a helpful reply…"
-                  className="flex-1 rounded-full border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-2 text-sm outline-none focus:border-[#EE7A44]"
-                />
-                <button
-                  type="submit"
-                  disabled={busy || !replyDraft.trim()}
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EE7A44] text-white disabled:opacity-50"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
-          )}
-        </aside>
+      <div aria-label="Gallery view" role="group" className="flex gap-0.5 rounded-full border border-[#EAE4DA] bg-white p-1">
+        <button type="button" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={viewStyle(view === "grid")}><Grid2X2 size={16} /> Grid</button>
+        <button type="button" aria-pressed={view === "feed"} onClick={() => setView("feed")} className={viewStyle(view === "feed")}><Clapperboard size={16} /> Feed</button>
       </div>
     </div>
-  );
+
+    {album && <section aria-label="Shared trip album" className="flex items-center justify-between gap-3 rounded-[24px] border border-[#EAE4DA] bg-white p-4">
+      <div>
+        <h2 className="flex items-center gap-2 font-extrabold"><MapPinned size={18} aria-hidden="true" />{album.destination ? `${album.destination} shared album` : "Shared trip album"}</h2>
+        <p className="mt-1 text-sm text-[#505965]">Each photo follows the sharing settings chosen by its contributor.</p>
+      </div>
+      <button type="button" onClick={() => openAlbum(null)} aria-label="Close album filter" className="rounded-full bg-[#FAF8F5] p-2"><X size={18} /></button>
+    </section>}
+
+    {author && <section aria-label="Traveler profile" className="flex items-center gap-3 rounded-[24px] border border-[#EAE4DA] bg-white p-4">
+      {author.avatarUrl ? <img src={author.avatarUrl} alt="" className="h-11 w-11 rounded-full object-cover" /> : <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E8F0E9] font-extrabold text-[#153C33]">{author.name.charAt(0).toUpperCase()}</span>}
+      <div><h2 className="font-extrabold">{author.name}</h2><p className="text-sm text-[#505965]">{author.sub === profile.userSub ? "Your photo posts" : "Traveler photos"}</p></div>
+    </section>}
+
+    <section aria-label={`Photos in ${regionLabel}`} aria-busy={loading}>
+      {loading ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" role="status"><span className="sr-only">Loading photos</span>{[0, 1, 2].map((item) => <div key={item} className="aspect-[4/5] animate-pulse rounded-[22px] bg-[#EAE4DA] motion-reduce:animate-none" />)}</div>
+      : posts.length ? view === "grid" ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+        {posts.map((post) => <PhotoGridCard key={post.id} post={post} regionName={regions.find((item) => item.code === post.regionCode)?.name ?? post.regionCode} onOpen={() => { setJumpTo(post.id); setView("feed"); }} />)}
+      </div> : <div ref={feed} tabIndex={0} aria-label="Vertical photo feed" className="relative mx-auto h-[min(690px,70dvh)] min-h-[370px] max-w-xl snap-y snap-mandatory space-y-3 overflow-y-auto overscroll-contain rounded-[26px] bg-[#132C26]">
+        {posts.map((post) => <PhotoPost key={post.id} post={post} region={regions.find((item) => item.code === post.regionCode)} likedPending={pendingLikes.has(post.id)} onLike={() => void like(post)} onComments={() => setCommentPost(post)} onAuthor={selectAuthor} onAlbum={openAlbum} />)}
+      </div> : !loadError && <div className="rounded-[26px] border border-[#EAE4DA] bg-white px-5 py-12 text-center">
+        <Images className="mx-auto text-[#39745E]" size={36} aria-hidden="true" />
+        <h2 className="mt-3 text-lg font-extrabold">{region ? `No photos from ${region.name} yet` : "No photos yet"}</h2>
+        {author && author.sub !== profile.userSub ? <p className="mt-1 text-sm text-[#505965]">This traveler has no visible photos here.</p> : <button type="button" onClick={() => setComposer(true)} className="mt-4 rounded-full bg-[#E8F0E9] px-4 py-2 text-sm font-extrabold text-[#153C33]">Share a photo</button>}
+      </div>}
+      {loadError && <p role="alert" className="mt-4 rounded-xl bg-[#FFF0E5] px-4 py-3 text-sm font-bold text-[#8B3D14]">{loadError} {!cursor && <button type="button" className="underline" onClick={() => setReload((current) => current + 1)}>Retry</button>}</p>}
+      {cursor && <div className="mt-4 text-center"><button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="rounded-full bg-[#E8F0E9] px-5 py-2.5 text-sm font-extrabold text-[#153C33] disabled:opacity-50">{loadingMore ? "Loading…" : "Load more photos"}</button></div>}
+    </section>
+    {commentPost && <PhotoComments key={commentPost.id} session={session} post={commentPost} onClose={() => setCommentPost(null)} onCount={(count) => setPosts((current) => current.map((item) => item.id === commentPost.id ? { ...item, commentCount: count } : item))} />}
+    <p className="text-right text-sm text-[#505965]"><Link href={region ? `/regions/${region.slug}` : "/explore"} className="font-bold underline decoration-[#A6C2AE] underline-offset-4">{region ? `Explore ${region.name}` : "Explore regional guides"}</Link></p>
+  </div>;
+}
+
+const viewStyle = (selected: boolean) => `inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-sm font-extrabold ${selected ? "bg-[#153C33] text-white" : "text-[#505965] hover:bg-[#E8F0E9]"}`;
+
+function RegionPicker({ regions, code, onChange }: { regions: readonly IndiaRegion[]; code: string; onChange: (code: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const selected = regions.find((region) => region.code === code);
+  const term = search.toLowerCase().trim();
+  const results = regions.filter((region) => `${region.name} ${region.code}`.toLowerCase().includes(term));
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !picker.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
+
+  function choose(value: string) {
+    onChange(value);
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  return <div ref={picker} className="relative" onKeyDown={(event) => {
+    if (event.key === "Escape" && open) { setOpen(false); trigger.current?.focus(); }
+  }}>
+    <button type="button" ref={trigger} aria-expanded={open} aria-controls="gallery-regions" onClick={() => { setSearch(""); setOpen((current) => !current); }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#EAE4DA] bg-white px-3.5 text-sm font-extrabold text-[#153C33] hover:bg-[#E8F0E9]">
+      <MapPin size={16} aria-hidden="true" /> {selected?.name ?? "All India"} <ChevronDown size={16} aria-hidden="true" />
+    </button>
+    {open && <div id="gallery-regions" className="absolute left-0 top-full z-20 mt-2 w-[min(83vw,310px)] rounded-2xl border border-[#EAE4DA] bg-white p-2.5 shadow-xl">
+      <label className="flex items-center gap-2 rounded-xl bg-[#FAF8F5] px-3 py-2 text-[#505965]"><Search size={17} aria-hidden="true" /><input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search states or union territories" placeholder="Search states or union territories" className="min-w-0 grow bg-transparent text-sm outline-none" /></label>
+      <div className="mt-1.5 max-h-60 overflow-y-auto">
+        {(!term || "all india".includes(term)) && <button type="button" aria-pressed={!code} onClick={() => choose("")} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-bold aria-pressed:bg-[#E8F0E9] hover:bg-[#FAF8F5]">All India</button>}
+        {results.map((region) => <button type="button" key={region.code} aria-pressed={region.code === code} onClick={() => choose(region.code)} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-bold aria-pressed:bg-[#E8F0E9] hover:bg-[#FAF8F5]">{region.name}</button>)}
+        {!results.length && !"all india".includes(term) && <p className="px-3 py-2 text-sm text-[#505965]">No matching regions.</p>}
+      </div>
+    </div>}
+  </div>;
 }

@@ -601,6 +601,9 @@ export class JaauKyaStack extends cdk.Stack {
       integration: tripsIntegration,
     });
 
+    for (const path of ["/v1/social", "/v1/social/{roomId}"]) {
+      httpApi.addRoutes({ path, methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST], integration: tripsIntegration });
+    }
     // Trip & Dependency Engine routes (v1)
     httpApi.addRoutes({
       path: "/v1/trips",
@@ -716,6 +719,12 @@ export class JaauKyaStack extends cdk.Stack {
       path: "/v1/spots/{spotId}/highlight",
       methods: [apigwv2.HttpMethod.POST],
       integration: spotsIntegration,
+    });
+
+    httpApi.addRoutes({
+      path: "/v1/feed",
+      methods: [apigwv2.HttpMethod.GET],
+      integration: communityIntegration,
     });
 
     // Regional Community Threads & Comments routes (v2)

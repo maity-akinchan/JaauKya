@@ -212,7 +212,7 @@ export function createSpotsHandler(
           logStructured("WARN", "content_saved_pending_moderation", { contentType: "spot" });
         }
 
-        const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo);
+        const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo, "spot");
         const spot: Spot = {
           id: `spot-${crypto.randomUUID()}`,
           regionCode: region.code,

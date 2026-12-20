@@ -128,7 +128,8 @@ export interface TripRepositoryPort {
   appendConversationTurns?(
     tripId: string,
     userSub: string,
-    turns: ConversationTurn[]
+    turns: ConversationTurn[],
+    reset?: boolean
   ): Promise<void>;
   getTrip(tripId: string): Promise<Trip | null>;
   listTravelerTripIds(userSub: string): Promise<string[]>;
@@ -187,6 +188,10 @@ export interface CommunityRepositoryPort {
     fallbackSpot?: Spot;
   }): Promise<{ spot: Spot; highlighted: boolean }>;
   listUserHighlightedSpotIds(userSub: string, spotIds: string[]): Promise<Set<string>>;
+  getOrCreateAlbumId?(tripId: string): Promise<string>;
+  hasThreadLike?(threadId: string, userSub: string): Promise<boolean>;
+  listPhotoThreads?(region: string, before: string | undefined, author: string | undefined,
+    canRead: (thread: CommunityThread) => Promise<boolean>, limit: number): Promise<CommunityThread[]>;
   listRegionThreads(regionCode: string): Promise<CommunityThread[]>;
   getThread(threadId: string): Promise<CommunityThread | null>;
   putThread(thread: CommunityThread): Promise<CommunityThread>;
@@ -1395,6 +1400,57 @@ export class DynamoTripRepository implements FullRepositoryPort {
 
   // ---- v2 Community Threads & Comments ----
 
+  async getOrCreateAlbumId(tripId: string): Promise<string> {
+    // Separate from META because saving a plan replaces the entire META item.
+    const result = await this.doc.send(new UpdateCommand({
+      TableName: this.tableName,
+      Key: { PK: `TRIP#${tripId}`, SK: "ALBUM" },
+      UpdateExpression: "SET albumId = if_not_exists(albumId, :id)",
+      ExpressionAttributeValues: { ":id": crypto.randomUUID() },
+      ReturnValues: "ALL_NEW",
+    }));
+    return result.Attributes!.albumId;
+  }
+
+  async hasThreadLike(threadId: string, userSub: string): Promise<boolean> {
+    const result = await this.doc.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `THREAD#${threadId}`, SK: `HELPFUL#${userSub}` },
+      ConsistentRead: true,
+    }));
+    return Boolean(result.Item);
+  }
+
+  async listPhotoThreads(
+    region: string, before: string | undefined, author: string | undefined,
+    canRead: (thread: CommunityThread) => Promise<boolean>, limit: number
+  ): Promise<CommunityThread[]> {
+    const threads: CommunityThread[] = [];
+    let start: Record<string, unknown> | undefined;
+    do {
+      const page = await this.doc.send(new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :region AND SK BETWEEN :prefix AND :until",
+        ExpressionAttributeValues: {
+          ":region": `REGION#${region}`, ":prefix": "THREAD#", ":until": `THREAD#${before ?? "~"}`,
+          ":zero": 0, ":active": "active", ...(author ? { ":author": author } : {}),
+        },
+        ExpressionAttributeNames: { "#t": "thread" },
+        FilterExpression: "size(#t.mediaIds) > :zero AND (attribute_not_exists(#t.moderationStatus) OR #t.moderationStatus = :active)" +
+          (author ? " AND #t.authorSub = :author" : ""),
+        ScanIndexForward: false,
+        ExclusiveStartKey: start,
+        Limit: 50,
+      }));
+      for (const item of page.Items ?? []) {
+        if (item.SK !== `THREAD#${before}` && await canRead(item.thread)) threads.push(item.thread);
+        if (threads.length >= limit) return threads;
+      }
+      start = page.LastEvaluatedKey;
+    } while (start);
+    return threads;
+  }
+
   async listRegionThreads(regionCode: string): Promise<CommunityThread[]> {
     const normalized = regionCode.trim().toUpperCase();
     const res = await this.doc.send(
@@ -1934,9 +1990,10 @@ export class DynamoTripRepository implements FullRepositoryPort {
   async appendConversationTurns(
     tripId: string,
     userSub: string,
-    turns: ConversationTurn[]
+    turns: ConversationTurn[],
+    reset = false
   ): Promise<void> {
-    const existing = await this.getConversationTurns(tripId, userSub);
+    const existing = reset ? [] : await this.getConversationTurns(tripId, userSub);
     const merged = [...existing, ...turns].slice(-12);
     const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
     await this.doc.send(
@@ -1970,28 +2027,36 @@ export class DynamoTripRepository implements FullRepositoryPort {
     const existing = await this.doc.send(
       new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true })
     );
-    let helpful: boolean;
-    let delta: number;
-    if (existing.Item) {
-      await this.doc.send(new DeleteCommand({ TableName: this.tableName, Key: key }));
-      helpful = false;
-      delta = -1;
-    } else {
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.tableName,
-          Item: { ...key, entityType: "THREAD_HELPFUL", createdAt: new Date().toISOString() },
-        })
-      );
-      helpful = true;
-      delta = 1;
+    const helpful = !existing.Item;
+    const threadKey = { PK: `REGION#${thread.regionCode}`, SK: `THREAD#${thread.createdAt}#${thread.id}` };
+    try {
+      await this.doc.send(new TransactWriteCommand({
+        TransactItems: [
+          helpful ? { Put: {
+            TableName: this.tableName,
+            Item: { ...key, entityType: "THREAD_HELPFUL", createdAt: new Date().toISOString() },
+            ConditionExpression: "attribute_not_exists(PK)",
+          } } : { Delete: {
+            TableName: this.tableName, Key: key, ConditionExpression: "attribute_exists(PK)",
+          } },
+          { Update: {
+            TableName: this.tableName, Key: threadKey,
+            UpdateExpression: "SET #t.likeCount = if_not_exists(#t.likeCount, :zero) + :delta",
+            ExpressionAttributeNames: { "#t": "thread" },
+            ExpressionAttributeValues: { ":zero": 0, ":delta": helpful ? 1 : -1 },
+          } },
+        ],
+      }));
+    } catch (error) {
+      if (error instanceof Error && error.name === "TransactionCanceledException") {
+        throw new HttpError(409, "LIKE_CONFLICT", "Please refresh and retry your like.");
+      }
+      throw error;
     }
-    const updated: CommunityThread = {
-      ...thread,
-      likeCount: Math.max(0, (thread.likeCount ?? 0) + delta),
-    };
-    await this.putThread(updated);
-    return { thread: updated, helpful };
+    const current = await this.doc.send(new GetCommand({
+      TableName: this.tableName, Key: threadKey, ConsistentRead: true,
+    }));
+    return { thread: current.Item?.thread ?? thread, helpful };
   }
 
   async getRegionPoster(regionCode: string): Promise<RegionPosterOverride | null> {

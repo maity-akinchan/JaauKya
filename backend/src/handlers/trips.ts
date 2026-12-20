@@ -1,3 +1,4 @@
+import { social } from "./social.js";
 import { isVerifiedContact } from "../lib/identity.js";
 import { AwsBedrockClient, type BedrockClientPort } from "./assistant.js";
 import crypto from "node:crypto";
@@ -79,6 +80,7 @@ export function createTripsHandler(
       const auth = await resolveEffectiveRoles(extractAuth(event), repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
+      if (path === "/v1/social" || path.startsWith("/v1/social/")) return social(event, auth, repo);
       const tripId = event.pathParameters?.tripId;
       const taskId = event.pathParameters?.taskId;
 

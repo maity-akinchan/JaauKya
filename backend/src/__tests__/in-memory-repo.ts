@@ -599,11 +599,22 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   async appendConversationTurns(
     tripId: string,
     userSub: string,
-    turns: ConversationTurn[]
+    turns: ConversationTurn[],
+    reset = false
   ): Promise<void> {
     const key = `${tripId}#${userSub}`;
-    const merged = [...(this.conversations.get(key) ?? []), ...turns].slice(-12);
+    const merged = [...(reset ? [] : this.conversations.get(key) ?? []), ...turns].slice(-12);
     this.conversations.set(key, structuredClone(merged));
+  }
+
+  private albumIds = new Map<string, string>();
+  async getOrCreateAlbumId(tripId: string): Promise<string> {
+    if (!this.albumIds.has(tripId)) this.albumIds.set(tripId, crypto.randomUUID());
+    return this.albumIds.get(tripId)!;
+  }
+
+  async hasThreadLike(threadId: string, userSub: string): Promise<boolean> {
+    return this.threadHelpful.has(`${threadId}#${userSub}`);
   }
 
   async toggleThreadHelpful(input: {

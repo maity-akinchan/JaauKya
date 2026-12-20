@@ -224,6 +224,13 @@ data class CommunityThread(
     val tags: List<String> = emptyList(),
     val likeCount: Int = 0,
     val commentCount: Int = 0,
+    val visibility: String = "public",
+    val liked: Boolean = false,
+    val taggedNames: List<String> = emptyList(),
+    val authorAvatarUrl: String? = null,
+    val tripHighlight: Boolean = false,
+    val albumId: String? = null,
+    val tripSummary: GalleryTrip? = null,
     val createdAt: String = now(),
 )
 
@@ -237,6 +244,22 @@ data class CreateThreadRequest(
     val spotName: String? = null,
     val mediaIds: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
+    val visibility: String = "public",
+    val audienceSubs: List<String>? = null,
+    val taggedSubs: List<String>? = null,
+    val tripId: String? = null,
+)
+
+@Serializable
+data class GalleryTrip(val destination: String, val nights: Int, val stops: List<GalleryStop> = emptyList())
+
+@Serializable
+data class GalleryStop(val day: Int, val title: String)
+
+@Serializable
+data class GalleryPage(
+    val threads: List<CommunityThread>,
+    val nextCursor: String? = null,
 )
 
 @Serializable

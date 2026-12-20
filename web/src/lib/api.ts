@@ -12,7 +12,7 @@ import {
   type CircleConnection,
   type CircleRelation,
   type CommunityComment,
-  type CommunityPostType,
+  type CreateThreadRequest,
   type CommunityThread,
   type ConcernAnalysis,
   type ContentReport,
@@ -91,7 +91,7 @@ async function safeResponseJson<T>(
   }
 }
 
-async function apiFetch(
+export async function apiFetch(
   session: AuthSession,
   path: string,
   init: RequestInit = {},
@@ -337,6 +337,16 @@ export async function askConcern(
     CONSUMER_MESSAGES.checkPlanFailed
   );
   return data.analysis;
+}
+
+export async function acceptFamilyRequest(
+  session: AuthSession, trip: Trip, version: number, feedbackId: string, question: string, item: string
+): Promise<void> {
+  await apiFetch(session, `/v1/trips/${encodeURIComponent(trip.id)}/versions/${version}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "Accept", expectedRevision: trip.revision, feedbackId, question, item }),
+  }, CONSUMER_MESSAGES.saveFailed);
 }
 
 export async function submitParentFeedback(
@@ -597,18 +607,23 @@ export async function fetchRegionThreads(
   return data.threads ?? [];
 }
 
+export async function fetchPhotoFeed(
+  session: AuthSession,
+  filters: { regionCode?: string; authorSub?: string; albumId?: string; cursor?: string }
+): Promise<{ threads: CommunityThread[]; nextCursor?: string }> {
+  const query = new URLSearchParams();
+  if (filters.regionCode) query.set("regionCode", filters.regionCode);
+  if (filters.authorSub) query.set("authorSub", filters.authorSub);
+  if (filters.albumId) query.set("albumId", filters.albumId);
+  if (filters.cursor) query.set("cursor", filters.cursor);
+  const res = await apiFetch(session, `/v1/feed${query.size ? `?${query}` : ""}`);
+  return safeResponseJson<{ threads: CommunityThread[]; nextCursor?: string }>(res);
+}
+
 export async function createThread(
   session: AuthSession,
-  input: {
-    regionCode: string;
-    title: string;
-    body: string;
-    postType: CommunityPostType;
-    spotId?: string;
-    spotName?: string;
-    tags?: string[];
-    mediaIds?: string[];
-  }
+  input: Omit<CreateThreadRequest, "tags" | "mediaIds"> &
+    Partial<Pick<CreateThreadRequest, "tags" | "mediaIds">>
 ): Promise<CommunityThread> {
   const res = await apiFetch(
     session,
@@ -617,12 +632,7 @@ export async function createThread(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        regionCode: input.regionCode,
-        title: input.title,
-        body: input.body,
-        postType: input.postType,
-        spotId: input.spotId,
-        spotName: input.spotName,
+        ...input,
         tags: input.tags ?? [],
         mediaIds: input.mediaIds ?? [],
       }),

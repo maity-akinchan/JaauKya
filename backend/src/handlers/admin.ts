@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
+import { presentThread, threadModerationText } from "../services/gallery.js";
 import {
   AdminAddUserToGroupCommand,
   AdminDisableUserCommand,
@@ -332,7 +333,7 @@ export function createAdminHandler(
           repo.listPendingComments?.() ?? Promise.resolve([]),
         ]);
         const spots = storedSpots.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        const threads = storedThreads.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const threads = storedThreads.map(presentThread).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         return jsonResponse(200, {
           reports: reportPage.reports,
           reportsHasMore: Boolean(reportPage.nextCursor),
@@ -419,7 +420,7 @@ export function createAdminHandler(
             if (!thread || thread.moderationStatus !== "pending") {
               throw new HttpError(404, "PENDING_CONTENT_NOT_FOUND", "No pending thread requires moderation.");
             }
-            text = [thread.title, thread.body, thread.spotName ?? "", thread.tags.join(" ")].join("\n");
+            text = threadModerationText(thread);
           } else if (targetTypeParam === "chat") {
             const separator = targetIdParam.indexOf("~");
             const tripId = targetIdParam.slice(0, separator);
@@ -535,7 +536,7 @@ export function createAdminHandler(
             targetIdParam,
             body.reason
           );
-          return jsonResponse(200, { thread: updated, audit });
+          return jsonResponse(200, { thread: presentThread(updated), audit });
         }
 
         if (targetTypeParam === "comment" && repo.updateCommentModerationStatus) {

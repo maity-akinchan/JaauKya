@@ -253,7 +253,27 @@ export const AUTHOR_TYPES = ["curated_starter", "traveler", "parent", "admin"] a
 export const AuthorTypeSchema = z.enum(AUTHOR_TYPES);
 export type AuthorType = z.infer<typeof AuthorTypeSchema>;
 
+export const GalleryVisibilitySchema = z.enum(["public", "friends", "close_friends", "private"]);
+export type GalleryVisibility = z.infer<typeof GalleryVisibilitySchema>;
+
+const galleryFields = {
+  visibility: GalleryVisibilitySchema.optional(),
+  audienceSubs: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
+  taggedSubs: z.array(z.string().trim().min(1).max(128)).max(12).optional(),
+};
+
 export const CommunityThreadSchema = z.object({
+  ...galleryFields,
+  liked: z.boolean().optional(),
+  authorAvatarUrl: z.string().optional(),
+  taggedNames: z.array(z.string()).optional(),
+  tripHighlight: z.boolean().optional(),
+  albumId: z.string().optional(),
+  tripSummary: z.object({
+    destination: z.string(),
+    nights: z.number().int().positive(),
+    stops: z.array(z.object({ day: z.number().int().positive(), title: z.string() })),
+  }).optional(),
   id: z.string().min(1),
   regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
   title: z.string().trim().min(3).max(140),
@@ -277,6 +297,8 @@ export const CommunityThreadSchema = z.object({
 export type CommunityThread = z.infer<typeof CommunityThreadSchema>;
 
 export const CreateThreadRequestSchema = z.object({
+  ...galleryFields,
+  tripId: z.string().trim().min(1).max(128).optional(),
   regionCode: z.string().regex(/^IN-[A-Z]{2}$/),
   title: z.string().trim().min(3).max(140),
   body: z.string().trim().min(3).max(1500),

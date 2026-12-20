@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,17 +51,19 @@ fun ParentCompanionChat(
     trip: Trip,
     versionNumber: Int? = null,
     aws: AwsGatewayClient,
-    onSendFeedback: ((Feedback) -> Unit)? = null,
+    onQuestion: (String) -> Unit = {},
+    onSendFeedback: (suspend (Feedback) -> Result<Feedback>)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var language by rememberSaveable(trip.id) { mutableStateOf("hi-IN") }
     var draft by rememberSaveable(trip.id) { mutableStateOf("") }
-    var voiceReplyEnabled by rememberSaveable(trip.id) { mutableStateOf(true) }
+    var voiceReplyEnabled by rememberSaveable(trip.id) { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    var sending by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     val messages = remember(trip.id) {
         mutableStateListOf(
@@ -69,6 +72,23 @@ fun ParentCompanionChat(
                 text = "Namaste! Ask me anything about ${trip.title} in Hindi, English, Bengali, or Hinglish — you can interrupt me anytime.",
             ),
         )
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) { listState.scrollToItem(messages.lastIndex) }
+
+    fun sendFeedback(feedback: Feedback) {
+        val submit = onSendFeedback ?: return
+        if (sending) return
+        sending = true
+        notice = "Sending…"
+        scope.launch {
+            notice = submit(feedback).fold(
+                onSuccess = { "Sent to the organiser for v$versionNumber." },
+                onFailure = { it.message ?: "Couldn’t send this request." },
+            )
+            sending = false
+        }
     }
 
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -107,15 +127,16 @@ fun ParentCompanionChat(
     }
 
     fun ask(questionText: String, reset: Boolean = false) {
-        val cleaned = questionText.trim()
+        val cleaned = questionText.trim().take(500)
         if (cleaned.isBlank()) return
         interruptNow()
         draft = ""
+        onQuestion(cleaned)
         notice = ""
         messages.add(CompanionBubble(isParent = true, text = cleaned))
         busy = true
         activeJob = scope.launch {
-            val result = if (aws.isConfigured && trip.revision > 0) {
+            val result = if (aws.isConfigured && (versionNumber != null || trip.revision > 0)) {
                 aws.askConcern(trip, cleaned, language, versionNumber, resetConversation = reset)
             } else {
                 Result.success(matchConcernLocally(trip, cleaned, language))
@@ -124,9 +145,8 @@ fun ParentCompanionChat(
                 messages.add(CompanionBubble(isParent = false, text = analysis.answerSummary, analysis = analysis))
                 speak(analysis.answerSummary, language)
             }.onFailure { err ->
-                val fallback = matchConcernLocally(trip, cleaned, language)
-                messages.add(CompanionBubble(isParent = false, text = fallback.answerSummary, analysis = fallback))
-                notice = err.message ?: ""
+                // A failed access check must not be answered from a cached proposal.
+                notice = err.message ?: "Couldn’t check this version. Please try again."
             }
             busy = false
         }
@@ -229,6 +249,7 @@ fun ParentCompanionChat(
 
         // Conversation Stream
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 220.dp, max = 380.dp),
@@ -252,6 +273,17 @@ fun ParentCompanionChat(
                             )
                             val analysis = msg.analysis
                             if (analysis != null) {
+                                val status = when (analysis.groundingStatus) {
+                                    "RECORDED" -> "From the checklist"
+                                    "NEEDS_RECHECK" -> "Check again"
+                                    "TIMING_CONFLICT" -> "Times overlap"
+                                    else -> "Still to confirm"
+                                }
+                                Text(status, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                analysis.citations.forEach { citation ->
+                                    Text("${citation.question} · ${citation.answerText} — ${citation.owner} (${citation.date}) · ${citation.source}",
+                                        fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                }
                                 analysis.backupOptionHighlight?.let { backup ->
                                     Column(
                                         modifier = Modifier
@@ -284,27 +316,24 @@ fun ParentCompanionChat(
                                                 text = "Send request to organiser",
                                                 soft = true,
                                                 onClick = {
-                                                    onSendFeedback(
-                                                        Feedback(
-                                                            item = "Return",
-                                                            text = "${change.field}: ${change.requestedValue} (${change.impactNote})",
-                                                            action = "Change",
-                                                        ),
-                                                    )
-                                                    notice = "Sent change request to the trip organiser."
+                                                    sendFeedback(Feedback(
+                                                        item = change.field.ifBlank { "Plan" }.take(60),
+                                                        text = change.requestedValue.take(500),
+                                                        action = "Change",
+                                                    ))
                                                 },
                                             )
                                         }
                                     }
                                 }
-                                analysis.suggestedChecklistTask?.let { task ->
+                                analysis.suggestedChecklistTask?.takeIf { analysis.suggestedChangePreview == null }?.let { task ->
                                     if (onSendFeedback != null) {
+                                        Text(task.question, fontSize = 12.sp)
                                         CoralPillButton(
-                                            text = "Ask group: ${task.question.take(36)}",
+                                            text = "Ask the organiser",
                                             soft = true,
                                             onClick = {
-                                                onSendFeedback(Feedback(item = task.item, text = task.question, action = "Ask"))
-                                                notice = "Added question for the group to check."
+                                                sendFeedback(Feedback(item = task.item.ifBlank { "Plan" }.take(60), text = task.question.take(500), action = "Ask"))
                                             },
                                         )
                                     }

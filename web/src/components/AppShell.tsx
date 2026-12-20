@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Home, LogOut, MapPin, MessagesSquare, ShieldCheck, User } from "lucide-react";
+import { MessagesSquare, Compass, Home, LogOut, MapPin, Images, ShieldCheck, User } from "lucide-react";
 import type { UserProfile } from "@jaaukya/shared";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 
@@ -22,7 +22,8 @@ export function AppShell({ session, profile, onSignOut, children }: AppShellProp
   const navItems = [
     { href: "/", label: "Home", icon: Home },
     { href: "/explore", label: "Explore", icon: Compass },
-    { href: "/community", label: "Community", icon: MessagesSquare },
+    { href: "/community", label: "Gallery", icon: Images },
+    ...(profile.role === "traveler" ? [{ href: "/messages", label: "Chats", icon: MessagesSquare }] : []),
     ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : []),
     { href: "/profile", label: "Profile", icon: User },
   ];
@@ -57,7 +58,7 @@ export function AppShell({ session, profile, onSignOut, children }: AppShellProp
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2 lg:px-4 py-2 text-xs font-bold transition ${
                     active
                       ? "bg-[#141923] text-white"
                       : "bg-white text-[#6B7280] hover:bg-[#FCE0CE] hover:text-[#141923]"
@@ -97,7 +98,7 @@ export function AppShell({ session, profile, onSignOut, children }: AppShellProp
 
       <nav
         aria-label="Mobile"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#EFECE6] bg-white/95 px-4 py-2 backdrop-blur-sm md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#EFECE6] bg-white/95 px-2 py-2 sm:px-4 backdrop-blur-sm md:hidden"
       >
         <div className="mx-auto flex max-w-md items-center justify-around">
           {navItems.map((item) => {
@@ -108,7 +109,7 @@ export function AppShell({ session, profile, onSignOut, children }: AppShellProp
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-11 min-w-16 flex-col items-center justify-center gap-0.5 rounded-2xl px-3 py-1 text-[11px] font-bold transition ${
+                className={`flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1 text-[11px] font-bold transition ${
                   active ? "text-[#EE7A44]" : "text-[#6B7280]"
                 }`}
               >

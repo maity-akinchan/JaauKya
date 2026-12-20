@@ -162,7 +162,8 @@ export async function createPresignedUpload(input: {
 export async function validateMediaIds(
   mediaIds: string[],
   ownerSub: string,
-  repo: MediaRepositoryPort
+  repo: MediaRepositoryPort,
+  expectedScope?: MediaScope
 ): Promise<string[]> {
   const uniqueIds = [...new Set(mediaIds.map((id) => id.trim()).filter(Boolean))];
   if (uniqueIds.length === 0) return [];
@@ -179,7 +180,7 @@ export async function validateMediaIds(
         "One or more selected photos are unavailable. Please upload them again."
       );
     }
-    if (rec.ownerSub !== ownerSub || rec.targetId.startsWith("catalog-")) {
+    if (rec.ownerSub !== ownerSub || (expectedScope && rec.scope !== expectedScope) || rec.targetId.startsWith("catalog-")) {
       throw new HttpError(
         403,
         "MEDIA_OWNERSHIP_MISMATCH",

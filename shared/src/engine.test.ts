@@ -159,6 +159,12 @@ describe("Jaau Kya? Shared Dependency Engine (parity with Kotlin Model.kt)", () 
 
     const timingReq = matchConcernLocally(original, "সন্ধ্যা পাঁচটার মধ্যে হোটেলে ফিরে এসো", "bn-IN");
     expect(timingReq.groundingStatus).toBe("TIMING_CONFLICT");
-    expect(timingReq.suggestedChangePreview).not.toBeNull();
+    expect(timingReq.suggestedChangePreview?.requestedValue).toBe("সন্ধ্যা পাঁচটার মধ্যে হোটেলে ফিরে এসো");
+    expect(matchConcernLocally(original, "Please return by 4:30 pm").suggestedChangePreview?.requestedValue)
+      .toBe("Please return by 4:30 pm");
+    const hidden = projectFamilyVersion(original, { costs: false }).version.trip;
+    expect(matchConcernLocally(hidden, "Is heating available?")).toMatchObject({
+      groundingStatus: "UNCONFIRMED", citations: [],
+    });
   });
 });

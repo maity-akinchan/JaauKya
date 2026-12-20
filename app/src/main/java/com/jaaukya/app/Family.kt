@@ -1,13 +1,9 @@
 package com.jaaukya.app
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.speech.RecognizerIntent
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -84,7 +80,7 @@ fun Family(
         mutableStateOf(if (openFirstDeckOnStart) t.publish("Family", "", false, false, "").versions.last() else null)
     }
     var selected by remember(t.id) { mutableStateOf<FamilyReview?>(null) }
-    var forwarding by remember(t.id) { mutableStateOf<Feedback?>(null) }
+    var forwarding by remember(t.id) { mutableStateOf<Pair<Int, Feedback>?>(null) }
     var checkIn by rememberSaveable(t.id) { mutableStateOf(false) }
     var restricted by remember(t.id) { mutableStateOf(false) }
     var versions by remember(t.id) { mutableStateOf(emptyList<Version>()) }
@@ -108,6 +104,7 @@ fun Family(
         if (t.revision > 0 && aws.isConfigured) refresh()
     }
 
+    EmergencyCard(t)
     if (restricted) {
         Text("The organiser manages family sharing for this trip.")
         return
@@ -211,8 +208,10 @@ fun Family(
                 HorizontalDivider(Modifier.padding(vertical = 10.dp), color = JaauKyaColors.Divider)
                 Text(listOfNotNull(response.authorName, response.action, response.item).joinToString(" · "), color = JaauKyaColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(response.text, color = JaauKyaColors.Charcoal, fontSize = 14.sp)
-                if (response.action == "Ask" || response.action == "Change") {
-                    TextButton({ forwarding = response }) {
+                if (t.tasks.any { it.id == "family-${version.number}-${response.id}" }) {
+                    Text("Added to checklist", color = JaauKyaColors.StatusGreen)
+                } else if (!version.revoked && response.id != null && response.action in listOf("Ask", "Change")) {
+                    TextButton(enabled = !busy, onClick = { forwarding = version.number to response }) {
                         Text("+ Add to checklist", color = JaauKyaColors.Coral, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -362,15 +361,24 @@ fun Family(
     }
 
     // Dialog: Forward Feedback to Checklist
-    forwarding?.let { response ->
+    forwarding?.let { (number, response) ->
         var question by rememberSaveable { mutableStateOf(response.text) }
         var item by rememberSaveable { mutableStateOf(response.item) }
         Editor("Add to checklist", { forwarding = null }, {
             if (question.isBlank()) context.tell("Write a question")
-            else {
-                update(t.copy(tasks = t.tasks + Task(question.trim(), item, visible = true)))
-                forwarding = null
-                context.tell("Added to checklist")
+            else if (question.trim().length > 240) context.tell("Shorten the check to 240 characters.")
+            else if (!busy && response.id != null) {
+                busy = true
+                scope.launch {
+                    aws.acceptFamilyRequest(t, number, response.id, question.trim(), item)
+                        .onSuccess {
+                            onReload(it)
+                            forwarding = null
+                            context.tell("Added to checklist")
+                        }
+                        .onFailure { context.tell(it.message ?: "Couldn’t add this request.") }
+                    busy = false
+                }
             }
         }) {
             FamilyField("Question for group", question) { question = it }
@@ -390,9 +398,7 @@ fun Family(
             aws = aws,
             draft = preview != null,
             onClose = { preview = null; selected = null },
-            onCreateCheck = { q, cat ->
-                update(t.copy(tasks = t.tasks + Task(q, cat, visible = true)))
-            },
+            reviewer = false,
         )
     }
 }
@@ -438,14 +444,14 @@ internal fun FamilySwipeDeckDialog(
     aws: AwsGatewayClient,
     onClose: () -> Unit,
     draft: Boolean = false,
-    onCreateCheck: ((String, String) -> Unit)? = null,
+    reviewer: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val version = review.version
     val slideLabels = buildList {
         addAll(listOf("Why", "Group", "Plan", "Quotes", "Checks"))
-        if (!draft) add(if (onCreateCheck == null) "Ask & give feedback" else "Ask")
+        if (!draft && !version.revoked) add(if (reviewer) "Ask & give feedback" else "Ask")
     }
     val pagerState = rememberPagerState(pageCount = { slideLabels.size })
 
@@ -454,19 +460,7 @@ internal fun FamilySwipeDeckDialog(
     val cost = trip.cost
     val answered = trip.tasks.count { trip.status(it) == "Answered" }
 
-    // Mum Asked voice & grounded Q&A state
-    var lang by rememberSaveable { mutableStateOf("hi-IN") }
-    var askText by rememberSaveable { mutableStateOf("") }
-    var analysis by remember { mutableStateOf<ConcernAnalysis?>(null) }
-    var asking by remember { mutableStateOf(false) }
-
-    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
-                askText = spoken
-            }
-        }
-    }
+    var askText by remember(trip.id, version.number) { mutableStateOf("") }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
@@ -700,24 +694,17 @@ internal fun FamilySwipeDeckDialog(
                         5 -> {
                             StatusPill("1-on-1 SafarSaathi", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
                             Spacer(Modifier.height(10.dp))
-                            ParentCompanionChat(
-                                trip = trip,
-                                versionNumber = version.number,
-                                aws = aws,
-                                onSendFeedback = { fb ->
-                                    if (onCreateCheck != null && fb.action == "Ask") {
-                                        onCreateCheck(fb.text, fb.item)
-                                    } else {
-                                        scope.launch {
-                                            aws.submitFamilyFeedback(version.trip.id, version.number, fb)
-                                                .onSuccess { context.tell("Sent to organiser") }
-                                                .onFailure { context.tell(it.message ?: "Couldn't send feedback") }
-                                        }
-                                    }
-                                },
-                            )
-                            if (onCreateCheck == null) {
-                                FamilyFeedbackForm(aws, version, askText)
+                            key(trip.id, version.number) {
+                                ParentCompanionChat(
+                                    trip = trip,
+                                    versionNumber = version.number,
+                                    aws = aws,
+                                    onQuestion = { askText = it },
+                                    onSendFeedback = if (reviewer) {
+                                        { fb -> aws.submitFamilyFeedback(version.trip.id, version.number, fb) }
+                                    } else null,
+                                )
+                                if (reviewer) FamilyFeedbackForm(aws, version, askText)
                             }
                         }
                     }
@@ -767,12 +754,13 @@ private fun FamilyFeedbackForm(aws: AwsGatewayClient, version: Version, question
     var sending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     Spacer(Modifier.height(16.dp))
-    Text("Send feedback to the travelers", fontWeight = FontWeight.Bold)
+    Text("Your decision on v${version.number}", fontWeight = FontWeight.Bold)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("Ask", "Change", "Looks good", "Let’s talk").forEach { label ->
             DarkFilterPill(label, label == action, { action = label })
         }
     }
+    if (action == "Looks good") Text("Sending records your approval for this version only.")
     FamilyField("Your message", message) { message = it.take(500) }
     if (question.isNotBlank()) TextButton({ message = question.take(500) }) { Text("Use question above") }
     val body = message.trim().ifBlank { if (action == "Ask" || action == "Change") "" else action }
@@ -781,10 +769,10 @@ private fun FamilyFeedbackForm(aws: AwsGatewayClient, version: Version, question
         val feedback = Feedback("Plan", body, action = action)
         scope.launch {
             aws.submitFamilyFeedback(version.trip.id, version.number, feedback)
-                .onSuccess { message = ""; status = "Your message was sent." }
+                .onSuccess { message = ""; status = if (feedback.action == "Looks good") "Approval recorded for v${version.number}." else "Your message was sent." }
                 .onFailure { status = it.message ?: "Couldn’t send feedback." }
             sending = false
         }
-    }) { Text(if (sending) "Sending…" else "Send feedback") }
+    }) { Text(if (sending) "Sending…" else if (action == "Looks good") "Approve v${version.number}" else "Send feedback") }
     if (status.isNotEmpty()) Text(status)
 }

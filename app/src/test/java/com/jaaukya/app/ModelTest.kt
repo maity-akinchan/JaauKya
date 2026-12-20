@@ -117,5 +117,10 @@ class ModelTest {
         val bengaliTime = matchConcernLocally(original, "সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", "bn-IN")
         assertEquals("TIMING_CONFLICT", bengaliTime.groundingStatus)
         assertNotNull(bengaliTime.suggestedChangePreview)
+        assertEquals("সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", bengaliTime.suggestedChangePreview?.requestedValue)
+        val hidden = original.copy(tasks = listOf(heat.copy(answers = emptyList(), frozenStatus = "Answered")))
+        assertEquals("UNCONFIRMED", matchConcernLocally(hidden, "Is heating available?").groundingStatus)
+        val change = matchConcernLocally(original, "Please return by 4:30 pm")
+        assertEquals("Please return by 4:30 pm", change.suggestedChangePreview?.requestedValue)
     }
 }

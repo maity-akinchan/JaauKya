@@ -584,15 +584,17 @@ export function matchConcernLocally(
     },
   ];
 
-  // Detect return-time request (e.g., "5 PM", "paanch baje", "পাঁচটা")
+  // Preserve the actual request, including its language and time. A time
+  // mentioned in a question is not necessarily a new deadline.
   const mentionsEarlierTime =
-    /(5\s*pm|17:00|4:30|saade\s*chaar|paanch|পাঁচ|পাচ|पाँच|पांच|before dark|andhera|shaam|সন্ধ্যা)/i.test(q);
+    /(?:return|come back|be back|reach home|finish|leave|वापस|लौट|wapas|ফিরে|ফেরো|ফিরতে)/i.test(q) &&
+    /(?:earlier|before|by |\d|dark|andhera|shaam|paanch|chaar|पहले|बजे|মধ্যে|সন্ধ্যা|আগে)/i.test(q);
 
   if (mentionsEarlierTime && plan.departure) {
     const preview = {
       field: "Return / Finish time",
       currentValue: plan.end ? `Finish ${plan.end} · Bus ${plan.departure}` : `Bus ${plan.departure}`,
-      requestedValue: "Return by 17:00 (5:00 PM)",
+      requestedValue: question.trim(),
       impactNote:
         timing.shortBy && timing.shortBy > 0
           ? `Current plan is already short by ${timing.shortBy} min (finish by ${timing.latestEnd}). Existing return fare quote must be rechecked if bus timing changes.`
@@ -600,13 +602,13 @@ export function matchConcernLocally(
     };
     return {
       language,
-      groundingStatus: "TIMING_CONFLICT",
+      groundingStatus: timing.shortBy ? "TIMING_CONFLICT" : "UNCONFIRMED",
       answerSummary:
         language === "bn-IN"
           ? `বর্তমান রিটার্ন বাস ${plan.departure}-এ। সময় বদলালে ভাড়ার কোটেশন ও আউটিং সময় আবার যাচাই করতে হবে।`
           : language === "hi-IN" || language === "hinglish"
             ? `Abhi return bus ${plan.departure} ki hai. Agar time badalta hai toh naya bus quote aur outing finish time dobara check karna hoga.`
-            : `The planned return service departs at ${plan.departure}. Moving it earlier will require a fresh bus quote and adjusting the last outing.`,
+            : `The planned return service departs at ${plan.departure}. A different time would need a fresh quote and a check of the last outing.`,
       citations: [],
       suggestedChecklistTask: {
         question: "Recheck return bus quote and finish time for earlier arrival",
@@ -633,7 +635,7 @@ export function matchConcernLocally(
           .some((word) => q.includes(word))
       );
 
-  const answered = candidates.filter((t) => evaluateTaskStatus(trip, t) === "Answered");
+  const answered = candidates.filter((t) => evaluateTaskStatus(trip, t) === "Answered" && t.answers.at(-1)?.text.trim());
   if (answered.length > 0) {
     const citations = answered
       .map((t) => {

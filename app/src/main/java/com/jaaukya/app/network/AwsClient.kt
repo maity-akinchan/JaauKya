@@ -206,9 +206,8 @@ private data class SingleMessageEnvelope(val message: TripChatMessage)
 
 @Serializable
 private data class HelpfulThreadResponse(
-    val threadId: String = "",
-    val likeCount: Int = 0,
-    val likedByUser: Boolean = false,
+    val thread: CommunityThread,
+    val helpful: Boolean,
 )
 
 @Serializable
@@ -490,9 +489,12 @@ class AwsGatewayClient(
         }
     }
 
-    private fun tripRequest(path: String, payload: String? = null, delete: Boolean = false): String {
+    private fun tripRequest(path: String, payload: String? = null, delete: Boolean = false): String =
+        authenticatedRequest("trips/$path", payload, delete)
+
+    private fun authenticatedRequest(path: String, payload: String? = null, delete: Boolean = false): String {
         val builder = Request.Builder()
-            .url("$apiBaseUrl/v1/trips/$path")
+            .url("$apiBaseUrl/v1/$path")
             .addHeader("Authorization", "Bearer ${requireConfiguredToken()}")
         if (payload != null) builder.post(payload.toRequestBody(jsonMedia))
         if (delete) builder.delete()
@@ -501,6 +503,24 @@ class AwsGatewayClient(
             if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn’t complete this request. Please retry.")
             body
         }
+    }
+
+    internal suspend fun socialRooms() = runSafeCall("Couldn’t load chats.") {
+        json.decodeFromString<SocialInbox>(authenticatedRequest("social")).rooms
+    }
+
+    internal suspend fun createSocialRoom(room: NewRoom) = runSafeCall("Couldn’t start this chat.") {
+        require(room.valid)
+        json.decodeFromString<CreatedRoom>(authenticatedRequest("social", json.encodeToString(room))).room
+    }
+
+    internal suspend fun socialMessages(id: String) = runSafeCall("Couldn’t load messages.") {
+        json.decodeFromString<SocialHistory>(authenticatedRequest("social/${android.net.Uri.encode(id)}")).messages
+    }
+
+    internal suspend fun socialAction(id: String, action: SocialAction) = runSafeCall("Couldn’t save this change.") {
+        authenticatedRequest("social/${android.net.Uri.encode(id)}", json.encodeToString(action))
+        Unit
     }
 
     suspend fun fetchTrip(id: String): Result<Trip> = runSafeCall("Couldn’t refresh the trip.") {
@@ -578,6 +598,20 @@ class AwsGatewayClient(
     suspend fun revokeFamilyVersion(id: String, number: Int): Result<Unit> = runSafeCall("Couldn’t revoke access.") {
         tripRequest("$id/versions/$number", delete = true)
         Unit
+    }
+
+    suspend fun acceptFamilyRequest(
+        trip: Trip, version: Int, feedbackId: String, question: String, item: String,
+    ): Result<Trip> = runSafeCall("Couldn’t add this request.") {
+        val payload = buildJsonObject {
+            put("action", "Accept")
+            put("expectedRevision", trip.revision)
+            put("feedbackId", feedbackId)
+            put("question", question)
+            put("item", item)
+        }
+        val response = tripRequest("${trip.id}/versions/$version/feedback", payload.toString())
+        json.decodeFromString<TripEnvelope>(response).trip
     }
 
     suspend fun submitFamilyFeedback(id: String, number: Int, feedback: Feedback): Result<Feedback> =
@@ -886,6 +920,23 @@ class AwsGatewayClient(
             }
         }
 
+    suspend fun fetchGallery(regionCode: String?, authorSub: String?, albumId: String?, cursor: String?): Result<GalleryPage> =
+        runSafeCall("Couldn’t load photos. Please try again.") {
+            val url = requireNotNull("$apiBaseUrl/v1/feed".toHttpUrlOrNull()).newBuilder().apply {
+                regionCode?.let { addQueryParameter("regionCode", it) }
+                authorSub?.let { addQueryParameter("authorSub", it) }
+                albumId?.let { addQueryParameter("albumId", it) }
+                cursor?.let { addQueryParameter("cursor", it) }
+            }.build()
+            val request = Request.Builder().url(url)
+                .addHeader("Authorization", "Bearer ${requireConfiguredToken()}").build()
+            http.newCall(request).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn’t load photos.")
+                json.decodeFromString<GalleryPage>(body)
+            }
+        }
+
     suspend fun fetchRegionThreads(regionCode: String): Result<List<CommunityThread>> =
         runSafeCall("Unable to fetch, try again later") {
             val token = requireConfiguredToken()
@@ -1189,7 +1240,7 @@ class AwsGatewayClient(
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't update right now, try again later")
                 val parsed = json.decodeFromString<HelpfulThreadResponse>(body)
-                parsed.likeCount to parsed.likedByUser
+                parsed.thread.likeCount to parsed.helpful
             }
         }
 

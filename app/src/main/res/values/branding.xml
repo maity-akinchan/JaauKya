@@ -5,6 +5,6 @@
     <string name="shortcut_new_trip_long">Plan a new trip</string>
     <string name="shortcut_explore_short">Explore India</string>
     <string name="shortcut_explore_long">Explore 36 states &amp; UTs</string>
-    <string name="shortcut_community_short">Community</string>
-    <string name="shortcut_community_long">Browse regional tips</string>
+    <string name="shortcut_community_short">Gallery</string>
+    <string name="shortcut_community_long">Browse travel photos</string>
 </resources>

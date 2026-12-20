@@ -31,6 +31,7 @@ fun ProfileScreen(
     onRemoveCircleContact: (String) -> Unit,
     onOpenAdminPortal: (() -> Unit)? = null,
     onSignOut: () -> Unit,
+    onOpenPhotos: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -154,6 +155,9 @@ fun ProfileScreen(
                 CoralPillButton(text = "Sign out", soft = session.isAdmin, onClick = onSignOut)
             }
         }
+
+        CoralPillButton("My photos", onOpenPhotos, Modifier.fillMaxWidth(), soft = true,
+            leadingIcon = Icons.Rounded.PhotoLibrary)
 
         if (statusNotice.isNotBlank()) {
             StatusPill(

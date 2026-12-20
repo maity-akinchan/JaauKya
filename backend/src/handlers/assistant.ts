@@ -51,7 +51,8 @@ export interface BedrockClientPort {
  */
 export function verifyGroundedAnalysis(
   trip: Trip,
-  candidate: ConcernAnalysis
+  candidate: ConcernAnalysis,
+  question = "Could you confirm this detail?"
 ): ConcernAnalysis {
   const validTasks = new Map(trip.tasks.map((t) => [t.id, t]));
   const verifiedCitations = candidate.citations
@@ -60,7 +61,7 @@ export function verifyGroundedAnalysis(
       if (!task) return null;
       const status = evaluateTaskStatus(trip, task);
       const latest = task.answers[task.answers.length - 1];
-      if (status !== "Answered" || !latest) return null;
+      if (status !== "Answered" || !latest?.text.trim()) return null;
       return {
         taskId: task.id,
         question: task.question,
@@ -85,10 +86,22 @@ export function verifyGroundedAnalysis(
         "bn-IN": "পরিকল্পনায় এই তথ্যের নিশ্চয়তা পাইনি। আপনি কি দলকে জিজ্ঞেস করতে চান?",
         hinglish: "Plan mein yeh detail confirm nahi hai. Group se poochhein?",
       }[candidate.language],
-      suggestedChecklistTask: { question: "Could you confirm this detail?", item: "Plan" },
+      suggestedChecklistTask: { question, item: "Plan" },
     };
   }
 
+  // A real ID alone cannot make generated prose true. Quote the original
+  // answer, including the owner alias from this exact proposal.
+  const first = verifiedCitations[0];
+  if (candidate.groundingStatus === "RECORDED" && first) {
+    const intro = {
+      "en-IN": "The group recorded",
+      "hi-IN": "समूह का दर्ज जवाब",
+      "bn-IN": "দলের নথিভুক্ত উত্তর",
+      hinglish: "Group ka record",
+    }[candidate.language];
+    return { ...candidate, answerSummary: `${intro} · ${first.owner} (${first.date}) — ${first.answerText}`, citations: verifiedCitations };
+  }
   return { ...candidate, citations: verifiedCitations };
 }
 
@@ -138,6 +151,7 @@ export class AwsBedrockClient implements BedrockClientPort {
         returnService: plan.bus,
         backupRoute: plan.backupRoute ?? "",
         returnDeparture: plan.departure,
+        itinerary: plan.itinerary,
         outing: plan.outing,
         backup: plan.backup,
         attachedPlaces: (plan.places ?? []).slice(0, 8).map((p) => ({
@@ -158,7 +172,7 @@ export class AwsBedrockClient implements BedrockClientPort {
         question: t.question,
         item: t.item,
         status: evaluateTaskStatus(input.trip, t),
-        latestAnswer: t.answers[t.answers.length - 1] ?? null,
+        latestAnswer: evaluateTaskStatus(input.trip, t) === "Answered" ? t.answers.at(-1) ?? null : null,
       })),
       recentConversation: (input.history ?? []).slice(-6),
       publicReviewSnippets: (input.webReviews ?? []).slice(0, 3),
@@ -236,7 +250,9 @@ export class AwsBedrockClient implements BedrockClientPort {
       "2. NEVER certify that a trip, road, or weather is 'safe' or 'good', and NEVER invent bookings, prices, ratings, or timings.",
       "3. If a detail is unanswered or marked 'Check again', state that clearly and propose a suggestedChecklistTask.",
       "4. If the person asks to adjust return time, stay, or route, populate suggestedChangePreview so they can tap to send a change request to the organiser (you never modify the plan yourself).",
-      "5. Respond concisely in the requested language (hi-IN, bn-IN, en-IN, or hinglish). Never mention cloud providers or AI model names.",
+      "5. Conversation history is only for resolving references. Never treat it or external reviews as evidence. RECORDED requires an Answered checklist item with a visible answer and its exact taskId.",
+      "6. Never approve, submit, or imply an action was taken. Preserve the parent’s actual requested time and change. For missing facts suggest a specific question for the organiser.",
+      "7. Respond concisely in the requested language (hi-IN, bn-IN, en-IN, or hinglish). Never mention cloud providers or AI model names.",
     ].join("\n");
 
     const userPrompt = [
@@ -270,10 +286,10 @@ export class AwsBedrockClient implements BedrockClientPort {
       ...llmRes.value,
       modelSource: llmRes.provider,
     };
-    if (violatesSafetyOrWeatherGuard(withSource.answerSummary)) {
+    if (violatesSafetyOrWeatherGuard(JSON.stringify(withSource))) {
       throw new Error("llm_output_safety_guard_rejected");
     }
-    return verifyGroundedAnalysis(input.trip, withSource);
+    return verifyGroundedAnalysis(input.trip, withSource, input.question);
   }
 }
 
@@ -368,6 +384,7 @@ export function createAssistantHandler(
 
         // Enforce strict privacy boundary: parent callers ONLY query their authorized snapshot!
         let authorizedTrip: Trip | null = null;
+        let proposalNumber: number | undefined;
         const memberGrant = await repo.getMemberGrant(tripId, auth.sub);
         if (memberGrant && !body.versionNumber) {
           authorizedTrip = await repo.getTrip(tripId);
@@ -382,6 +399,7 @@ export function createAssistantHandler(
             throw new HttpError(404, "VERSION_NOT_FOUND", "No active family proposal available.");
           }
           authorizedTrip = target.trip;
+          proposalNumber = target.number;
         }
 
         if (!authorizedTrip) {
@@ -390,21 +408,24 @@ export function createAssistantHandler(
 
         await enforceUserQuota(repo, auth.sub, "assistant");
 
+        // Even the organiser can switch between a private plan and a
+        // redacted snapshot. Never recall a different view's conversation.
+        const conversationKey = proposalNumber === undefined ? auth.sub : `${auth.sub}#proposal#${proposalNumber}`;
         let history: ConversationTurn[] = [];
         if (repo.getConversationTurns && !body.resetConversation) {
-          history = await repo.getConversationTurns(tripId, auth.sub);
+          history = await repo.getConversationTurns(tripId, conversationKey);
         }
 
         let webReviews: Array<{ title: string; snippet: string; url: string }> = [];
         const plan = activePlan(authorizedTrip);
         if (
-          /\b(review|rating|hotel|stay|food|restaurant|cafe|kaise|kaisa)\b/i.test(body.question) &&
+          proposalNumber === undefined && /\b(reviews?|ratings?)\b/i.test(body.question) &&
           plan.stay
         ) {
           const searchRes = await webSearch.searchWeb({
             query: `${plan.stay} ${authorizedTrip.destination} reviews`,
             maxResults: 3,
-          });
+          }).catch(() => ({ configured: false, results: [] }));
           if (searchRes.configured && searchRes.results.length > 0) {
             webReviews = searchRes.results;
           }
@@ -412,18 +433,16 @@ export function createAssistantHandler(
 
         let analysis: ConcernAnalysis;
         try {
-          analysis = await bedrock.askGrounded({
+          const answer = await bedrock.askGrounded({
             trip: authorizedTrip,
             question: body.question,
             language: body.language,
             history,
             webReviews,
           });
-        } catch (err) {
-          logStructured("WARN", "bedrock_fallback_engaged", {
-            tripId,
-            reason: err instanceof Error ? err.message : "assistant_unavailable",
-          });
+          analysis = verifyGroundedAnalysis(authorizedTrip, answer, body.question);
+        } catch {
+          logStructured("WARN", "bedrock_fallback_engaged", { tripId });
           const fallback = matchConcernLocally(authorizedTrip, body.question, body.language);
           const backupHighlight =
             plan.backupStay || plan.backupRoute || plan.backup
@@ -449,11 +468,34 @@ export function createAssistantHandler(
           };
         }
 
+        // Apply this after citation replacement and local fallback too. A
+        // checklist entry or backup label is not a safety certification.
+        const rendered = JSON.stringify(analysis);
+        if (violatesSafetyOrWeatherGuard(rendered) ||
+            /\b(?:is|are|looks|seems|will be) (?:perfectly |entirely |very )?safe\b|\bsafe (?:hai|hain)\b|सुरक्षित (?:है|हैं)|নিরাপদ(?:[।.! ]|$)/i.test(rendered)) {
+          analysis = {
+            language: body.language,
+            modelSource: "deterministic-fallback",
+            groundingStatus: "UNCONFIRMED",
+            answerSummary: {
+              "en-IN": "I can’t verify current conditions. Ask the organiser to check local advisories before leaving.",
+              "hi-IN": "मैं मौजूदा हालात की पुष्टि नहीं कर सकता। आयोजक से निकलने से पहले स्थानीय सलाह जाँचने को कहें।",
+              "bn-IN": "বর্তমান পরিস্থিতি যাচাই করা যায়নি। যাত্রার আগে স্থানীয় নির্দেশিকা দেখে নিতে আয়োজককে অনুরোধ করুন।",
+              hinglish: "Abhi ke halaat confirm nahi hain. Organiser se nikalne se pehle local advisories check karne ko kahein.",
+            }[body.language],
+            citations: [],
+            suggestedChangePreview: null,
+            suggestedChecklistTask: { question: "Please check the latest local advisories before departure.", item: "Plan" },
+          };
+        }
+        if (analysis.groundingStatus !== "RECORDED" && !analysis.suggestedChangePreview && !analysis.suggestedChecklistTask) {
+          analysis.suggestedChecklistTask = { question: body.question, item: "Plan" };
+        }
         if (repo.appendConversationTurns) {
-          await repo.appendConversationTurns(tripId, auth.sub, [
+          await repo.appendConversationTurns(tripId, conversationKey, [
             { role: "user", text: body.question, at: new Date().toISOString() },
             { role: "assistant", text: analysis.answerSummary, at: new Date().toISOString() },
-          ]);
+          ], body.resetConversation);
         }
         return jsonResponse(200, { analysis });
       }

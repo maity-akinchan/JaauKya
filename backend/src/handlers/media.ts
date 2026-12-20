@@ -1,9 +1,11 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { MAX_IMAGE_UPLOAD_BYTES, MediaScopeSchema } from "@jaaukya/shared";
 import { z } from "zod";
+import { galleryAccess } from "../services/gallery.js";
 import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
+  type CommunityRepositoryPort,
   type MediaRepositoryPort,
   type ProfileRepositoryPort,
   type TripRepositoryPort,
@@ -25,7 +27,8 @@ const PresignInputPrecheckSchema = z.object({
 });
 
 export type MediaHandlerRepo = MediaRepositoryPort &
-  Partial<Pick<ProfileRepositoryPort, "getProfile">> &
+  Partial<Pick<CommunityRepositoryPort, "getThread">> &
+  Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
   Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant">>;
 
 export function createMediaHandler(
@@ -84,6 +87,15 @@ export function createMediaHandler(
 
         if (record.targetId.startsWith("catalog-") && !auth.isAdmin) {
           throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Use the published place to view its artwork.");
+        }
+        // An upload target may just be a region. Only the published thread grants access.
+        if (record.scope === "thread" && record.ownerSub !== auth.sub) {
+          const threadId = event.queryStringParameters?.threadId;
+          const thread = threadId && await repo.getThread?.(threadId);
+          if (!thread || thread.authorSub !== record.ownerSub || !thread.mediaIds.includes(mediaId) ||
+              thread.moderationStatus !== "active" || !(await galleryAccess(repo, auth.sub).canRead(thread))) {
+            throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Access to the photo post is required.");
+          }
         }
         // Enforce strict per-scope object authorization (prevents private trip/profile media IDOR)
         const isOwnerOrAdmin = record.ownerSub === auth.sub || auth.isAdmin;

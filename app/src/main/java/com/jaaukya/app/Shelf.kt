@@ -44,6 +44,7 @@ fun TripShelf(
     onCreateTrip: () -> Unit,
     onOpenProfile: () -> Unit,
     onExploreRegions: () -> Unit = {},
+    onOpenChats: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -109,6 +110,9 @@ fun TripShelf(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+            if (onOpenChats != null) {
+                CircleIconButton(Icons.Rounded.Forum, "Chats and trip invites", onOpenChats)
             }
             CircleIconButton(
                 icon = Icons.Rounded.Public,

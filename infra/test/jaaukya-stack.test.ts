@@ -122,6 +122,8 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
       "POST /v1/regions/{regionCode}/spots",
       "POST /v1/spots/{spotId}/rate",
       "POST /v1/spots/{spotId}/highlight",
+      "GET /v1/feed",
+      "POST /v1/threads/{threadId}/helpful",
       "GET /v1/regions/{regionCode}/threads",
       "POST /v1/regions/{regionCode}/threads",
       "GET /v1/threads/{threadId}/comments",

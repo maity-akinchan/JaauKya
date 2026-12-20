@@ -1437,3 +1437,103 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(signedCommands).toHaveLength(3);
   });
 });
+
+describe("Travel photo feed", () => {
+  const setup = async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const storage = new MockMediaStorage();
+    const handler = createCommunityHandler(repo, {
+      async moderateContent() { return { status: "APPROVED", provider: "deterministic-guard" }; },
+    }, storage);
+    const media = createMediaHandler(repo, storage);
+    const call = async (sub: string, path: string, body?: unknown, queryStringParameters?: Record<string,string>) => {
+      const [,,resource,id] = path.split("/");
+      const pathParameters: Record<string,string> = {};
+      if (resource === "regions") pathParameters.regionCode = id;
+      if (resource === "threads") pathParameters.threadId = id;
+      if (resource === "media") pathParameters.mediaId = id;
+      const response = await (resource === "media" ? media : handler)(mockEvent({
+        sub, path, body, method: body ? "POST" : "GET", pathParameters, queryStringParameters,
+      })) as APIGatewayProxyStructuredResultV2;
+      return { status: response.statusCode, ...JSON.parse(response.body!) };
+    };
+    const contact = { userSub: "friend", displayName: "Maya", role: "traveler" as const,
+      email: "maya@example.com", verifiedEmail: "maya@example.com", accountStatus: "active" as const,
+      preferredLanguage: "en-IN" as const, homeCity: "", onboardingCompleted: true, updatedAt: "" };
+    await repo.putProfile(contact);
+    await repo.putCircleConnection({ ownerSub: "author", contactSub: "friend", displayName: "Alias",
+      status: "active", connectionId: "link", relation: "friend", role: "traveler", email: contact.email, createdAt: "" });
+    const { mediaId } = await createPresignedUpload({ scope: "thread", ownerSub: "author",
+      targetId: "IN-HP", contentType: "image/jpeg", fileSizeBytes: 20, repo, storage });
+    const post = { title: "Mountain walk", body: "Our sunrise hike", mediaIds: [mediaId] };
+    return { call, repo, post, mediaId };
+  };
+
+  it("checks the post, verified circle and selected audience before signing media, liking or commenting", async () => {
+    const { call, repo, post, mediaId } = await setup();
+    const path = "/v1/regions/IN-HP/threads";
+    expect((await call("author", path, { ...post, visibility: "close_friends" })).status).toBe(400);
+    expect((await call("author", path, { ...post, visibility: "close_friends", audienceSubs: ["stranger"] })).status).toBe(403);
+    const { thread } = await call("author", path, { ...post, visibility: "close_friends", audienceSubs: ["friend"], taggedSubs: ["friend"] });
+    expect(thread.taggedNames).toEqual(["Maya"]);
+    expect(thread.audienceSubs).toBeUndefined();
+    const url = "/v1/threads/" + thread.id;
+    const photo = "/v1/media/" + mediaId;
+    const context = { threadId: thread.id };
+    expect((await call("stranger", "/v1/feed")).threads).toEqual([]);
+    expect((await call("stranger", path)).threads.map((t: {id:string}) => t.id)).not.toContain(thread.id);
+    expect((await call("stranger", url + "/comments")).status).toBe(404);
+    expect((await call("stranger", url + "/comments", { body: "Hi!" })).status).toBe(404);
+    expect((await call("stranger", url + "/helpful", {})).status).toBe(404);
+    expect((await call("stranger", photo, undefined, context)).status).toBe(403);
+    expect((await call("friend", photo)).status).toBe(403);
+    expect((await call("friend", photo, undefined, context)).status).toBe(200);
+    expect((await call("friend", url + "/helpful", {})).helpful).toBe(true);
+    expect((await call("friend", url + "/comments", { body: "Lovely!" })).status).toBe(201);
+    const feed = await call("friend", "/v1/feed");
+    expect(feed.threads[0]).toMatchObject({ liked: true, likeCount: 1, commentCount: 1 });
+    expect(feed.threads[0].photoUrls[0]).toContain("sig=fresh");
+    expect(feed.threads[0].audienceSubs).toBeUndefined();
+    await repo.deleteCircleConnection("author","link");
+    expect((await call("friend", "/v1/feed")).threads).toEqual([]);
+    expect((await call("friend", photo, undefined, context)).status).toBe(403);
+  });
+
+  it("shares a trip excerpt without party, dates, lodging, or trip identifiers and pages photo results", async () => {
+    const { call, repo, post } = await setup();
+    const path = "/v1/regions/IN-HP/threads";
+    const trip = createSampleManaliTrip();
+    trip.options[trip.selected].itinerary = [
+      { day: 1, time: "09:00", title: "Hotel", category: "stay" },
+      { day: 2, time: "11:00", title: "Museum", category: "sightseeing" },
+    ];
+    expect((await call("author", path, { ...post, tripId: trip.id })).status).toBe(403);
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "author", role: "OWNER" });
+    const { thread } = await call("author", path, { ...post, tripId: trip.id, visibility: "friends" });
+    expect(thread.tripSummary).toEqual({ destination: trip.destination, nights: trip.options[trip.selected].nights,
+      stops: [{ day: 2, title: "Museum" }] });
+    expect(thread.tripId).toBeUndefined();
+    expect(thread.albumId).toBeTruthy();
+    await repo.putMemberGrant({ tripId: trip.id, userSub: "friend", role: "MEMBER" });
+    const friendPhoto = await createPresignedUpload({ scope: "thread", ownerSub: "friend",
+      targetId: "IN-HP", contentType: "image/jpeg", fileSizeBytes: 20, repo, storage: new MockMediaStorage() });
+    const shared = await call("friend", path, { title: "My view", body: "Another hike", tripId: trip.id,
+      mediaIds: [friendPhoto.mediaId], visibility: "private" });
+    expect(shared.thread.albumId).toBe(thread.albumId);
+    expect((await call("stranger","/v1/feed", undefined,{ albumId: thread.albumId })).threads).toHaveLength(0);
+    expect((await call("friend","/v1/feed", undefined,{ albumId: "unrelated" })).threads).toHaveLength(0);
+    await call("author",path,{ ...post, visibility: "private", taggedSubs: ["friend"] });
+    expect((await call("friend","/v1/feed", undefined,{ albumId: thread.albumId })).threads).toHaveLength(2);
+    expect((await call("author","/v1/feed", undefined,{ albumId: thread.albumId })).threads).toHaveLength(1);
+    expect((await call("friend","/v1/feed")).threads).toHaveLength(2);
+    expect((await call("author","/v1/feed")).threads).toHaveLength(2);
+    expect((await call("friend","/v1/feed", undefined,{ regionCode: "IN-GA" })).threads).toHaveLength(0);
+    expect((await call("friend","/v1/feed", undefined,{ authorSub: "other" })).threads).toHaveLength(0);
+    for (let i=0; i<25; i++) await repo.putThread({ ...thread, id: "thread-" + i, visibility: "public" });
+    const first = await call("stranger", "/v1/feed");
+    expect(first.threads).toHaveLength(24);
+    const next = await call("stranger", "/v1/feed", undefined, { cursor: first.nextCursor });
+    expect(next.threads).toHaveLength(1);
+    expect(first.threads).not.toContainEqual(next.threads[0]);
+  });
+});

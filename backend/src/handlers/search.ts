@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
+import { presentThread } from "../services/gallery.js";
 import {
   EnrichPlaceRequestSchema,
   PlaceSearchRequestSchema,
@@ -222,7 +223,8 @@ export function createSearchHandler(
           .filter((s) => auth.isAdmin || (s.moderationStatus ?? "active") === "active")
           .slice(0, 20);
         const rawThreads = [...threadMap.values()]
-          .filter((t) => auth.isAdmin || (t.moderationStatus ?? "active") === "active")
+          .filter(t => (t.visibility ?? "public") === "public" && (t.moderationStatus ?? "active") === "active")
+          .map(presentThread)
           .slice(0, 12);
 
         const highlightedIds = await repo.listUserHighlightedSpotIds(

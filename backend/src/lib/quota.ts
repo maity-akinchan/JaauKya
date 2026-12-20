@@ -2,12 +2,14 @@ import type { TripRepositoryPort } from "./dynamo.js";
 import { logStructured, rateLimitError } from "./http.js";
 
 export type ExpensiveAction =
+  | "social"
   | "assistant"
   | "search"
   | "moderation"
   | "trip_assistant";
 
 const DEFAULT_LIMITS: Record<ExpensiveAction, number> = {
+  social: 40,
   assistant: 5,
   search: 10,
   moderation: 12,

@@ -12,7 +12,7 @@ import {
   type SelfAssignableRole,
   type UserProfile,
 } from "@jaaukya/shared";
-import { CheckCircle2, LogOut, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
+import { CheckCircle2, Images, LogOut, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
@@ -159,6 +159,9 @@ function ProfilePageContent({
             <p className="mt-1 text-sm text-[#6B7280]">Signed in as {session.email}</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link href="/community?photos=mine" className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-[#141923] shadow-xs hover:bg-[#FCE0CE]">
+              <Images className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" /> My photos
+            </Link>
             {isAdmin && (
               <Link
                 href="/admin"

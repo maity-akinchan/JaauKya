@@ -4,6 +4,7 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda
 import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import {
   computeDiff,
+  TaskSchema,
   type Version,
   formatNow,
   projectFamilyVersion,
@@ -34,11 +35,17 @@ function familyDiff(previous: Version, current: Version) {
   return computeDiff(comparable(previous), comparable(current));
 }
 
-const SubmitFeedbackSchema = z.object({
+const SubmitFeedbackSchema = z.union([z.object({
+  action: z.literal("Accept"),
+  feedbackId: z.string().min(1),
+  expectedRevision: z.number().int().positive(),
+  question: z.string().trim().min(1).max(240),
+  item: z.string().trim().min(1).max(60),
+}), z.object({
   item: z.string().min(1).max(60).default("Plan"),
   text: z.string().min(1).max(500),
   action: z.enum(["Ask", "Change", "Looks good", "Let’s talk"]).default("Ask"),
-});
+})]);
 
 export interface NotificationPort {
   publishFamilyEvent(subject: string, message: string): Promise<void>;
@@ -215,6 +222,29 @@ export function createFamilyHandler(
 
       // POST /v1/trips/{tripId}/versions/{versionNumber}/feedback
       if (method === "POST" && path.endsWith("/feedback")) {
+        const body = parseJsonBody(event, SubmitFeedbackSchema);
+        if (body.action === "Accept") {
+          const member = await repo.getMemberGrant(tripId, auth.sub);
+          if (member?.role !== "OWNER") {
+            throw new HttpError(403, "OWNER_ONLY", "Only the organiser can accept requests.");
+          }
+          const version = await repo.getFamilyVersion(tripId, versionNumber);
+          const request = version?.feedback.find((entry) => entry.id === body.feedbackId);
+          if (!version || version.revoked || !request || !["Ask", "Change"].includes(request.action)) {
+            throw new HttpError(404, "REQUEST_NOT_FOUND", "No active request found.");
+          }
+          const trip = await repo.getTrip(tripId);
+          if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+          // Stable IDs make retries idempotent. Only the reviewed checklist
+          // wording is added. The original family note stays on its version.
+          const id = `family-${versionNumber}-${body.feedbackId}`;
+          if (trip.tasks.some((task) => task.id === id)) {
+            return jsonResponse(200, { trip: { ...trip, versions: [] } });
+          }
+          const task = TaskSchema.parse({ id, question: body.question, item: body.item });
+          const saved = await repo.saveTripOptimistic({ ...trip, tasks: [...trip.tasks, task] }, body.expectedRevision);
+          return jsonResponse(201, { trip: { ...saved, versions: [] } });
+        }
         const parentGrant = await repo.getParentGrant(tripId, auth.sub);
         if (!parentGrant || parentGrant.revoked) {
           throw new HttpError(403, "ACCESS_DENIED", "Parent access has been revoked or was not granted.");
@@ -223,7 +253,6 @@ export function createFamilyHandler(
         if (!version || version.revoked || version.recipientSub !== auth.sub) {
           throw new HttpError(404, "VERSION_NOT_FOUND", "Proposal version not found or revoked.");
         }
-        const body = parseJsonBody(event, SubmitFeedbackSchema);
         const feedback = {
           id: `fb-${crypto.randomUUID()}`,
           item: body.item,

@@ -4,6 +4,7 @@ import {
   CreateCommentRequestSchema,
   CreateReportRequestSchema,
   CreateThreadRequestSchema,
+  INDIA_REGIONS,
   SEEDED_COMMUNITY_THREADS,
   type CommunityComment,
   type CommunityThread,
@@ -40,12 +41,13 @@ import {
   AwsModerationService,
   type ModerationPort,
 } from "../services/moderation.js";
+import { galleryAccess, galleryMetadata, presentThread, threadModerationText } from "../services/gallery.js";
 import { enforceUserQuota } from "../lib/quota.js";
 
 export type CommunityHandlerRepo = CommunityRepositoryPort &
-  Partial<Pick<TripRepositoryPort, "consumeUserQuota">> &
+  Partial<Pick<TripRepositoryPort, "consumeUserQuota" | "getMemberGrant" | "getTrip">> &
   MediaRepositoryPort &
-  Partial<Pick<ProfileRepositoryPort, "getProfile">> &
+  Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
   Partial<Pick<AdminRepositoryPort, "putContentReport">>;
 
 export function createCommunityHandler(
@@ -66,11 +68,64 @@ export function createCommunityHandler(
           ? "parent"
           : "traveler";
 
+      const access = galleryAccess(repo, auth.sub);
+      async function visibleThread(id: string) {
+        const thread = (await repo.getThread(id)) ?? findSeededThread(id);
+        if (!thread || (!auth.isAdmin && (thread.moderationStatus ?? "active") !== "active")
+          || !(await access.canRead(thread))) {
+          throw new HttpError(404, "THREAD_NOT_FOUND", "Thread not found.");
+        }
+        return thread;
+      }
+      async function present(thread: CommunityThread, liked?: boolean) {
+        const [hydrated, profile, hasLiked] = await Promise.all([
+          hydrateThreadPhotos(presentThread(thread), repo, mediaStorage),
+          thread.mediaIds.length ? access.profile(thread.authorSub) : undefined,
+          liked ?? repo.hasThreadLike?.(thread.id, auth.sub),
+        ]);
+        return {
+          ...hydrated, liked: hasLiked ?? false,
+          authorAvatarUrl: profile?.avatarUrl?.startsWith("https://") ? profile.avatarUrl : undefined,
+        };
+      }
+
+      if (method === "GET" && path === "/v1/feed") {
+        const { regionCode, authorSub, albumId, cursor } = event.queryStringParameters ?? {};
+        const regions = regionCode ? [assertValidRegionCode(regionCode)] : INDIA_REGIONS;
+        const before = cursor ? Buffer.from(cursor, "base64url").toString("utf8") : undefined;
+        if (cursor && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z#[a-zA-Z0-9_-]{1,128}$/.test(before!)) {
+          throw new HttpError(400, "INVALID_CURSOR", "Invalid feed cursor.");
+        }
+        const pageSize = 24;
+        const key = (t: CommunityThread) => `${t.createdAt}#${t.id}`;
+        const matches = async (thread: CommunityThread) =>
+          (!albumId || thread.albumId === albumId) && access.canRead(thread);
+        const pages = await Promise.all(regions.map(async region => {
+          if (repo.listPhotoThreads) {
+            return repo.listPhotoThreads(region.code, before, authorSub, matches, pageSize + 1);
+          }
+          const rows = await repo.listRegionThreads(region.code);
+          const visible = [];
+          for (const t of rows) {
+            if (t.mediaIds.length && (t.moderationStatus ?? "active") === "active" &&
+                (!authorSub || authorSub === t.authorSub) && (!before || key(t) < before) &&
+                await matches(t)) visible.push(t);
+          }
+          return visible;
+        }));
+        const sorted = pages.flat().sort((a,b) => key(a) < key(b) ? 1 : -1);
+        const threads = await Promise.all(sorted.slice(0, pageSize).map(t => present(t)));
+        const nextCursor = sorted.length > pageSize
+          ? Buffer.from(key(threads[pageSize - 1])).toString("base64url") : undefined;
+        return jsonResponse(200, { threads, nextCursor });
+      }
+
       // POST /v1/threads/{threadId}/helpful — Toggle helpful upvote on a community thread
       if (method === "POST" && threadIdParam && path.endsWith("/helpful")) {
         if (typeof repo.toggleThreadHelpful !== "function") {
           throw new HttpError(503, "HELPFUL_UNAVAILABLE", "Unable to update helpful vote right now.");
         }
+        await visibleThread(threadIdParam);
         const fallbackThread = SEEDED_COMMUNITY_THREADS.find((t) => t.id === threadIdParam);
         try {
           const result = await repo.toggleThreadHelpful({
@@ -78,7 +133,7 @@ export function createCommunityHandler(
             userSub: auth.sub,
             fallbackThread,
           });
-          return jsonResponse(200, { thread: result.thread, helpful: result.helpful });
+          return jsonResponse(200, { thread: await present(result.thread, result.helpful), helpful: result.helpful });
         } catch (err) {
           if (err instanceof Error && err.message === "THREAD_NOT_FOUND") {
             throw new HttpError(404, "THREAD_NOT_FOUND", "Thread not found.");
@@ -133,9 +188,9 @@ export function createCommunityHandler(
           .filter((t) => auth.isAdmin || (t.moderationStatus ?? "active") === "active")
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         const threads = await Promise.all(
-          merged.map((t) => hydrateThreadPhotos(t, repo, mediaStorage))
+          merged.map(async t => await access.canRead(t) ? present(t) : null)
         );
-        return jsonResponse(200, { region, threads });
+        return jsonResponse(200, { region, threads: threads.filter(Boolean) });
       }
 
       // POST /v1/regions/{regionCode}/threads
@@ -155,9 +210,8 @@ export function createCommunityHandler(
           );
         }
 
-        const moderationText = [body.title, body.body, body.spotName ?? "", body.tags.join(" ")]
-          .filter(Boolean)
-          .join("\n");
+        const metadata = await galleryMetadata(body, auth.sub, repo);
+        const moderationText = threadModerationText({ ...body, ...metadata });
         let moderationStatus: "active" | "pending" = "active";
         try {
           await enforceUserQuota(repo, auth.sub, "moderation");
@@ -173,8 +227,9 @@ export function createCommunityHandler(
           logStructured("WARN", "content_saved_pending_moderation", { contentType: "thread" });
         }
 
-        const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo);
+        const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo, "thread");
         const thread: CommunityThread = {
+          ...metadata,
           id: `thread-${crypto.randomUUID()}`,
           regionCode: region.code,
           title: body.title,
@@ -197,7 +252,7 @@ export function createCommunityHandler(
         };
 
         const saved = await repo.putThread(thread);
-        const hydrated = await hydrateThreadPhotos(saved, repo, mediaStorage);
+        const hydrated = await present(saved);
         logStructured("INFO", "community_thread_created", {
           threadId: hydrated.id,
           regionCode: region.code,
@@ -208,27 +263,19 @@ export function createCommunityHandler(
 
       // GET /v1/threads/{threadId}/comments
       if (method === "GET" && threadIdParam && path.endsWith("/comments")) {
-        const thread = (await repo.getThread(threadIdParam)) ?? findSeededThread(threadIdParam);
-        if (!thread || (!auth.isAdmin && (thread.moderationStatus ?? "active") !== "active")) {
-          throw new HttpError(
-            404,
-            "THREAD_NOT_FOUND",
-            `Thread not found: ${threadIdParam}`,
-            undefined,
-            "That discussion could not be found."
-          );
-        }
+        const thread = await visibleThread(threadIdParam);
         const [comments, hydratedThread] = await Promise.all([
           repo.listThreadComments(thread.id).then(comments =>
             auth.isAdmin ? comments : comments.filter(c => (c.moderationStatus ?? "active") === "active")
           ),
-          hydrateThreadPhotos(thread, repo, mediaStorage),
+          present(thread),
         ]);
         return jsonResponse(200, { thread: hydratedThread, comments });
       }
 
       // POST /v1/threads/{threadId}/comments
       if (method === "POST" && threadIdParam && path.endsWith("/comments")) {
+        const existingThread = await visibleThread(threadIdParam);
         const body = parseJsonBody(event, CreateCommentRequestSchema);
         let moderationStatus: "active" | "pending" = "active";
         try {
@@ -240,18 +287,6 @@ export function createCommunityHandler(
           if (error instanceof HttpError) throw error;
           moderationStatus = "pending";
           logStructured("WARN", "content_saved_pending_moderation", { contentType: "comment" });
-        }
-
-        const existingThread =
-          (await repo.getThread(threadIdParam)) ?? findSeededThread(threadIdParam);
-        if (!existingThread || (!auth.isAdmin && (existingThread.moderationStatus ?? "active") !== "active")) {
-          throw new HttpError(
-            404,
-            "THREAD_NOT_FOUND",
-            `Thread not found: ${threadIdParam}`,
-            undefined,
-            "That discussion could not be found."
-          );
         }
 
         const comment: CommunityComment = {
@@ -269,7 +304,7 @@ export function createCommunityHandler(
         };
 
         const result = await repo.addThreadComment(comment, existingThread);
-        const hydratedThread = await hydrateThreadPhotos(result.thread, repo, mediaStorage);
+        const hydratedThread = await present(result.thread);
         logStructured("INFO", "community_comment_created", {
           threadId: existingThread.id,
           commentId: result.comment.id,

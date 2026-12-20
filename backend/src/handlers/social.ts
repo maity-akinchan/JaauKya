@@ -1,0 +1,168 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { z } from "zod";
+import type { AuthContext } from "../lib/auth.js";
+import type { ProfileRepositoryPort, TripRepositoryPort } from "../lib/dynamo.js";
+import { isVerifiedContact } from "../lib/identity.js";
+import { HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
+import { enforceUserQuota } from "../lib/quota.js";
+
+const create = z.object({
+  kind: z.enum(["direct", "group", "invite"]),
+  title: z.string().trim().max(80).default(""),
+  memberSubs: z.array(z.string().min(1).max(128)).min(1).max(20),
+  tripId: z.string().min(1).optional(),
+  slots: z.number().int().min(1).max(20).optional(),
+});
+const action = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("message"), text: z.string().trim().min(1).max(1000) }),
+  z.object({ action: z.literal("request") }),
+  z.object({ action: z.literal("accept"), sub: z.string().min(1) }),
+  z.object({ action: z.literal("decline"), sub: z.string().min(1) }),
+]);
+type Person = { sub: string; name: string; status: "owner" | "joined" | "pending" | "invited" | "declined" };
+type Room = { id: string; title: string; kind: "direct" | "group" | "invite"; people: Person[];
+  tripId?: string; slots: number; revision: number };
+type Repo = TripRepositoryPort & Partial<Pick<ProfileRepositoryPort,"getProfile"|"listCircleConnections">>;
+const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+const denied = () => new HttpError(403, "ACCESS_DENIED", "This conversation isn't available.");
+const conflict = () => new HttpError(409, "ROOM_CHANGED", "Refresh the conversation and try again.");
+
+export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, repo: Repo,
+  db = client, TableName = process.env.TABLE_NAME ?? "JaauKyaTable") {
+  if (!auth.isTraveler) throw denied();
+  const sub = auth.sub;
+  const id = event.pathParameters?.roomId;
+  const read = event.requestContext.http.method === "GET";
+  const key = (value: string) => ({ PK: "ROOM#" + value, SK: "META" });
+  const load = async (value: string) => {
+    const res = await db.send(new GetCommand({ TableName, Key: key(value), ConsistentRead: true }));
+    const room = res.Item?.room as Room | undefined;
+    const me = room?.people.find(p => p.sub === sub);
+    if (!room || !me || me.status === "declined") return;
+    if (room.tripId && !await repo.getMemberGrant(room.tripId,
+      me.status === "joined" ? sub : room.people[0].sub)) return;
+    return { room, me };
+  };
+  const view = (room: Room, me: Person) => ({
+    id: room.id, kind: room.kind, slots: room.slots, status: me.status,
+    title: room.kind === "direct" ? room.people.find(p => p.sub !== sub)?.name : room.title,
+    ownerSub: room.people[0].sub, ownerName: room.people[0].name,
+    tripId: me.status === "owner" || me.status === "joined" ? room.tripId : undefined,
+    requests: me.status === "owner" ? room.people.filter(p => p.status === "pending")
+      .map(({ sub, name }) => ({ sub, name })) : [],
+  });
+  if (!id && read) {
+    const rooms = [];
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":pk": "USER#" + sub, ":prefix": "INBOX#" },
+        ScanIndexForward: false, Limit: 25, ExclusiveStartKey: cursor }));
+      const entries = await Promise.all((page.Items ?? []).map(i => load(i.roomId)));
+      for (const entry of entries) if (entry) rooms.push(view(entry.room, entry.me));
+      cursor = page.LastEvaluatedKey;
+    } while (cursor);
+    return jsonResponse(200, { rooms });
+  }
+  if (!read) await enforceUserQuota(repo, sub, "social");
+  const circle = () => repo.listCircleConnections?.(sub);
+  async function friend(target: string, contacts: Awaited<ReturnType<typeof circle>>) {
+    const linked = contacts?.find(c =>
+      c.contactSub === target && c.relation === "friend" && c.status === "active");
+    const profile = linked && await repo.getProfile?.(target);
+    if (!linked || !isVerifiedContact(profile, linked.email) || profile.role !== "traveler") throw denied();
+    return profile.displayName;
+  }
+  if (!id) {
+    const body = parseJsonBody(event, create);
+    const targets = [...new Set(body.memberSubs)];
+    const invite = body.kind === "invite";
+    if (targets.includes(sub) || (body.kind === "direct" ? targets.length !== 1 : !body.title)
+      || (invite && (!body.tripId || !body.slots))) {
+      throw new HttpError(400, "INVALID_ROOM", "Check the title, recipients and available places.");
+    }
+    if (invite && (await repo.getMemberGrant(body.tripId!, sub))?.role !== "OWNER") throw denied();
+    const people: Person[] = [{ sub, name: auth.name, status: "owner" }];
+    const contacts = await circle();
+    const names = await Promise.all(targets.map(target => friend(target, contacts)));
+    targets.forEach((target, i) => people.push({ sub: target, name: names[i], status: invite ? "invited" : "joined" }));
+    const roomId = body.kind === "direct"
+      ? createHash("sha256").update(JSON.stringify([sub, ...targets].sort())).digest("hex")
+      : randomUUID();
+    const room: Room = { id: roomId, people, kind: body.kind, title: body.title,
+      slots: invite ? body.slots! : 0, tripId: invite ? body.tripId : undefined, revision: 1 };
+    const stamp = new Date().toISOString();
+    const items = [{ ...key(room.id), room }, ...people.map(p => ({
+      PK: "USER#" + p.sub, SK: "INBOX#" + stamp + "#" + room.id, roomId: room.id,
+    }))];
+    try {
+      await db.send(new TransactWriteCommand({ TransactItems: items.map(Item => ({
+        Put: { TableName, Item, ConditionExpression: "attribute_not_exists(PK)" },
+      })) }));
+    } catch (error) {
+      if (body.kind !== "direct" || (error as Error).name !== "TransactionCanceledException") throw error;
+      const existing = await load(roomId);
+      if (!existing) throw conflict();
+      return jsonResponse(200, { room: view(existing.room, existing.me) });
+    }
+    return jsonResponse(201, { room: view(room, people[0]) });
+  }
+  const current = await load(id);
+  if (!current) throw denied();
+  const { room, me } = current;
+  const joined = me.status === "joined" || me.status === "owner";
+  if (read) {
+    if (!joined) throw denied();
+    const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" }, Limit: 100, ScanIndexForward: false }));
+    return jsonResponse(200, { messages: (page.Items ?? []).map(item => item.message).reverse() });
+  }
+  const input = parseJsonBody(event, action);
+  if (input.action === "message") {
+    if (!joined) throw denied();
+    const message = { id: randomUUID(), text: input.text, authorSub: sub, authorName: auth.name, createdAt: new Date().toISOString() };
+    await db.send(new PutCommand({ TableName, Item: { PK: key(id).PK, SK: "MSG#" + message.createdAt + "#" + message.id, message } }));
+    return jsonResponse(201, { ok: true });
+  }
+  if (!room.tripId) throw denied();
+  const previous = room.revision++;
+  const writes: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]> = [];
+  if (input.action === "request") {
+    if (me.status !== "invited" || !room.slots || await repo.getMemberGrant(room.tripId, sub)) throw conflict();
+    me.status = "pending";
+  } else {
+    const target = room.people.find(p => p.sub === input.sub && p.status === "pending");
+    if (me.status !== "owner" || !target) throw denied();
+    target.status = input.action === "accept" ? "joined" : "declined";
+    if (input.action === "accept") {
+      if (!room.slots) throw conflict();
+      const name = await friend(target.sub, await circle());
+      room.slots--;
+      const tripId = room.tripId;
+      const PK = "TRIP#" + tripId;
+      writes.push(
+        { ConditionCheck: { TableName, Key: { PK, SK: "META" }, ConditionExpression: "attribute_exists(revision)" } },
+        { ConditionCheck: { TableName, Key: { PK, SK: "MEMBER#" + sub }, ConditionExpression: "#g.#r = :owner",
+          ExpressionAttributeNames: { "#g": "grant", "#r": "role" }, ExpressionAttributeValues: { ":owner": "OWNER" } } },
+        { Put: { TableName, ConditionExpression: "attribute_not_exists(PK)", Item: {
+          PK, SK: "MEMBER#" + target.sub, GSI1PK: "USER#" + target.sub, GSI1SK: PK,
+          entityType: "MEMBER", tripId, grant: { tripId, userSub: target.sub, name, role: "MEMBER" },
+        } } },
+      );
+    }
+  }
+  writes.push({ Put: { TableName, Item: { ...key(id), room },
+    ConditionExpression: "#room.revision = :old", ExpressionAttributeNames: { "#room": "room" },
+    ExpressionAttributeValues: { ":old": previous } } });
+  try { await db.send(new TransactWriteCommand({ TransactItems: writes })); }
+  catch (error) {
+    if ((error as Error).name === "TransactionCanceledException") throw conflict();
+    throw error;
+  }
+  return jsonResponse(200, { ok: true });
+}
