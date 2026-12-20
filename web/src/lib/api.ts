@@ -253,6 +253,8 @@ export async function createCustomTrip(
     regionCode?: string;
     category?: string;
     reason?: string;
+    budget?: number;
+    art?: number;
   }
 ): Promise<Trip> {
   const candidate: Trip = {
@@ -261,9 +263,9 @@ export async function createCustomTrip(
     origin: input.origin.trim(),
     destination: input.destination.trim(),
     dates: input.dates.trim(),
-    budget: 0,
+    budget: input.budget ?? 0,
     reason: input.reason?.trim() ?? "",
-    art: 0,
+    art: input.art ?? 0,
     category: input.category ?? "Winter",
     regionCode: input.regionCode,
     isPredefined: false,
@@ -952,11 +954,15 @@ export async function uploadChatAttachment(
   fileName: string,
   mimeType: string,
   scope: "social" | "trip",
-  targetId: string
+  targetId: string,
+  viewOnce = false
 ): Promise<{ mediaId: string; mediaType: ChatMediaKind; previewUrl: string }> {
   const normalizedMime = mimeType.split(";")[0].trim() as AllowedMediaMime;
   if (!(SOCIAL_ATTACHMENT_MIMES as readonly string[]).includes(normalizedMime)) {
     throw new Error("Choose a JPG, PNG, WebP photo, MP4 video, or MP4/WebM voice note.");
+  }
+  if (viewOnce && (!normalizedMime.startsWith("image/") || file.size > MAX_IMAGE_UPLOAD_BYTES)) {
+    throw new Error("View-once photos must be images under 5 MB.");
   }
   if (file.size <= 0 || file.size > MAX_SOCIAL_UPLOAD_BYTES) {
     throw new Error("Attachment must be under 25 MB.");
@@ -973,6 +979,7 @@ export async function uploadChatAttachment(
         contentType: normalizedMime,
         fileSizeBytes: file.size,
         fileName: fileName.slice(0, 120),
+        ...(viewOnce ? { viewOnce: true } : {}),
       }),
     },
     CONSUMER_MESSAGES.uploadFailed
@@ -997,14 +1004,33 @@ export async function uploadChatAttachment(
   return { mediaId: presigned.mediaId, mediaType, previewUrl: presigned.previewUrl };
 }
 
-export async function fetchMediaPreviewUrl(session: AuthSession, mediaId: string): Promise<string> {
+export type ChatMediaStatus = {
+  url?: string;
+  previewUrl?: string;
+  viewOnce?: boolean;
+  opened?: boolean;
+  expiresAt?: string;
+};
+
+export async function fetchChatMediaStatus(session: AuthSession, mediaId: string): Promise<ChatMediaStatus> {
   const res = await apiFetch(
     session,
     `/v1/media/${encodeURIComponent(mediaId)}`,
     { cache: "no-store" },
     CONSUMER_MESSAGES.fetchFailed
   );
-  const data = await safeResponseJson<{ previewUrl?: string; url?: string }>(res, CONSUMER_MESSAGES.fetchFailed);
+  return safeResponseJson<ChatMediaStatus>(res, CONSUMER_MESSAGES.fetchFailed);
+}
+
+export async function openChatMediaOnce(session: AuthSession, mediaId: string): Promise<ChatMediaStatus> {
+  const res = await apiFetch(session, `/v1/media/${encodeURIComponent(mediaId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", cache: "no-store",
+  }, CONSUMER_MESSAGES.fetchFailed);
+  return safeResponseJson<ChatMediaStatus>(res, CONSUMER_MESSAGES.fetchFailed);
+}
+
+export async function fetchMediaPreviewUrl(session: AuthSession, mediaId: string): Promise<string> {
+  const data = await fetchChatMediaStatus(session, mediaId);
   const url = data.previewUrl || data.url || "";
   if (!url) throw new Error(CONSUMER_MESSAGES.fetchFailed);
   return url;

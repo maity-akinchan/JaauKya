@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.jaaukya.app.network.*
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.Dispatchers
@@ -177,11 +180,11 @@ internal fun SocialScreen(
         }
     }
 
-    suspend fun uploadAttachmentBytes(target: SocialRoom, contentType: String, bytes: ByteArray, fileName: String) {
+    suspend fun uploadAttachmentBytes(target: SocialRoom, contentType: String, bytes: ByteArray, fileName: String, viewOnce: Boolean = false) {
         require(bytes.isNotEmpty() && bytes.size <= MAX_SOCIAL_UPLOAD_BYTES) {
             "Choose a file smaller than 25 MB."
         }
-        val media = aws.presignMedia("social", target.id, contentType, bytes.size, fileName).getOrThrow()
+        val media = aws.presignMedia("social", target.id, contentType, bytes.size, fileName, viewOnce).getOrThrow()
         aws.uploadPhotoBytes(media.uploadUrl, contentType, bytes).getOrThrow()
         aws.socialAction(
             target.id,
@@ -195,14 +198,14 @@ internal fun SocialScreen(
         draft = ""
     }
 
-    fun uploadAttachment(uri: Uri, target: SocialRoom) {
+    fun uploadAttachment(uri: Uri, target: SocialRoom, viewOnce: Boolean = false) {
         if (busy) return
         busy = true
         error = ""
         scope.launch {
             try {
                 val (contentType, bytes) = prepareSocialAttachment(context, uri)
-                uploadAttachmentBytes(target, contentType, bytes, uri.lastPathSegment ?: "attachment")
+                uploadAttachmentBytes(target, contentType, bytes, uri.lastPathSegment ?: "attachment", viewOnce)
                 refresh++
             } catch (e: ConsumerApiException) {
                 error = onFailure(e)
@@ -285,6 +288,10 @@ internal fun SocialScreen(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = room
         if (uri != null && target?.canChat == true) uploadAttachment(uri, target)
+    }
+    val oncePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val target = room
+        if (uri != null && target?.canChat == true) uploadAttachment(uri, target, viewOnce = true)
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = room
@@ -918,6 +925,9 @@ internal fun SocialScreen(
                         existingTags = dmExistingTags,
                         onPickTag = { draft = it.take(1000) },
                     )
+                    TextButton(onClick = {
+                        oncePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }, enabled = !busy) { Text("Send view-once photo") }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = {
@@ -1062,6 +1072,11 @@ internal fun SocialMessageAttachment(aws: AwsGatewayClient, mediaId: String, med
     val context = LocalContext.current
     var url by remember(mediaId) { mutableStateOf<String?>(null) }
     var unavailable by remember(mediaId) { mutableStateOf(false) }
+    var viewOnce by remember(mediaId) { mutableStateOf(false) }
+    var opened by remember(mediaId) { mutableStateOf(false) }
+    var opening by remember(mediaId) { mutableStateOf(false) }
+    var active by remember(mediaId) { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
     var player by remember(mediaId) { mutableStateOf<MediaPlayer?>(null) }
     var isPlaying by remember(mediaId) { mutableStateOf(false) }
     var isPreparing by remember(mediaId) { mutableStateOf(false) }
@@ -1069,7 +1084,7 @@ internal fun SocialMessageAttachment(aws: AwsGatewayClient, mediaId: String, med
 
     LaunchedEffect(mediaId) {
         aws.socialMediaUrl(mediaId)
-            .onSuccess { url = it.url }
+            .onSuccess { viewOnce = it.viewOnce; opened = it.opened; url = if (it.viewOnce) null else it.url }
             .onFailure { unavailable = true }
     }
     DisposableEffect(mediaId) {
@@ -1079,9 +1094,50 @@ internal fun SocialMessageAttachment(aws: AwsGatewayClient, mediaId: String, med
         }
     }
 
+    LaunchedEffect(viewOnce, url) {
+        if (viewOnce && url != null) {
+            delay(60_000)
+            url = null
+        }
+    }
+    DisposableEffect(context, mediaId) {
+        val owner = context as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) { active = false; if (viewOnce) url = null }
+            if (event == Lifecycle.Event.ON_START) active = true
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
     val mediaUrl = url
     when {
         unavailable -> Text("Attachment unavailable", color = JaauKyaColors.Muted)
+        viewOnce -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (mediaUrl != null) {
+                GalleryPhoto(mediaUrl, "View-once photo", Modifier.width(240.dp).height(220.dp).clip(RoundedCornerShape(18.dp)), thumbnail = true)
+                TextButton(onClick = { url = null }) { Text("Close photo") }
+            } else if (opened) {
+                Text("View-once photo · opened", color = JaauKyaColors.Muted)
+            } else {
+                OutlinedButton(enabled = !opening, onClick = {
+                    opening = true
+                    scope.launch {
+                        try {
+                            val result = aws.openMediaOnce(mediaId)
+                            result.onSuccess {
+                                opened = true
+                                if (active) url = it.url
+                            }.onFailure {
+                                aws.socialMediaUrl(mediaId).onSuccess { status ->
+                                    opened = status.opened
+                                }.onFailure { unavailable = true }
+                            }
+                        } finally { opening = false }
+                    }
+                }) { Text(if (opening) "Opening…" else "Open view-once photo") }
+                Text("One open per account. Screenshots or saving are still possible.", color = JaauKyaColors.Muted, fontSize = 11.sp)
+            }
+        }
         mediaUrl == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
         mediaType == "image" -> GalleryPhoto(
             mediaUrl,

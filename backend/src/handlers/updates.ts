@@ -15,7 +15,7 @@ export interface SchedulerPort {
   scheduleCheckInReminder(input: {
     scheduleName: string;
     dueAtIso: string;
-    payload: { tripId: string; reminderId: string; authorName: string; createdAt: string };
+    payload: { tripId: string; reminderId: string; authorName: string; createdAt: string; authorSub?: string };
   }): Promise<void>;
 }
 
@@ -34,7 +34,7 @@ class AwsSchedulerPort implements SchedulerPort {
   async scheduleCheckInReminder(input: {
     scheduleName: string;
     dueAtIso: string;
-    payload: { tripId: string; reminderId: string; authorName: string; createdAt: string };
+    payload: { tripId: string; reminderId: string; authorName: string; createdAt: string; authorSub?: string };
   }): Promise<void> {
     if (!this.targetArn || !this.roleArn) return;
     // EventBridge at() expression uses YYYY-MM-DDThh:mm:ss without trailing Z
@@ -101,6 +101,9 @@ export function createUpdatesHandler(
 
         const body = parseJsonBody(event, QuickUpdateRequestSchema);
         const nowIso = new Date().toISOString();
+        if (body.nextUpdateAtIso && Date.parse(body.nextUpdateAtIso) <= Date.now()) {
+          throw new HttpError(400, "INVALID_REMINDER_TIME", "Choose a future check-in time.", undefined, "Choose a future check-in time.");
+        }
         const update = {
           id: `upd-${crypto.randomUUID()}`,
           tripId,
@@ -123,7 +126,7 @@ export function createUpdatesHandler(
         if (body.nextUpdateAtIso) {
           reminderId = `rem-${crypto.randomUUID().slice(0, 12)}`;
           const scheduleName = `jk-${reminderId}`;
-          await repo.putReminder({
+          const reminder = {
             id: reminderId,
             tripId,
             scheduleName,
@@ -131,17 +134,24 @@ export function createUpdatesHandler(
             createdAt: nowIso,
             authorName: auth.name,
             cancelled: false,
-          });
-          await scheduler.scheduleCheckInReminder({
+          };
+          await repo.putReminder(reminder);
+          try { await scheduler.scheduleCheckInReminder({
             scheduleName,
             dueAtIso: body.nextUpdateAtIso,
             payload: {
               tripId,
               reminderId,
               authorName: auth.name,
+              authorSub: auth.sub,
               createdAt: nowIso,
             },
-          });
+          }); } catch {
+            // The update was already saved. A scheduling failure must not cause duplicate check-ins.
+            await repo.putReminder({ ...reminder, cancelled: true });
+            reminderId = null;
+            logStructured("WARN", "checkin_reminder_schedule_failed", {});
+          }
         }
 
         logStructured("INFO", "quick_update_recorded", { tripId, updateId: update.id, reminderId });
@@ -156,6 +166,7 @@ export interface ReminderDispatchEvent {
   tripId: string;
   reminderId: string;
   authorName: string;
+  authorSub?: string;
   createdAt: string;
 }
 
@@ -175,7 +186,7 @@ export function createReminderDispatcher(
     }
 
     const updates = await repo.listQuickUpdates(event.tripId);
-    const hasNewerUpdate = updates.some((u) => u.createdAt > event.createdAt);
+    const hasNewerUpdate = updates.some((u) => u.createdAt > event.createdAt && (!event.authorSub || u.authorSub === event.authorSub));
     if (hasNewerUpdate) {
       logStructured("INFO", "reminder_skipped_already_checked_in", {
         tripId: event.tripId,

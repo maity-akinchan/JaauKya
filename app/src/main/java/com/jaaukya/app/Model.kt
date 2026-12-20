@@ -84,6 +84,13 @@ data class PlaceAttachment(
     val notes: String = "",
     val reviewSummary: String? = null,
     val reviewSourceUrl: String? = null,
+    val category: String = "stay",
+    val city: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val reviewSourceLabel: String = "",
+    val notedRating: String = "",
+    val quotedAmountPaise: Long? = null,
 )
 
 @Serializable
@@ -94,6 +101,8 @@ data class Stop(
     val mapUrl: String? = null,
     val reviewUrl: String? = null,
     val category: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
 )
 
 @Serializable

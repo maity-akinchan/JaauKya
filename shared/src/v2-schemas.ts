@@ -245,10 +245,14 @@ export const PresignMediaRequestSchema = z.object({
   contentType: AllowedMediaMimeSchema,
   fileSizeBytes: z.number().int().positive(),
   fileName: z.string().trim().max(160).optional(),
+  viewOnce: z.boolean().optional(),
 }).superRefine((request, ctx) => {
   const allowsRichMedia = request.scope === "social" || request.scope === "trip";
   const allowedTypes = allowsRichMedia ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
-  const maxBytes = allowsRichMedia ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  const maxBytes = allowsRichMedia && !request.viewOnce ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  if (request.viewOnce && (!allowsRichMedia || !request.contentType.startsWith("image/"))) {
+    ctx.addIssue({ code: "custom", path: ["viewOnce"], message: "Only private chat photos can be viewed once." });
+  }
   if (!(allowedTypes as readonly string[]).includes(request.contentType)) {
     ctx.addIssue({ code: "custom", path: ["contentType"], message: "Unsupported media type for this scope." });
   }
@@ -262,9 +266,10 @@ export const PresignMediaResponseSchema = z.object({
   mediaId: z.string().min(1),
   objectKey: z.string().min(1),
   uploadUrl: z.string().url(),
-  previewUrl: z.string().url(),
+  previewUrl: z.union([z.string().url(), z.literal("")]),
+  viewOnce: z.boolean().optional(),
   expiresAt: z.string(),
-});
+}).refine((response) => response.viewOnce ? response.previewUrl === "" : response.previewUrl !== "", { path: ["previewUrl"], message: "View-once photos have no preview URL." });
 export type PresignMediaResponse = z.infer<typeof PresignMediaResponseSchema>;
 
 export const COMMUNITY_POST_TYPES = ["discussion", "tip", "spot_highlight"] as const;

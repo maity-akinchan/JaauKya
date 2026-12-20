@@ -292,7 +292,7 @@ fun Family(
                 }
             }
         }, confirmLabel = if (publishing) "Sharing…" else "Share") {
-            if (contacts.isEmpty()) Text("Add a registered family member by email in Profile → Family & Friends to publish.")
+            if (contacts.isEmpty()) Text("Send an invitation from Profile → Family & Friends. Once accepted, you can share this trip with your dear one.")
             contacts.forEach { person ->
                 FilterChip(
                     selected = person == contact,
@@ -587,6 +587,10 @@ internal fun FamilySwipeDeckDialog(
                                         }
                                     }
                                 }
+                            }
+                            if (!draft && !version.revoked && reviewer) {
+                                Spacer(Modifier.height(16.dp))
+                                TripSafetyPanel(trip, aws, allowPublishing = false)
                             }
                         }
                         1 -> {

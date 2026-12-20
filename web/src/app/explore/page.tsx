@@ -304,7 +304,7 @@ function ExplorePageContent({
                             {thread.isCuratedStarter
                               ? "Curated Starter"
                               : thread.authorType === "parent"
-                                ? "Parent"
+                                ? "Guardian"
                                 : "Traveler"}
                           </span>
                           <span className="text-[11px] font-semibold text-[#6B7280]">

@@ -76,7 +76,7 @@ internal fun GalleryPhoto(path: String, label: String, modifier: Modifier, thumb
                     decode(edge) { requireNotNull(context.contentResolver.openInputStream(Uri.parse(path))) }
                 } else downloadSlots.withPermit {
                     require(path.startsWith("https://"))
-                    val connection = URL(path).openConnection().apply { connectTimeout = 8000; readTimeout = 15000 }
+                    val connection = URL(path).openConnection().apply { connectTimeout = 8000; readTimeout = 15000; useCaches = false }
                     val data = connection.getInputStream().use { input ->
                         val output = ByteArrayOutputStream()
                         val buffer = ByteArray(16384)

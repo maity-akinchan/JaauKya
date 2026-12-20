@@ -566,7 +566,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
         body: {
           kind: "away",
           message: "Going for snow activities, will check in around 4 PM.",
-          nextUpdateAtIso: "2026-12-27T10:30:00Z",
+          nextUpdateAtIso: new Date(Date.now() + 3600_000).toISOString(),
         },
       })
     )) as APIGatewayProxyStructuredResultV2;
@@ -574,11 +574,14 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     const { update, reminderId } = JSON.parse(postRes.body!);
     expect(scheduled).toHaveLength(1);
 
-    // If no newer check-in arrived, reminder dispatches calmly
+    // A different traveler’s update must not cancel this person’s reminder.
+    await repo.putQuickUpdate({ ...update, id: "other-update", authorSub: "other", createdAt: new Date(Date.now() + 60_000).toISOString() });
+    // If no newer check-in arrived from Aanya, reminder dispatches calmly
     const dispatched = await dispatcher({
       tripId: manali.id,
       reminderId,
       authorName: "Aanya",
+      authorSub: "aanya-1",
       createdAt: update.createdAt,
     });
     expect(dispatched.dispatched).toBe(true);
@@ -597,6 +600,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
       tripId: manali.id,
       reminderId,
       authorName: "Aanya",
+      authorSub: "aanya-1",
       createdAt: update.createdAt,
     });
     expect(skipped.dispatched).toBe(false);

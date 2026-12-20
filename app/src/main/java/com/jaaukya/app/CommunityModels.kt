@@ -193,6 +193,7 @@ data class PresignMediaRequest(
     val contentType: String = "image/jpeg",
     val fileSizeBytes: Int,
     val fileName: String? = null,
+    val viewOnce: Boolean = false,
 )
 
 @Serializable
@@ -208,8 +209,10 @@ data class PresignMediaResponse(
 data class MediaUrlResponse(
     val mediaId: String,
     val contentType: String,
-    val url: String,
-    val expiresAt: String,
+    val url: String? = null,
+    val expiresAt: String? = null,
+    val viewOnce: Boolean = false,
+    val opened: Boolean = false,
 )
 
 @Serializable

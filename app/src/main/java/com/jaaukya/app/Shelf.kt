@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaaukya.app.ui.*
+import com.jaaukya.app.network.AwsGatewayClient
 
 @Composable
 fun TripShelf(
@@ -473,6 +474,8 @@ fun TripDetailScreen(
     onUpdate: (Trip) -> Unit,
     onNavigateTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    aws: AwsGatewayClient? = null,
+    userSub: String = "",
 ) {
     var showGroupEditor by rememberSaveable(trip.id) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -577,6 +580,10 @@ fun TripDetailScreen(
                 }
             }
 
+            if (aws != null) {
+                TripSafetyPanel(trip, aws, userSub, onEditPlaces = { onNavigateTab(1) })
+            }
+
             // Two side-by-side compact info cards (Route Sketch + Trip Snapshot — zero weather APIs)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -660,7 +667,7 @@ fun TripDetailScreen(
             }
 
             CoralPillButton(
-                text = "Show my family",
+                text = "Share with loved ones",
                 leadingIcon = Icons.Rounded.Favorite,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

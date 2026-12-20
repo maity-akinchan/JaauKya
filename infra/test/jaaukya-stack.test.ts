@@ -112,6 +112,12 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
       "POST /v1/trips/{tripId}/versions",
       "DELETE /v1/trips/{tripId}/versions/{versionNumber}",
       "POST /v1/voice/presign",
+      "GET /v1/trips/{tripId}/safety",
+      "PUT /v1/trips/{tripId}/safety",
+      "POST /v1/trips/{tripId}/safety/location",
+      "POST /v1/trips/{tripId}/safety/check-ins",
+      "POST /v1/trips/{tripId}/safety/route",
+      "POST /v1/trips/{tripId}/safety/map",
       "GET /v1/profile",
       "PUT /v1/profile",
       "GET /v1/circle",
@@ -151,8 +157,8 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     }
   });
 
-  it("provisions all 11 ARM64 Node 22 Lambda functions with matching env vars", () => {
-    template.resourceCountIs("AWS::Lambda::Function", 12);
+  it("provisions ARM64 Node 22 Lambda functions with matching env vars", () => {
+    template.resourceCountIs("AWS::Lambda::Function", 13);
 
     template.hasResourceProperties("AWS::Lambda::Function", {
       Runtime: "nodejs22.x",
@@ -245,6 +251,16 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     });
   });
 
+  it("allows IAM-signed Location routes and maps without a public API key", () => {
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({ Action: ["geo-routes:CalculateRoutes", "geo-maps:GetStaticMap"], Effect: "Allow" }),
+        ]),
+      },
+    });
+  });
+
   it("avoids legacy PlaceIndex and ap-south-1-unsupported DetectToxicContent", () => {
     template.resourceCountIs("AWS::Location::PlaceIndex", 0);
 
@@ -272,3 +288,4 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     template.hasOutput("MediaBucketName", {});
   });
 });
+

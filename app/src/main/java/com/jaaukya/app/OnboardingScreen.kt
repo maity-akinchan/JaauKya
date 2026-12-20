@@ -172,28 +172,14 @@ fun OnboardingScreen(
                     language = language,
                     onSelectLanguage = { language = it },
                 )
-                else -> CircleStep(
-                    circle = circle,
-                    contactName = contactName,
-                    onContactNameChange = { contactName = it.take(60) },
-                    contactRelation = contactRelation,
-                    onSelectRelation = { contactRelation = it },
-                    onAddContact = {
-                        val trimmed = contactName.trim()
-                        if (trimmed.isNotBlank()) {
-                            circle = circle + CircleContact(
-                                displayName = trimmed,
-                                relation = contactRelation,
-                                role = if (contactRelation == "parent" || contactRelation == "guardian") "parent" else "traveler",
-                            )
-                            contactName = ""
-                        }
-                    },
-                    onRemoveContact = { id ->
-                        circle = circle.filterNot { it.connectionId == id }
-                    },
-                    onPickFromContacts = pickContact,
-                )
+                else -> Column(
+                    modifier = Modifier.fillMaxSize().padding(top = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Bring your people along", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    Text("Share a private invitation with a friend or someone who cares about your trip. You can send a link after setup, and decide which trips they can see.", fontSize = 14.sp, color = JaauKyaColors.Muted)
+                    StatusPill("Your trips stay private until you share them", JaauKyaColors.PastelMint, JaauKyaColors.Charcoal)
+                }
             }
         }
 
@@ -270,7 +256,7 @@ private fun WelcomeStep() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Plan with friends. Share with family.",
+            text = "Plan with friends. Share with people who care.",
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             color = JaauKyaColors.Muted,
@@ -322,8 +308,8 @@ private fun RoleStep(
                 modifier = Modifier.weight(1f),
             )
             RoleCard(
-                title = "Parent",
-                subtitle = "Review & explore",
+                title = "Guardian",
+                subtitle = "Support someone’s trip",
                 icon = Icons.Rounded.Favorite,
                 selected = selectedRole == "parent",
                 onClick = { onSelectRole("parent") },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   activeHashQuery,
   CHAT_TAG_SUGGESTIONS,
@@ -11,7 +11,7 @@ import {
 } from "@jaaukya/shared";
 import { ExternalLink, MapPin, Play, Plus, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { AuthSession } from "@/lib/auth";
-import { fetchMediaPreviewUrl, type ChatMediaKind } from "@/lib/api";
+import { fetchChatMediaStatus, openChatMediaOnce, type ChatMediaKind } from "@/lib/api";
 
 /**
  * Cycles through CHAT_TIPS once per chat open using localStorage so users
@@ -207,25 +207,84 @@ export function ChatMediaPreview({
 }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
+  const [viewOnce, setViewOnce] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const current = useRef("");
+  const requestKey = mediaId + ":" + session.idToken;
+  current.current = requestKey;
 
   useEffect(() => {
+    current.current = requestKey;
+    setUrl("");
+    setFailed(false);
+    setViewOnce(false);
+    setOpened(false);
+    setOpening(false);
     if (!mediaId) return;
     let cancelled = false;
-    fetchMediaPreviewUrl(session, mediaId)
-      .then((resolved) => {
-        if (!cancelled) setUrl(resolved);
+    fetchChatMediaStatus(session, mediaId)
+      .then((status) => {
+        if (cancelled) return;
+        setViewOnce(Boolean(status.viewOnce));
+        setOpened(Boolean(status.opened));
+        setUrl(status.viewOnce ? "" : status.url || status.previewUrl || "");
       })
       .catch(() => {
         if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
+      current.current = "";
     };
   }, [mediaId, session]);
+
+  useEffect(() => {
+    if (!viewOnce || !url) return;
+    const timer = window.setTimeout(() => setUrl(""), 60_000);
+    const onVisibility = () => { if (document.hidden) setUrl(""); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
+  }, [viewOnce, url]);
 
   if (!mediaId || !mediaType) return null;
   if (failed) {
     return <p className="mt-1.5 text-[11px] text-[#6B7280]">Attachment unavailable.</p>;
+  }
+  if (viewOnce) {
+    return (
+      <div className="mt-2 space-y-1 rounded-xl bg-[#FAF8F5] p-3 text-xs text-[#141923]">
+        {url ? (
+          <>
+            <img src={url} alt="View-once photo" className="max-h-64 w-full rounded-xl object-contain" onError={() => setUrl("")} />
+            <button type="button" onClick={() => setUrl("")} className="font-bold text-[#B85C14]">Close photo</button>
+          </>
+        ) : opened ? (
+          <p className="font-semibold text-[#6B7280]">View-once photo · opened</p>
+        ) : (
+          <>
+            <button type="button" disabled={opening} className="rounded-full bg-[#141923] px-3 py-2 font-bold text-white disabled:opacity-50"
+              onClick={async () => {
+                setOpening(true);
+                try {
+                  const status = await openChatMediaOnce(session, mediaId);
+                  if (current.current !== requestKey) return;
+                  setOpened(true); setUrl(status.url || "");
+                } catch {
+                  if (current.current !== requestKey) return;
+                  try {
+                    const status = await fetchChatMediaStatus(session, mediaId);
+                    if (current.current === requestKey) setOpened(Boolean(status.opened));
+                  } catch { if (current.current === requestKey) setFailed(true); }
+                } finally { if (current.current === requestKey) setOpening(false); }
+              }}>
+              {opening ? "Opening…" : "Open view-once photo"}
+            </button>
+            <p className="text-[10px] text-[#6B7280]">One open per account. Screenshots or saving are still possible.</p>
+          </>
+        )}
+      </div>
+    );
   }
   if (!url) {
     return <p className="mt-1.5 text-[11px] text-[#6B7280]">Loading attachment…</p>;
