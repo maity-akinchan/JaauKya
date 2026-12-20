@@ -2,28 +2,29 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Home, MapPin, User } from "lucide-react";
+import { Compass, Home, LogOut, MapPin, ShieldCheck, User } from "lucide-react";
 import type { UserProfile } from "@jaaukya/shared";
-import { isGuestSession, type AuthSession } from "@/lib/auth";
+import { isAdminSession, type AuthSession } from "@/lib/auth";
 
 interface AppShellProps {
-  session: AuthSession | null;
+  session: AuthSession;
   profile: UserProfile;
-  onOpenOnboarding?: () => void;
+  onSignOut: () => void;
   children: React.ReactNode;
 }
 
-const NAV_ITEMS = [
-  { href: "/", label: "Home", icon: Home },
-  { href: "/explore", label: "Explore", icon: Compass },
-  { href: "/profile", label: "Profile", icon: User },
-] as const;
-
-export function AppShell({ session, profile, onOpenOnboarding, children }: AppShellProps) {
+export function AppShell({ session, profile, onSignOut, children }: AppShellProps) {
   const pathname = usePathname();
-  const isGuest = isGuestSession(session);
-  const roleLabel = profile.role === "parent" ? "Parent" : "Traveler";
+  const isAdmin = isAdminSession(session);
+  const roleLabel = isAdmin ? "Admin" : profile.role === "parent" ? "Parent" : "Traveler";
   const locationLabel = profile.homeCity?.trim() || "Explore India";
+
+  const navItems = [
+    { href: "/", label: "Home", icon: Home },
+    { href: "/explore", label: "Explore", icon: Compass },
+    ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : []),
+    { href: "/profile", label: "Profile", icon: User },
+  ];
 
   return (
     <div className="min-h-dvh bg-[#FAF8F5] pb-24 text-[#141923] md:pb-12">
@@ -47,7 +48,7 @@ export function AppShell({ session, profile, onOpenOnboarding, children }: AppSh
           </div>
 
           <nav aria-label="Primary" className="hidden items-center gap-1.5 md:flex">
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -69,34 +70,22 @@ export function AppShell({ session, profile, onOpenOnboarding, children }: AppSh
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            <span className="rounded-full bg-[#EAF4F4] px-3 py-1 text-xs font-bold text-[#141923]">
+            <span
+              className={`rounded-full px-3 py-1 text-xs font-bold ${
+                isAdmin ? "bg-[#141923] text-white" : "bg-[#EAF4F4] text-[#141923]"
+              }`}
+            >
               {roleLabel}
             </span>
-            {isGuest ? (
-              onOpenOnboarding ? (
-                <button
-                  type="button"
-                  onClick={onOpenOnboarding}
-                  className="rounded-full bg-[#EE7A44] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95"
-                >
-                  Sign in
-                </button>
-              ) : (
-                <Link
-                  href="/profile"
-                  className="rounded-full bg-[#FCE0CE] px-3 py-1.5 text-xs font-bold text-[#141923]"
-                >
-                  Guest
-                </Link>
-              )
-            ) : (
-              <Link
-                href="/profile"
-                className="rounded-full bg-[#EAF6F0] px-3 py-1 text-xs font-bold text-[#1D7A56]"
-              >
-                Signed in
-              </Link>
-            )}
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Sign out"
+              className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-[#6B7280] shadow-xs transition hover:bg-[#FCE0CE] hover:text-[#141923]"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
           </div>
         </div>
       </header>
@@ -105,13 +94,12 @@ export function AppShell({ session, profile, onOpenOnboarding, children }: AppSh
         {children}
       </main>
 
-      {/* Mobile bottom navigation matching the reference palette */}
       <nav
         aria-label="Mobile"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[#EFECE6] bg-white/95 px-4 py-2 backdrop-blur-sm md:hidden"
       >
         <div className="mx-auto flex max-w-md items-center justify-around">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const active =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);

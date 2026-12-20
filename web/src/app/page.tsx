@@ -24,9 +24,9 @@ import {
   Users,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { OnboardingModal } from "@/components/OnboardingModal";
+import { AuthGate } from "@/components/AuthGate";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
-import { loadSession, signInDemo, type AuthSession } from "@/lib/auth";
+import type { AuthSession } from "@/lib/auth";
 import {
   createCustomTrip,
   createTripFromRegion,
@@ -34,15 +34,20 @@ import {
   type InboxProposal,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
-import { createDefaultProfile, loadLocalCircle, loadLocalProfile } from "@/lib/local-store";
 
 const tripArt = (index: number) => `/trips/trip${index >= 0 && index <= 3 ? index : 0}.webp`;
 
-export default function HomePage() {
+function HomePageContent({
+  session,
+  profile: initialProfile,
+  signOut,
+}: {
+  session: AuthSession;
+  profile: UserProfile;
+  signOut: () => void;
+}) {
   const router = useRouter();
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile());
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [profile, setProfile] = useState<UserProfile>(initialProfile);
 
   const [proposals, setProposals] = useState<InboxProposal[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -60,18 +65,10 @@ export default function HomePage() {
   const [creatingTrip, setCreatingTrip] = useState(false);
 
   useEffect(() => {
-    const activeSession = loadSession() ?? signInDemo("Guest", "traveler");
-    const localProfile = loadLocalProfile();
-    setSession(activeSession);
-    setProfile(localProfile);
-    setCircle(loadLocalCircle());
-    if (!localProfile.onboardingCompleted) {
-      setOnboardingOpen(true);
-    }
-  }, []);
+    setProfile(initialProfile);
+  }, [initialProfile]);
 
   useEffect(() => {
-    if (!session) return;
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -147,21 +144,7 @@ export default function HomePage() {
   const isParent = profile.role === "parent";
 
   return (
-    <AppShell
-      session={session}
-      profile={profile}
-      onOpenOnboarding={() => setOnboardingOpen(true)}
-    >
-      <OnboardingModal
-        open={onboardingOpen}
-        initialProfile={profile}
-        onClose={() => setOnboardingOpen(false)}
-        onComplete={({ session: nextSession, profile: nextProfile }) => {
-          setSession(nextSession);
-          setProfile(nextProfile);
-          setOnboardingOpen(false);
-        }}
-      />
+    <AppShell session={session} profile={profile} onSignOut={signOut}>
 
       {/* Concise Consumer Hero */}
       <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs sm:p-7">
@@ -567,5 +550,15 @@ export default function HomePage() {
         </div>
       </section>
     </AppShell>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <AuthGate>
+      {({ session, profile, signOut }) => (
+        <HomePageContent session={session} profile={profile} signOut={signOut} />
+      )}
+    </AuthGate>
   );
 }

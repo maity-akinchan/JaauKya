@@ -30,8 +30,9 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
-import { loadSession, signInDemo, type AuthSession } from "@/lib/auth";
+import type { AuthSession } from "@/lib/auth";
 import {
   askConcern,
   fetchProposalDetail,
@@ -83,14 +84,13 @@ function wrapTripAsPreviewVersion(trip: Trip): ProposalDetailResponse {
   };
 }
 
-function TripDetailContent() {
+function TripDetailContent({ session }: { session: AuthSession }) {
   const params = useParams<{ tripId: string }>();
   const search = useSearchParams();
   const tripId = params.tripId;
   const isPreviewMode = search.get("mode") === "preview" || !search.get("v");
-  const versionNum = Number(search.get("v") ?? "2");
+  const versionNum = Number(search.get("v") ?? "1");
 
-  const [session, setSession] = useState<AuthSession | null>(null);
   const [data, setData] = useState<ProposalDetailResponse | null>(null);
   const [loadError, setLoadError] = useState("");
   const [slide, setSlide] = useState(0);
@@ -108,13 +108,11 @@ function TripDetailContent() {
   const voiceRef = useRef<LiveVoiceController | null>(null);
 
   useEffect(() => {
-    const active = loadSession() ?? signInDemo("Guest", isPreviewMode ? "traveler" : "parent");
-    setSession(active);
     setLoadError("");
 
     const loader = isPreviewMode
-      ? fetchTripPlanForPreview(active, tripId).then(wrapTripAsPreviewVersion)
-      : fetchProposalDetail(active, tripId, versionNum);
+      ? fetchTripPlanForPreview(session, tripId).then(wrapTripAsPreviewVersion)
+      : fetchProposalDetail(session, tripId, versionNum);
 
     loader
       .then((res) => {
@@ -124,7 +122,7 @@ function TripDetailContent() {
       .catch((err) => {
         setLoadError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
       });
-  }, [tripId, versionNum, isPreviewMode]);
+  }, [session, tripId, versionNum, isPreviewMode]);
 
   useEffect(() => {
     return () => {
@@ -166,9 +164,13 @@ function TripDetailContent() {
     setVoiceError("");
     setSentBanner("");
     try {
-      const res = await askConcern(session, tripId, data.version, text, lang, {
-        isPreview: isPreviewMode,
-      });
+      const res = await askConcern(
+        session,
+        tripId,
+        text,
+        lang,
+        isPreviewMode ? undefined : data.version.number
+      );
       setAnalysis(res);
     } catch (err) {
       setVoiceError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.checkPlanFailed));
@@ -707,14 +709,18 @@ function TripDetailContent() {
 
 export default function TripDetailPage() {
   return (
-    <Suspense
-      fallback={
-        <main id="main-content" className="mx-auto flex min-h-dvh max-w-lg items-center justify-center p-6 text-sm text-[#6B7280]">
-          Loading trip plan…
-        </main>
-      }
-    >
-      <TripDetailContent />
-    </Suspense>
+    <AuthGate>
+      {({ session }) => (
+        <Suspense
+          fallback={
+            <main id="main-content" className="mx-auto flex min-h-dvh max-w-lg items-center justify-center p-6 text-sm text-[#6B7280]">
+              Loading trip plan…
+            </main>
+          }
+        >
+          <TripDetailContent session={session} />
+        </Suspense>
+      )}
+    </AuthGate>
   );
 }

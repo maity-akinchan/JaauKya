@@ -31,8 +31,9 @@ import {
   Star,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { AuthGate } from "@/components/AuthGate";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
-import { loadSession, signInDemo, type AuthSession } from "@/lib/auth";
+import type { AuthSession } from "@/lib/auth";
 import {
   createComment,
   createSpot,
@@ -43,11 +44,11 @@ import {
   fetchThreadComments,
   fetchUpcomingEvents,
   rateSpot,
+  submitContentReport,
   toggleSpotHighlight,
   uploadPhoto,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
-import { createDefaultProfile, loadLocalProfile } from "@/lib/local-store";
 
 const POST_TYPE_LABELS: Record<CommunityPostType, string> = {
   discussion: "Discussion",
@@ -55,14 +56,19 @@ const POST_TYPE_LABELS: Record<CommunityPostType, string> = {
   spot_highlight: "Spot Highlight",
 };
 
-export default function RegionDetailPage() {
+function RegionDetailPageContent({
+  session,
+  profile,
+  signOut,
+}: {
+  session: AuthSession;
+  profile: UserProfile;
+  signOut: () => void;
+}) {
   const params = useParams<{ slug: string }>();
   const router = useRouter();
   const slug = params.slug;
   const region = useMemo(() => getRegionBySlug(slug), [slug]);
-
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile());
 
   // Spots state
   const [selectedCategory, setSelectedCategory] = useState<SpotCategory | "all">("all");
@@ -102,17 +108,28 @@ export default function RegionDetailPage() {
   const [commentsByThread, setCommentsByThread] = useState<Record<string, CommunityComment[]>>({});
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [commentErrors, setCommentErrors] = useState<Record<string, string>>({});
+  const [reportNotice, setReportNotice] = useState("");
 
   // Events & Plan state
   const [eventsData, setEventsData] = useState<UpcomingEventsResponse | null>(null);
   const [usingPlan, setUsingPlan] = useState(false);
   const [planError, setPlanError] = useState("");
 
-  useEffect(() => {
-    const active = loadSession() ?? signInDemo("Guest", "traveler");
-    setSession(active);
-    setProfile(loadLocalProfile());
-  }, []);
+  async function handleReport(targetType: "spot" | "thread", targetId: string) {
+    if (!region) return;
+    setReportNotice("");
+    try {
+      await submitContentReport(session, {
+        targetType,
+        targetId,
+        regionCode: region.code,
+        reason: "Flagged by community member for admin review",
+      });
+      setReportNotice("Thank you — this item has been queued for admin moderation review.");
+    } catch (err) {
+      setThreadsError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
+    }
+  }
 
   useEffect(() => {
     if (!session || !region) return;
@@ -183,7 +200,7 @@ export default function RegionDetailPage() {
 
   if (!region) {
     return (
-      <AppShell session={session} profile={profile}>
+      <AppShell session={session} profile={profile} onSignOut={signOut}>
         <div className="rounded-[28px] bg-white p-8 text-center shadow-xs">
           <h1 className="text-xl font-extrabold text-[#141923]">Region not found</h1>
           <p className="mt-2 text-sm text-[#6B7280]">
@@ -266,7 +283,6 @@ export default function RegionDetailPage() {
         address: spotAddress,
         summary: spotSummary,
         mediaIds: spotMediaId ? [spotMediaId] : [],
-        photoUrls: spotPhotoPreview ? [spotPhotoPreview] : [],
       });
       setSpots((prev) => [created, ...prev]);
       setShowAddSpot(false);
@@ -287,7 +303,7 @@ export default function RegionDetailPage() {
     if (!session) return;
     setSpotsError("");
     try {
-      const updated = await rateSpot(session, spot, rating);
+      const updated = await rateSpot(session, spot.id, rating, undefined, spot);
       setSpots((prev) => prev.map((s) => (s.id === spot.id ? updated : s)));
     } catch (err) {
       setSpotsError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
@@ -298,7 +314,7 @@ export default function RegionDetailPage() {
     if (!session) return;
     setSpotsError("");
     try {
-      const res = await toggleSpotHighlight(session, spot);
+      const res = await toggleSpotHighlight(session, spot.id, spot);
       setSpots((prev) => prev.map((s) => (s.id === spot.id ? res.spot : s)));
     } catch (err) {
       setSpotsError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
@@ -334,7 +350,6 @@ export default function RegionDetailPage() {
         postType: threadType,
         spotName: threadSpotName.trim() || undefined,
         mediaIds: threadMediaId ? [threadMediaId] : [],
-        photoUrls: threadPhotoPreview ? [threadPhotoPreview] : [],
       });
       setThreads((prev) => [created, ...prev]);
       setShowNewThread(false);
@@ -358,7 +373,7 @@ export default function RegionDetailPage() {
     setOpenThreadId(threadId);
     if (!session || commentsByThread[threadId]) return;
     try {
-      const list = await fetchThreadComments(session, threadId);
+      const { comments: list } = await fetchThreadComments(session, threadId);
       setCommentsByThread((prev) => ({ ...prev, [threadId]: list }));
     } catch (err) {
       setCommentErrors((prev) => ({
@@ -374,7 +389,7 @@ export default function RegionDetailPage() {
     if (!session || !draft) return;
     setCommentErrors((prev) => ({ ...prev, [threadId]: "" }));
     try {
-      const res = await createComment(session, threadId, activeRegion.code, draft);
+      const res = await createComment(session, threadId, draft);
       setCommentsByThread((prev) => ({
         ...prev,
         [threadId]: [...(prev[threadId] ?? []), res.comment],
@@ -394,7 +409,12 @@ export default function RegionDetailPage() {
   }
 
   return (
-    <AppShell session={session} profile={profile}>
+    <AppShell session={session} profile={profile} onSignOut={signOut}>
+      {reportNotice && (
+        <div className="mb-4 rounded-2xl bg-[#EAF6F0] px-4 py-3 text-xs font-bold text-[#1D7A56]">
+          {reportNotice}
+        </div>
+      )}
       <div className="mb-4">
         <Link
           href="/explore"
@@ -745,6 +765,13 @@ export default function RegionDetailPage() {
                         />
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => void handleReport("spot", spot.id)}
+                      className="ml-2 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#6B7280] hover:bg-[#FCE0CE] hover:text-[#B85C14]"
+                    >
+                      Report
+                    </button>
                   </div>
                 </div>
               </article>
@@ -1055,5 +1082,15 @@ export default function RegionDetailPage() {
         )}
       </section>
     </AppShell>
+  );
+}
+
+export default function RegionDetailPage() {
+  return (
+    <AuthGate>
+      {({ session, profile, signOut }) => (
+        <RegionDetailPageContent session={session} profile={profile} signOut={signOut} />
+      )}
+    </AuthGate>
   );
 }

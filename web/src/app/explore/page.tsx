@@ -26,17 +26,23 @@ import {
   Star,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { AuthGate } from "@/components/AuthGate";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
-import { loadSession, signInDemo, type AuthSession } from "@/lib/auth";
+import type { AuthSession } from "@/lib/auth";
 import { fetchRegions, fetchUpcomingEvents, searchPlaces } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
-import { createDefaultProfile, loadLocalProfile } from "@/lib/local-store";
 
 type RegionFilterTab = "all" | "state" | "ut";
 
-export default function ExplorePage() {
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile());
+function ExplorePageContent({
+  session,
+  profile,
+  signOut,
+}: {
+  session: AuthSession;
+  profile: UserProfile;
+  signOut: () => void;
+}) {
   const [regions, setRegions] = useState<IndiaRegion[]>(() => [...INDIA_REGIONS]);
 
   // Directory filters
@@ -60,22 +66,18 @@ export default function ExplorePage() {
   const [eventsError, setEventsError] = useState("");
 
   useEffect(() => {
-    const active = loadSession() ?? signInDemo("Guest", "traveler");
-    setSession(active);
-    setProfile(loadLocalProfile());
-
-    fetchRegions(active)
+    fetchRegions(session)
       .then((res) => setRegions(res.regions))
       .catch(() => {
-        // Keep canonical local 36 regions
+        // Keep canonical 36 regions list from verified session
       });
 
     setLoadingEvents(true);
-    fetchUpcomingEvents(active, { regionCode: "IN-DL" })
+    fetchUpcomingEvents(session, { regionCode: "IN-DL" })
       .then(setEventsResult)
       .catch((err) => setEventsError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed)))
       .finally(() => setLoadingEvents(false));
-  }, []);
+  }, [session]);
 
   const stateCount = useMemo(() => listStates().length, []);
   const utCount = useMemo(() => listUnionTerritories().length, []);
@@ -134,7 +136,7 @@ export default function ExplorePage() {
   }
 
   return (
-    <AppShell session={session} profile={profile}>
+    <AppShell session={session} profile={profile} onSignOut={signOut}>
       {/* Page Title */}
       <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs">
         <p className="text-xs font-extrabold uppercase tracking-wider text-[#EE7A44]">
@@ -552,5 +554,15 @@ export default function ExplorePage() {
         )}
       </section>
     </AppShell>
+  );
+}
+
+export default function ExplorePage() {
+  return (
+    <AuthGate>
+      {({ session, profile, signOut }) => (
+        <ExplorePageContent session={session} profile={profile} signOut={signOut} />
+      )}
+    </AuthGate>
   );
 }

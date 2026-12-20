@@ -5,23 +5,18 @@ import {
   CIRCLE_RELATIONS,
   INDIA_REGIONS,
   PREFERRED_LANGUAGES,
-  USER_ROLES,
+  SELF_ASSIGNABLE_ROLES,
   type CircleConnection,
   type CircleRelation,
   type PreferredLanguage,
+  type SelfAssignableRole,
   type UserProfile,
-  type UserRole,
 } from "@jaaukya/shared";
-import { CheckCircle2, LogOut, Plus, Trash2, UserCheck, Users } from "lucide-react";
+import { CheckCircle2, LogOut, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
+import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
-import { OnboardingModal } from "@/components/OnboardingModal";
-import {
-  clearSession,
-  isGuestSession,
-  loadSession,
-  signInDemo,
-  type AuthSession,
-} from "@/lib/auth";
+import { AuthGate } from "@/components/AuthGate";
+import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
   addCircleContact,
   fetchCircle,
@@ -30,7 +25,6 @@ import {
   saveProfile,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
-import { createDefaultProfile, loadLocalCircle, loadLocalProfile } from "@/lib/local-store";
 
 const LANGUAGE_LABELS: Record<PreferredLanguage, string> = {
   "en-IN": "English (India)",
@@ -39,18 +33,30 @@ const LANGUAGE_LABELS: Record<PreferredLanguage, string> = {
   hinglish: "Hinglish",
 };
 
-export default function ProfilePage() {
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile());
+function ProfilePageContent({
+  session,
+  profile: initialProfile,
+  refreshProfile,
+  signOut,
+}: {
+  session: AuthSession;
+  profile: UserProfile;
+  refreshProfile: () => Promise<void>;
+  signOut: () => void;
+}) {
+  const [profile, setProfile] = useState<UserProfile>(initialProfile);
   const [circle, setCircle] = useState<CircleConnection[]>([]);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   // Editable profile fields
-  const [displayName, setDisplayName] = useState("");
-  const [role, setRole] = useState<UserRole>("traveler");
-  const [homeCity, setHomeCity] = useState("");
-  const [homeRegionCode, setHomeRegionCode] = useState("IN-DL");
-  const [preferredLanguage, setPreferredLanguage] = useState<PreferredLanguage>("en-IN");
+  const [displayName, setDisplayName] = useState(initialProfile.displayName);
+  const [role, setRole] = useState<SelfAssignableRole>(
+    initialProfile.role === "parent" ? "parent" : "traveler"
+  );
+  const [homeCity, setHomeCity] = useState(initialProfile.homeCity);
+  const [homeRegionCode, setHomeRegionCode] = useState(initialProfile.homeRegionCode ?? "IN-DL");
+  const [preferredLanguage, setPreferredLanguage] = useState<PreferredLanguage>(
+    initialProfile.preferredLanguage
+  );
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
   const [profileError, setProfileError] = useState("");
@@ -59,42 +65,29 @@ export default function ProfilePage() {
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactRelation, setContactRelation] = useState<CircleRelation>("friend");
-  const [contactRole, setContactRole] = useState<UserRole>("traveler");
+  const [contactRole, setContactRole] = useState<SelfAssignableRole>("traveler");
   const [savingContact, setSavingContact] = useState(false);
   const [circleError, setCircleError] = useState("");
 
   useEffect(() => {
-    const active = loadSession() ?? signInDemo("Guest", "traveler");
-    const localProf = loadLocalProfile();
-    setSession(active);
-    setProfile(localProf);
-    setDisplayName(localProf.displayName);
-    setRole(localProf.role);
-    setHomeCity(localProf.homeCity);
-    setHomeRegionCode(localProf.homeRegionCode ?? "IN-DL");
-    setPreferredLanguage(localProf.preferredLanguage);
-    setCircle(loadLocalCircle());
-
-    if (!isGuestSession(active)) {
-      Promise.all([fetchProfile(active), fetchCircle(active)])
-        .then(([remoteProfile, remoteCircle]) => {
-          setProfile(remoteProfile);
-          setDisplayName(remoteProfile.displayName);
-          setRole(remoteProfile.role);
-          setHomeCity(remoteProfile.homeCity);
-          setHomeRegionCode(remoteProfile.homeRegionCode ?? "IN-DL");
-          setPreferredLanguage(remoteProfile.preferredLanguage);
-          setCircle(remoteCircle);
-        })
-        .catch((err) => {
-          setProfileError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
-        });
-    }
-  }, []);
+    Promise.all([fetchProfile(session), fetchCircle(session)])
+      .then(([remoteProfile, remoteCircle]) => {
+        setProfile(remoteProfile);
+        setDisplayName(remoteProfile.displayName);
+        setRole(remoteProfile.role === "parent" ? "parent" : "traveler");
+        setHomeCity(remoteProfile.homeCity);
+        setHomeRegionCode(remoteProfile.homeRegionCode ?? "IN-DL");
+        setPreferredLanguage(remoteProfile.preferredLanguage);
+        setCircle(remoteCircle);
+      })
+      .catch((err) => {
+        setProfileError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+      });
+  }, [session]);
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    if (!session || !displayName.trim()) return;
+    if (!displayName.trim()) return;
     setSavingProfile(true);
     setProfileError("");
     setProfileNotice("");
@@ -109,6 +102,7 @@ export default function ProfilePage() {
         onboardingCompleted: true,
       });
       setProfile(updated);
+      await refreshProfile();
       setProfileNotice("Your profile and role preferences have been saved.");
     } catch (err) {
       setProfileError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
@@ -119,7 +113,7 @@ export default function ProfilePage() {
 
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
-    if (!session || !contactName.trim()) return;
+    if (!contactName.trim()) return;
     setSavingContact(true);
     setCircleError("");
     try {
@@ -140,7 +134,6 @@ export default function ProfilePage() {
   }
 
   async function handleRemoveContact(connectionId: string) {
-    if (!session) return;
     setCircleError("");
     try {
       await removeCircleContact(session, connectionId);
@@ -150,46 +143,10 @@ export default function ProfilePage() {
     }
   }
 
-  function handleSignOut() {
-    clearSession();
-    const guest = signInDemo(profile.displayName || "Guest", profile.role);
-    setSession(guest);
-    setCircle(loadLocalCircle());
-    setProfileNotice("Switched to guest preview.");
-  }
-
-  const isGuest = isGuestSession(session);
+  const isAdmin = isAdminSession(session);
 
   return (
-    <AppShell
-      session={session}
-      profile={profile}
-      onOpenOnboarding={() => setAuthModalOpen(true)}
-    >
-      <OnboardingModal
-        open={authModalOpen}
-        initialProfile={profile}
-        onClose={() => setAuthModalOpen(false)}
-        onComplete={async ({ session: nextSession, profile: nextProfile }) => {
-          setSession(nextSession);
-          setProfile(nextProfile);
-          setDisplayName(nextProfile.displayName);
-          setRole(nextProfile.role);
-          setHomeCity(nextProfile.homeCity);
-          setHomeRegionCode(nextProfile.homeRegionCode ?? "IN-DL");
-          setPreferredLanguage(nextProfile.preferredLanguage);
-          setAuthModalOpen(false);
-          try {
-            const nextCircle = isGuestSession(nextSession)
-              ? loadLocalCircle()
-              : await fetchCircle(nextSession);
-            setCircle(nextCircle);
-          } catch {
-            setCircle(loadLocalCircle());
-          }
-        }}
-      />
-
+    <AppShell session={session} profile={profile} onSignOut={signOut}>
       <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
@@ -199,32 +156,26 @@ export default function ProfilePage() {
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
               {profile.displayName || "Your Profile"}
             </h1>
-            <p className="mt-1 text-sm text-[#6B7280]">
-              {isGuest
-                ? "Guest preview · Saved on this device"
-                : `Signed in as ${session?.email}`}
-            </p>
+            <p className="mt-1 text-sm text-[#6B7280]">Signed in as {session.email}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {isGuest ? (
-              <button
-                type="button"
-                onClick={() => setAuthModalOpen(true)}
+            {isAdmin && (
+              <Link
+                href="/admin"
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white"
               >
-                <UserCheck className="h-4 w-4" aria-hidden="true" />
-                Sign in or create account
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-[#141923] shadow-xs hover:bg-[#FCE0CE]"
-              >
-                <LogOut className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />
-                Sign out
-              </button>
+                <ShieldCheck className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />
+                Admin Portal
+              </Link>
             )}
+            <button
+              type="button"
+              onClick={signOut}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-[#141923] shadow-xs hover:bg-[#FCE0CE]"
+            >
+              <LogOut className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />
+              Sign out
+            </button>
           </div>
         </div>
       </section>
@@ -241,7 +192,7 @@ export default function ProfilePage() {
             <fieldset>
               <legend className="text-xs font-bold text-[#6B7280]">Active role</legend>
               <div className="mt-2 grid grid-cols-2 gap-2.5">
-                {USER_ROLES.map((r) => {
+                {SELF_ASSIGNABLE_ROLES.map((r) => {
                   const selected = role === r;
                   return (
                     <label
@@ -432,10 +383,10 @@ export default function ProfilePage() {
                 <select
                   id="circle-role"
                   value={contactRole}
-                  onChange={(e) => setContactRole(e.target.value as UserRole)}
+                  onChange={(e) => setContactRole(e.target.value as SelfAssignableRole)}
                   className="mt-1 w-full rounded-xl bg-white px-3 py-2 text-sm outline-none"
                 >
-                  {USER_ROLES.map((r) => (
+                  {SELF_ASSIGNABLE_ROLES.map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -500,5 +451,20 @@ export default function ProfilePage() {
         </section>
       </div>
     </AppShell>
+  );
+}
+
+export default function ProfilePage() {
+  return (
+    <AuthGate>
+      {({ session, profile, refreshProfile, signOut }) => (
+        <ProfilePageContent
+          session={session}
+          profile={profile}
+          refreshProfile={refreshProfile}
+          signOut={signOut}
+        />
+      )}
+    </AuthGate>
   );
 }

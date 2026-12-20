@@ -1,17 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
 import {
   askConcern,
+  createAdminCuratedSpot,
+  fetchAdminOverview,
   fetchRegionSpots,
   fetchRemoteProfileStatus,
   loadDashboardData,
+  resolveAdminReport,
+  submitContentReport,
+  updateAdminUser,
   uploadPhoto,
 } from "../lib/api";
 import {
+  buildSessionFromTokens,
   confirmSignUpCognito,
+  isAdminSession,
+  isBackendConfigured,
   loadSession,
+  saveSession,
   signInCognito,
-  signInDemo,
   signUpCognito,
   type AuthSession,
 } from "../lib/auth";
@@ -28,7 +35,13 @@ function createMockWindow() {
   };
 }
 
-describe("Consumer error mapping & auth client", () => {
+function makeFakeJwt(payload: Record<string, unknown>): string {
+  const encode = (obj: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(obj)).toString("base64url");
+  return `${encode({ alg: "RS256", typ: "JWT" })}.${encode(payload)}.sig`;
+}
+
+describe("Strict Auth, No-Backend Fail-Closed, RBAC & Admin Client", () => {
   beforeEach(() => {
     vi.stubGlobal("window", createMockWindow());
     process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.com";
@@ -41,65 +54,97 @@ describe("Consumer error mapping & auth client", () => {
     vi.restoreAllMocks();
   });
 
-  it("preserves server consumerMessage on 422 MODERATION_REJECTED and 409 REVISION_CONFLICT", async () => {
+  it("preserves consumer messages on 422, 409, 403 ACCOUNT_SUSPENDED and sanitizes 502/technical leaks", async () => {
     const res422 = new Response(
       JSON.stringify({
         error: {
           code: "MODERATION_REJECTED",
-          message: "PII detected in thread",
+          message: "PII detected",
           consumerMessage: "Please remove phone numbers before sharing.",
         },
       }),
       { status: 422 }
     );
-    const err422 = await parseApiError(res422);
-    expect(err422.statusCode).toBe(422);
-    expect(err422.code).toBe("MODERATION_REJECTED");
-    expect(err422.consumerMessage).toBe("Please remove phone numbers before sharing.");
+    expect((await parseApiError(res422)).consumerMessage).toBe(
+      "Please remove phone numbers before sharing."
+    );
 
     const res409 = new Response(
       JSON.stringify({
         error: {
           code: "REVISION_CONFLICT",
-          message: "Stale revision 1",
+          message: "Stale revision",
           consumerMessage: "This trip was updated elsewhere. Refresh to see the latest changes.",
         },
       }),
       { status: 409 }
     );
-    const err409 = await parseApiError(res409);
-    expect(err409.statusCode).toBe(409);
-    expect(err409.consumerMessage).toBe(
+    expect((await parseApiError(res409)).consumerMessage).toBe(
       "This trip was updated elsewhere. Refresh to see the latest changes."
     );
-  });
 
-  it("safely handles non-JSON 502/500 responses with calm consumer fallback", async () => {
-    const html502 = new Response("<html><body>Bad Gateway</body></html>", { status: 502 });
-    const err = await parseApiError(html502, CONSUMER_MESSAGES.fetchFailed);
-    expect(err.consumerMessage).toBe(CONSUMER_MESSAGES.fetchFailed);
-
-    const leakedTech = new Error("Amazon Bedrock HTTP 500 TypeError failed");
-    expect(toConsumerErrorMessage(leakedTech, CONSUMER_MESSAGES.fetchFailed)).toBe(
+    const html502 = new Response("<html>Bad Gateway</html>", { status: 502 });
+    expect((await parseApiError(html502, CONSUMER_MESSAGES.fetchFailed)).consumerMessage).toBe(
       CONSUMER_MESSAGES.fetchFailed
     );
+
+    expect(
+      toConsumerErrorMessage(
+        new Error("Amazon Bedrock HTTP 500 TypeError failed"),
+        CONSUMER_MESSAGES.fetchFailed
+      )
+    ).toBe(CONSUMER_MESSAGES.fetchFailed);
   });
 
-  it("creates guest session via signInDemo and persists in localStorage", () => {
-    const session = signInDemo("Aanya", "traveler");
-    expect(session.mode).toBe("guest");
-    expect(session.name).toBe("Aanya");
-    expect(loadSession()?.name).toBe("Aanya");
+  it("fails closed when backend URL is missing or session is missing/expired", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "";
+    expect(isBackendConfigured()).toBe(false);
+
+    const validJwt = makeFakeJwt({
+      sub: "u-1",
+      email: "user@example.com",
+      "cognito:groups": ["traveler"],
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+    const session = buildSessionFromTokens({ idToken: validJwt, accessToken: "acc" });
+
+    await expect(fetchRegionSpots(session, "IN-HP")).rejects.toThrow(
+      CONSUMER_MESSAGES.serviceUnavailable
+    );
+
+    // Expired JWT is automatically evicted by loadSession()
+    process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.com";
+    const expiredJwt = makeFakeJwt({
+      sub: "u-1",
+      email: "user@example.com",
+      exp: Math.floor(Date.now() / 1000) - 60,
+    });
+    saveSession(buildSessionFromTokens({ idToken: expiredJwt, accessToken: "acc" }));
+    expect(loadSession()).toBeNull();
+
+    // 401 clears stored session immediately
+    saveSession(session);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("", { status: 401 })));
+    await expect(fetchRemoteProfileStatus(session)).rejects.toThrow(CONSUMER_MESSAGES.signInRequired);
+    expect(loadSession()).toBeNull();
   });
 
-  it("supports signUpCognito, confirmSignUpCognito, and signInCognito with friendly errors", async () => {
+  it("decodes JWT roles cleanly and verifies signUp, confirmSignUp, and signIn", async () => {
+    const adminJwt = makeFakeJwt({
+      sub: "admin-1",
+      email: "ops@jaaukya.in",
+      name: "Ops Lead",
+      "cognito:groups": ["admin"],
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             UserConfirmed: false,
-            CodeDeliveryDetails: { Destination: "a***@example.com" },
+            CodeDeliveryDetails: { Destination: "o***@jaaukya.in" },
           }),
           { status: 200 }
         )
@@ -109,8 +154,9 @@ describe("Consumer error mapping & auth client", () => {
         new Response(
           JSON.stringify({
             AuthenticationResult: {
-              IdToken: "id-jwt-token",
-              AccessToken: "access-jwt-token",
+              IdToken: adminJwt,
+              AccessToken: "acc-jwt",
+              RefreshToken: "ref-token",
             },
           }),
           { status: 200 }
@@ -120,7 +166,7 @@ describe("Consumer error mapping & auth client", () => {
         new Response(
           JSON.stringify({
             __type: "NotAuthorizedException",
-            message: "Incorrect username or password.",
+            message: "User is disabled.",
           }),
           { status: 400 }
         )
@@ -129,119 +175,223 @@ describe("Consumer error mapping & auth client", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const signUpRes = await signUpCognito({
-      email: "aanya@example.com",
+      email: "ops@jaaukya.in",
       password: "Password123!",
-      name: "Aanya",
+      name: "Ops Lead",
     });
     expect(signUpRes.userConfirmed).toBe(false);
-    expect(signUpRes.deliveryHint).toBe("a***@example.com");
+    await expect(confirmSignUpCognito("ops@jaaukya.in", "123456")).resolves.toBeUndefined();
 
-    await expect(confirmSignUpCognito("aanya@example.com", "123456")).resolves.toBeUndefined();
+    const signedIn = await signInCognito("ops@jaaukya.in", "Password123!");
+    expect(signedIn.role).toBe("admin");
+    expect(isAdminSession(signedIn)).toBe(true);
+    expect(loadSession()?.sub).toBe("admin-1");
 
-    const signedIn = await signInCognito("aanya@example.com", "Password123!");
-    expect(signedIn.mode).toBe("account");
-    expect(signedIn.idToken).toBe("id-jwt-token");
-
-    await expect(signInCognito("aanya@example.com", "wrong")).rejects.toThrow(
-      CONSUMER_MESSAGES.signInFailed
+    await expect(signInCognito("suspended@example.com", "Password123!")).rejects.toThrow(
+      CONSUMER_MESSAGES.accountSuspended
     );
   });
 
-  it("skips /v1/trips for signed-in parent dashboard and calls it for traveler dashboard", async () => {
+  it("enforces parent vs traveler dashboard routes and passes verified auth headers to admin & report APIs", async () => {
     const parentSession: AuthSession = {
-      idToken: "parent-jwt",
-      accessToken: "parent-access",
-      email: "mum@example.com",
-      name: "Mum",
+      idToken: makeFakeJwt({
+        sub: "parent-1",
+        email: "parent@example.com",
+        "cognito:groups": ["parent"],
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+      accessToken: "acc",
+      sub: "parent-1",
+      email: "parent@example.com",
+      name: "Sunita",
+      groups: ["parent"],
       role: "parent",
-      mode: "account",
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
     };
 
     const calledUrls: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        calledUrls.push(url);
-        if (url.endsWith("/v1/profile")) {
+      vi.fn(async (url: string) => {
+        calledUrls.push(String(url));
+        if (String(url).endsWith("/v1/profile")) {
           return new Response(
             JSON.stringify({
-              exists: true,
               profile: {
-                userSub: "mum-1",
-                displayName: "Mum",
-                email: "mum@example.com",
+                userSub: "parent-1",
+                displayName: "Sunita",
+                email: "parent@example.com",
                 role: "parent",
+                accountStatus: "active",
                 homeCity: "Delhi",
                 preferredLanguage: "hi-IN",
                 onboardingCompleted: true,
-                updatedAt: new Date().toISOString(),
+                updatedAt: "2026-12-19T10:00:00.000Z",
               },
+              exists: true,
             }),
             { status: 200 }
           );
         }
-        if (url.endsWith("/v1/family/trips")) {
+        if (String(url).endsWith("/v1/family/trips")) {
           return new Response(JSON.stringify({ proposals: [] }), { status: 200 });
         }
-        if (url.endsWith("/v1/circle")) {
+        if (String(url).endsWith("/v1/circle")) {
           return new Response(JSON.stringify({ connections: [] }), { status: 200 });
         }
-        if (url.endsWith("/v1/trips")) {
+        if (String(url).endsWith("/v1/reports")) {
           return new Response(
             JSON.stringify({
-              error: {
-                code: "TRAVELER_ROLE_REQUIRED",
-                message: "Only travelers",
-                consumerMessage: "Only travelers can manage collaborative trips.",
+              report: {
+                reportId: "rep-1",
+                targetType: "spot",
+                targetId: "spot-1",
+                reason: "Closed venue",
+                details: "",
+                reporterSub: "parent-1",
+                reporterName: "Sunita",
+                status: "open",
+                createdAt: "2026-12-19T12:00:00.000Z",
               },
             }),
-            { status: 403 }
+            { status: 201 }
           );
         }
-        return new Response("{}", { status: 404 });
+        return new Response(JSON.stringify({}), { status: 200 });
       })
     );
 
-    const dashboard = await loadDashboardData(parentSession);
-    expect(dashboard.profile.role).toBe("parent");
-    expect(dashboard.trips).toEqual([]);
+    const parentDash = await loadDashboardData(parentSession);
+    expect(parentDash.profile.role).toBe("parent");
     expect(calledUrls.some((u) => u.endsWith("/v1/trips"))).toBe(false);
-  });
 
-  it("omits versionNumber from askConcern in traveler preview mode and includes it for proposal review", async () => {
-    const travelerSession: AuthSession = {
-      idToken: "trav-jwt",
-      accessToken: "trav-access",
-      email: "aanya@example.com",
-      name: "Aanya",
-      role: "traveler",
-      mode: "account",
+    const report = await submitContentReport(parentSession, {
+      targetType: "spot",
+      targetId: "spot-1",
+      reason: "Closed venue",
+    });
+    expect(report.reportId).toBe("rep-1");
+
+    // Admin endpoints
+    const adminSession: AuthSession = {
+      ...parentSession,
+      sub: "admin-1",
+      groups: ["admin"],
+      role: "admin",
     };
 
-    const sampleTrip = createSampleManaliTrip();
-    const { version } = projectFamilyVersion(sampleTrip, {
-      recipient: "Mum",
-      note: "Draft",
-      promise: "Update",
-      names: true,
-      costs: true,
-    });
+    const adminFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            metrics: {
+              totalUsers: 5,
+              activeUsers: 4,
+              suspendedUsers: 1,
+              adminUsers: 1,
+              totalTrips: 2,
+              totalSpots: 77,
+              hiddenSpots: 0,
+              totalThreads: 72,
+              hiddenThreads: 0,
+              openReports: 1,
+            },
+            recentAudit: [],
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user: { userSub: "u-2", displayName: "Karan", role: "parent", accountStatus: "suspended" },
+            audit: { auditId: "aud-1" },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            report: { reportId: "rep-1", status: "resolved_hidden" },
+            audit: { auditId: "aud-2" },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            spot: { id: "spot-curated-1", name: "Naggar Castle", ratingCount: 0, highlightCount: 0 },
+            audit: { auditId: "aud-3" },
+          }),
+          { status: 201 }
+        )
+      );
 
-    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", adminFetch);
+
+    const ov = await fetchAdminOverview(adminSession);
+    expect(ov.metrics.openReports).toBe(1);
+
+    const updatedUser = await updateAdminUser(adminSession, "u-2", {
+      accountStatus: "suspended",
+      reason: "Spam violation",
+    });
+    expect(updatedUser.user.accountStatus).toBe("suspended");
+
+    const resolved = await resolveAdminReport(adminSession, "rep-1", {
+      action: "hide",
+      reason: "Policy review",
+    });
+    expect(resolved.report.status).toBe("resolved_hidden");
+
+    const curated = await createAdminCuratedSpot(adminSession, {
+      regionCode: "IN-HP",
+      name: "Naggar Castle",
+      category: "monument",
+      city: "Naggar",
+      address: "",
+      summary: "15th-century wooden heritage palace overlooking Kullu valley.",
+      tags: ["heritage"],
+    });
+    expect(curated.spot.ratingCount).toBe(0);
+  });
+
+  it("validates image type/size before upload and omits versionNumber on preview ask", async () => {
+    const session: AuthSession = {
+      idToken: makeFakeJwt({
+        sub: "t-1",
+        "cognito:groups": ["traveler"],
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+      accessToken: "acc",
+      sub: "t-1",
+      email: "t@example.com",
+      name: "Rohan",
+      groups: ["traveler"],
+      role: "traveler",
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    };
+
+    const badFile = new File(["not-an-image"], "doc.pdf", { type: "application/pdf" });
+    await expect(uploadPhoto(session, badFile, "spot", "IN-HP")).rejects.toThrow(
+      CONSUMER_MESSAGES.invalidImageType
+    );
+
+    let capturedBody = "";
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-        bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        capturedBody = String(init?.body ?? "");
         return new Response(
           JSON.stringify({
             analysis: {
               language: "en-IN",
-              groundingStatus: "RECORDED",
-              answerSummary: "Confirmed.",
+              groundingStatus: "UNCONFIRMED",
+              answerSummary: "Not confirmed yet.",
               citations: [],
-              suggestedChecklistTask: null,
-              suggestedChangePreview: null,
               modelSource: "bedrock",
             },
           }),
@@ -250,75 +400,10 @@ describe("Consumer error mapping & auth client", () => {
       })
     );
 
-    await askConcern(travelerSession, sampleTrip.id, version, "Heater?", "en-IN", {
-      isPreview: true,
-    });
-    expect(bodies[0]).toEqual({ question: "Heater?", language: "en-IN" });
-    expect("versionNumber" in bodies[0]).toBe(false);
-
-    await askConcern(travelerSession, sampleTrip.id, version, "Heater?", "en-IN");
-    expect(bodies[1]).toEqual({
-      question: "Heater?",
+    await askConcern(session, "trip-1", "Is heater included?", "en-IN");
+    expect(JSON.parse(capturedBody)).toEqual({
+      question: "Is heater included?",
       language: "en-IN",
-      versionNumber: version.number,
     });
-  });
-
-  it("preserves non-capital spots during guest Discover nearby and handles non-JSON presign 200 safely", async () => {
-    const guest = signInDemo("Aanya", "traveler");
-    const discovered = await fetchRegionSpots(guest, "IN-HP", {
-      discover: true,
-      query: "Shimla",
-    });
-    // IN-HP seeded spots include Manali spots alongside Shimla spots
-    expect(discovered.some((s) => s.city.toLowerCase() !== "shimla")).toBe(true);
-
-    const accountSession: AuthSession = {
-      idToken: "jwt-1",
-      accessToken: "acc-1",
-      email: "aanya@example.com",
-      name: "Aanya",
-      role: "traveler",
-      mode: "account",
-    };
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith("/v1/media/presign")) {
-          return new Response("<html>not json</html>", { status: 200 });
-        }
-        if (url.endsWith("/v1/profile")) {
-          return new Response(
-            JSON.stringify({
-              exists: true,
-              profile: {
-                userSub: "u-1",
-                displayName: "Existing Cloud User",
-                email: "aanya@example.com",
-                role: "parent",
-                homeCity: "Jaipur",
-                preferredLanguage: "hi-IN",
-                onboardingCompleted: true,
-                updatedAt: new Date().toISOString(),
-              },
-            }),
-            { status: 200 }
-          );
-        }
-        return new Response("{}", { status: 404 });
-      })
-    );
-
-    const fakeJpg = { type: "image/jpeg", size: 1024, name: "pic.jpg" } as unknown as File;
-    await expect(uploadPhoto(accountSession, fakeJpg, "spot", "IN-HP")).rejects.toThrow(
-      CONSUMER_MESSAGES.uploadFailed
-    );
-
-    const remoteStatus = await fetchRemoteProfileStatus(accountSession);
-    expect(remoteStatus.exists).toBe(true);
-    expect(remoteStatus.profile.displayName).toBe("Existing Cloud User");
-    expect(remoteStatus.profile.role).toBe("parent");
   });
 });

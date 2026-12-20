@@ -1,20 +1,20 @@
 import {
-  chooseOption,
-  computeDiff,
-  createSampleManaliTrip,
-  getRegionByCode,
-  INDIA_REGIONS,
-  matchConcernLocally,
-  PREDEFINED_TRIP_TEMPLATES,
-  projectFamilyVersion,
-  searchSeedsLocally,
-  SEEDED_UPCOMING_EVENTS,
+  ALLOWED_IMAGE_MIMES,
+  createTripFromRegionTemplate,
+  MAX_IMAGE_UPLOAD_BYTES,
+  type AccountStatus,
+  type AdminAuditEntry,
+  type AdminCurateSpotRequest,
+  type AdminModerationAction,
+  type AdminOverviewResponse,
+  type AllowedImageMime,
   type CircleConnection,
   type CircleRelation,
   type CommunityComment,
   type CommunityPostType,
   type CommunityThread,
   type ConcernAnalysis,
+  type ContentReport,
   type Feedback,
   type IndiaRegion,
   type MediaScope,
@@ -22,6 +22,8 @@ import {
   type PredefinedTripPlan,
   type PreferredLanguage,
   type PresignMediaResponse,
+  type ReportTargetType,
+  type SelfAssignableRole,
   type Spot,
   type SpotCategory,
   type Trip,
@@ -32,30 +34,8 @@ import {
   type Version,
   type VoiceLanguageCode,
 } from "@jaaukya/shared";
-import { isGuestSession, type AuthSession } from "./auth";
-import { CONSUMER_MESSAGES, parseApiError } from "./errors";
-import {
-  addLocalCircleContact,
-  createAndSaveTripFromTemplate,
-  createCustomLocalTrip,
-  createLocalComment,
-  createLocalSpot,
-  createLocalThread,
-  getLocalTripById,
-  listLocalRegionSpots,
-  listLocalRegionThreads,
-  listLocalThreadComments,
-  loadLocalCircle,
-  loadLocalProfile,
-  loadLocalTrips,
-  rateLocalSpot,
-  readImageFileAsPreview,
-  removeLocalCircleContact,
-  saveLocalProfile,
-  saveLocalTrips,
-  toggleLocalSpotHighlight,
-  validateImageFile,
-} from "./local-store";
+import { clearSession, isTokenExpired, type AuthSession } from "./auth";
+import { ApiClientError, CONSUMER_MESSAGES, parseApiError } from "./errors";
 
 export interface InboxProposal {
   tripId: string;
@@ -79,11 +59,22 @@ export interface ProposalDetailResponse {
 }
 
 function getApiBase(): string {
-  return process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "";
+  return process.env.NEXT_PUBLIC_API_BASE_URL?.trim().replace(/\/$/, "") ?? "";
 }
 
-function hasRemoteApi(session: AuthSession | null | undefined): boolean {
-  return Boolean(getApiBase() && session && !isGuestSession(session));
+function requireBackendAndSession(session: AuthSession | null | undefined): {
+  baseUrl: string;
+  token: string;
+} {
+  const baseUrl = getApiBase();
+  if (!baseUrl) {
+    throw new ApiClientError(503, CONSUMER_MESSAGES.serviceUnavailable, "BACKEND_UNAVAILABLE");
+  }
+  if (!session?.idToken?.trim() || isTokenExpired(session.expiresAt)) {
+    clearSession();
+    throw new ApiClientError(401, CONSUMER_MESSAGES.signInRequired, "UNAUTHORIZED");
+  }
+  return { baseUrl, token: session.idToken };
 }
 
 async function safeResponseJson<T>(
@@ -103,151 +94,108 @@ async function apiFetch(
   init: RequestInit = {},
   fallbackError: string = CONSUMER_MESSAGES.fetchFailed
 ): Promise<Response> {
+  const { baseUrl, token } = requireBackendAndSession(session);
   let res: Response;
   try {
-    res = await fetch(`${getApiBase()}${path}`, {
+    res = await fetch(`${baseUrl}${path}`, {
       ...init,
       headers: {
-        Authorization: `Bearer ${session.idToken}`,
+        Authorization: `Bearer ${token}`,
         ...(init.headers ?? {}),
       },
     });
   } catch {
-    throw new Error(fallbackError);
+    throw new ApiClientError(503, fallbackError, "NETWORK_UNAVAILABLE");
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      clearSession();
+    }
     throw await parseApiError(res, fallbackError);
   }
   return res;
 }
 
-function buildDemoProposal(): ProposalDetailResponse {
-  const v1Base = createSampleManaliTrip();
-  const { trip: withV1, version: v1 } = projectFamilyVersion(v1Base, {
-    recipient: "Mum",
-    note: "Our last winter break before placements — here is everything we checked so far.",
-    promise: "We’ll message right after check-in and before boarding the return bus.",
-    names: true,
-    costs: true,
-    date: "18 Dec 2026, 18:10",
-  });
-  const v2Trip = chooseOption(withV1, 1);
-  const { version: v2 } = projectFamilyVersion(v2Trip, {
-    recipient: "Mum",
-    note: "We compared Stay B (₹400 less each) — room heating is marked to check again.",
-    promise: "We’ll message right after check-in and before boarding the return bus.",
-    names: true,
-    costs: true,
-    date: "19 Dec 2026, 11:30",
-  });
-  return {
-    version: v2,
-    previousVersionNumber: v1.number,
-    diffSincePrevious: computeDiff(v1.trip, v2.trip),
-    updates: [
-      {
-        id: "upd-demo-1",
-        authorName: "Aanya",
-        kind: "custom",
-        message: "Shared proposal v2 with Stay B comparison. Calling hotel reception today.",
-        createdAt: "2026-12-19T06:00:00Z",
-      },
-    ],
-  };
+export function validateImageFile(file: { type: string; size: number }): string | null {
+  if (!(ALLOWED_IMAGE_MIMES as readonly string[]).includes(file.type)) {
+    return CONSUMER_MESSAGES.invalidImageType;
+  }
+  if (file.size <= 0 || file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    return CONSUMER_MESSAGES.imageTooLarge;
+  }
+  return null;
 }
 
 // ============================================================================
-// Family Proposal & Trip Endpoints
+// Family Proposal & Trip Endpoints (Strictly Backend-Enforced)
 // ============================================================================
 
 export async function fetchInbox(session: AuthSession): Promise<InboxProposal[]> {
-  if (!hasRemoteApi(session)) {
-    const demo = buildDemoProposal();
-    return [
-      {
-        tripId: demo.version.trip.id,
-        latestVersion: demo.version.number,
-        recipient: demo.version.recipient,
-        date: demo.version.date,
-        title: demo.version.trip.title,
-        destination: demo.version.trip.destination,
-        origin: demo.version.trip.origin,
-        dates: demo.version.trip.dates,
-        art: demo.version.trip.art,
-        openQuestions: demo.version.trip.tasks.filter((t) => t.frozenStatus !== "Answered").length,
-        travelerCount: demo.version.trip.members.length,
-      },
-    ];
-  }
-
   const res = await apiFetch(session, "/v1/family/trips", {}, CONSUMER_MESSAGES.fetchFailed);
-  const data = (await res.json()) as { proposals?: InboxProposal[] };
+  const data = await safeResponseJson<{ proposals?: InboxProposal[] }>(res);
   return data.proposals ?? [];
 }
 
 export async function fetchProposalDetail(
   session: AuthSession,
   tripId: string,
-  versionNumber = 2
+  versionNumber = 1
 ): Promise<ProposalDetailResponse> {
-  if (!hasRemoteApi(session)) {
-    return buildDemoProposal();
-  }
   const res = await apiFetch(
     session,
     `/v1/trips/${encodeURIComponent(tripId)}/versions/${versionNumber}`,
     {},
     CONSUMER_MESSAGES.fetchFailed
   );
-  return (await res.json()) as ProposalDetailResponse;
+  return safeResponseJson<ProposalDetailResponse>(res);
 }
 
-export async function fetchTravelerTrips(session: AuthSession): Promise<Trip[]> {
-  const local = loadLocalTrips();
-  if (!hasRemoteApi(session)) {
-    return local;
-  }
+export async function fetchTripPlanForPreview(
+  session: AuthSession,
+  tripId: string
+): Promise<Trip> {
+  const res = await apiFetch(
+    session,
+    `/v1/trips/${encodeURIComponent(tripId)}`,
+    {},
+    CONSUMER_MESSAGES.fetchFailed
+  );
+  const data = await safeResponseJson<{ trip: Trip }>(res);
+  return data.trip;
+}
+
+export async function fetchTrips(session: AuthSession): Promise<Trip[]> {
   const res = await apiFetch(session, "/v1/trips", {}, CONSUMER_MESSAGES.fetchFailed);
-  const data = (await res.json()) as { trips?: Trip[] };
-  const remoteTrips = data.trips ?? [];
-  const merged = new Map<string, Trip>();
-  for (const t of remoteTrips) merged.set(t.id, t);
-  for (const t of local) {
-    if (!merged.has(t.id)) merged.set(t.id, t);
-  }
-  return [...merged.values()];
+  const data = await safeResponseJson<{ trips?: Trip[] }>(res);
+  return data.trips ?? [];
 }
 
 export async function createTripFromRegion(
   session: AuthSession,
   regionCode: string,
-  opts: { origin?: string; dates?: string } = {}
+  overrides?: { title?: string; origin?: string; dates?: string }
 ): Promise<Trip> {
-  const localTrip = createAndSaveTripFromTemplate(regionCode, opts);
-  if (!hasRemoteApi(session)) {
-    return localTrip;
-  }
-  try {
-    const res = await apiFetch(
-      session,
-      "/v1/trips",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(localTrip),
-      },
-      CONSUMER_MESSAGES.saveFailed
-    );
-    const data = (await res.json()) as { trip?: Trip };
-    if (data.trip) {
-      const current = loadLocalTrips().filter((t) => t.id !== localTrip.id);
-      saveLocalTrips([data.trip, ...current]);
-      return data.trip;
-    }
-    return localTrip;
-  } catch {
-    return localTrip;
-  }
+  const base = createTripFromRegionTemplate(regionCode);
+  const candidate: Trip = {
+    ...base,
+    id: "",
+    title: overrides?.title?.trim() || base.title,
+    origin: overrides?.origin?.trim() || base.origin,
+    dates: overrides?.dates?.trim() || base.dates,
+    members: [{ name: session.name || "You", going: true, consent: true }],
+  };
+  const res = await apiFetch(
+    session,
+    "/v1/trips",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(candidate),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ trip: Trip }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.trip;
 }
 
 export async function createCustomTrip(
@@ -258,90 +206,75 @@ export async function createCustomTrip(
     destination: string;
     dates: string;
     regionCode?: string;
-    nights?: number;
-    stay?: string;
+    category?: string;
     reason?: string;
   }
 ): Promise<Trip> {
-  const localTrip = createCustomLocalTrip(input);
-  if (!hasRemoteApi(session)) {
-    return localTrip;
-  }
+  const candidate: Trip = {
+    id: "",
+    title: input.title.trim(),
+    origin: input.origin.trim(),
+    destination: input.destination.trim(),
+    dates: input.dates.trim(),
+    budget: 0,
+    reason: input.reason?.trim() ?? "",
+    art: 0,
+    category: input.category ?? "Winter",
+    regionCode: input.regionCode,
+    isPredefined: false,
+    members: [{ name: session.name || "You", going: true, consent: true }],
+    options: [
+      {
+        name: "Primary Plan",
+        stay: "",
+        rooms: 1,
+        nights: 2,
+        bus: "",
+        departure: "",
+        outing: "",
+        backup: "",
+        itinerary: [],
+        prices: [],
+        end: "",
+        transfer: 45,
+        buffer: 30,
+      },
+    ],
+    selected: 0,
+    tasks: [],
+    versions: [],
+    checkIns: [],
+    revision: 1,
+  };
   const res = await apiFetch(
     session,
     "/v1/trips",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(localTrip),
+      body: JSON.stringify(candidate),
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  const data = (await res.json()) as { trip?: Trip };
-  if (data.trip) {
-    const current = loadLocalTrips().filter((t) => t.id !== localTrip.id);
-    saveLocalTrips([data.trip, ...current]);
-    return data.trip;
-  }
-  return localTrip;
-}
-
-/**
- * Resolves a trip for traveler plan preview (`?mode=preview`) without hitting parent-only
- * `Version` endpoints (avoiding 403/404 errors on draft or template-created trips).
- */
-export async function fetchTripPlanForPreview(
-  session: AuthSession,
-  tripId: string
-): Promise<Trip> {
-  const local = getLocalTripById(tripId);
-  if (local && !hasRemoteApi(session)) {
-    return local;
-  }
-
-  const templateMatch = PREDEFINED_TRIP_TEMPLATES.find(
-    (t) => t.trip.id === tripId || t.templateId === tripId
-  );
-  if (templateMatch && !hasRemoteApi(session)) {
-    return structuredClone(templateMatch.trip);
-  }
-
-  if (hasRemoteApi(session)) {
-    try {
-      const res = await apiFetch(
-        session,
-        `/v1/trips/${encodeURIComponent(tripId)}`,
-        {},
-        CONSUMER_MESSAGES.fetchFailed
-      );
-      const data = (await res.json()) as { trip?: Trip };
-      if (data.trip) return data.trip;
-    } catch (err) {
-      if (local) return local;
-      if (templateMatch) return structuredClone(templateMatch.trip);
-      throw err;
-    }
-  }
-
-  if (local) return local;
-  if (templateMatch) return structuredClone(templateMatch.trip);
-  return createSampleManaliTrip();
+  const data = await safeResponseJson<{ trip: Trip }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.trip;
 }
 
 export async function askConcern(
   session: AuthSession,
   tripId: string,
-  version: Version,
   question: string,
-  language: PreferredLanguage,
-  opts: { isPreview?: boolean } = {}
+  language: VoiceLanguageCode | "hinglish",
+  versionNumber?: number
 ): Promise<ConcernAnalysis> {
-  if (!hasRemoteApi(session)) {
-    return matchConcernLocally(version.trip, question, language);
+  const payload: {
+    question: string;
+    language: VoiceLanguageCode | "hinglish";
+    versionNumber?: number;
+  } = { question, language };
+  if (versionNumber !== undefined) {
+    payload.versionNumber = versionNumber;
   }
-  const payload = opts.isPreview
-    ? { question, language }
-    : { question, language, versionNumber: version.number };
   const res = await apiFetch(
     session,
     `/v1/trips/${encodeURIComponent(tripId)}/ask`,
@@ -363,33 +296,29 @@ export async function submitParentFeedback(
   session: AuthSession,
   tripId: string,
   versionNumber: number,
-  payload: { item: string; text: string; action: "Ask" | "Change" | "Looks good" | "Let’s talk" }
+  input: { item: string; text: string; action: Feedback["action"] }
 ): Promise<Feedback> {
-  if (!hasRemoteApi(session)) {
-    return {
-      ...payload,
-      date: "Just now",
-      authorName: session.name,
-    };
-  }
   const res = await apiFetch(
     session,
     `/v1/trips/${encodeURIComponent(tripId)}/versions/${versionNumber}/feedback`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(input),
     },
     CONSUMER_MESSAGES.feedbackFailed
   );
-  const data = (await res.json()) as { feedback: Feedback };
+  const data = await safeResponseJson<{ feedback: Feedback }>(
+    res,
+    CONSUMER_MESSAGES.feedbackFailed
+  );
   return data.feedback;
 }
 
 export async function requestVoicePresignedUrl(
   session: AuthSession,
   languageCode: VoiceLanguageCode
-): Promise<{ url: string; sampleRate: number }> {
+): Promise<{ url: string; expiresAt: string; languageCode: string; sampleRate: number }> {
   const res = await apiFetch(
     session,
     "/v1/voice/presign",
@@ -400,32 +329,22 @@ export async function requestVoicePresignedUrl(
     },
     CONSUMER_MESSAGES.voiceUnavailable
   );
-  return (await res.json()) as { url: string; sampleRate: number };
+  return safeResponseJson(res, CONSUMER_MESSAGES.voiceUnavailable);
 }
-
-export const requestTranscribePresignedUrl = requestVoicePresignedUrl;
 
 // ============================================================================
 // Profile & Family/Friends Circle Endpoints
 // ============================================================================
 
-export async function fetchRemoteProfileStatus(session: AuthSession): Promise<{
-  profile: UserProfile;
-  exists: boolean;
-}> {
-  const local = loadLocalProfile();
-  if (!hasRemoteApi(session)) {
-    return { profile: local, exists: false };
-  }
+export async function fetchRemoteProfileStatus(
+  session: AuthSession
+): Promise<{ profile: UserProfile; exists: boolean }> {
   const res = await apiFetch(session, "/v1/profile", {}, CONSUMER_MESSAGES.fetchFailed);
-  const data = await safeResponseJson<{ profile: UserProfile; exists?: boolean }>(
-    res,
-    CONSUMER_MESSAGES.fetchFailed
-  );
-  const exists = Boolean(data.exists);
-  const merged = exists ? data.profile : { ...data.profile, ...local, userSub: data.profile.userSub };
-  saveLocalProfile(merged);
-  return { profile: merged, exists };
+  const data = await safeResponseJson<{ profile: UserProfile; exists?: boolean }>(res);
+  return {
+    profile: data.profile,
+    exists: data.exists ?? Boolean(data.profile?.onboardingCompleted),
+  };
 }
 
 export async function fetchProfile(session: AuthSession): Promise<UserProfile> {
@@ -433,49 +352,19 @@ export async function fetchProfile(session: AuthSession): Promise<UserProfile> {
   return profile;
 }
 
-export async function loadDashboardData(session: AuthSession): Promise<{
-  profile: UserProfile;
-  proposals: InboxProposal[];
-  trips: Trip[];
-  circle: CircleConnection[];
-}> {
-  const resolvedProfile = !isGuestSession(session)
-    ? await fetchProfile(session)
-    : loadLocalProfile();
-
-  const [proposals, trips, circle] = await Promise.all([
-    fetchInbox(session),
-    resolvedProfile.role === "traveler" ? fetchTravelerTrips(session) : Promise.resolve([]),
-    fetchCircle(session),
-  ]);
-
-  return { profile: resolvedProfile, proposals, trips, circle };
-}
-
 export async function saveProfile(
   session: AuthSession,
   input: {
     displayName: string;
     email?: string;
-    role: UserRole;
+    role: SelfAssignableRole;
     homeCity: string;
     homeRegionCode?: string;
     preferredLanguage: PreferredLanguage;
     onboardingCompleted: boolean;
+    avatarUrl?: string;
   }
 ): Promise<UserProfile> {
-  const localSaved = saveLocalProfile({
-    displayName: input.displayName,
-    email: input.email ?? session.email,
-    role: input.role,
-    homeCity: input.homeCity,
-    homeRegionCode: input.homeRegionCode,
-    preferredLanguage: input.preferredLanguage,
-    onboardingCompleted: input.onboardingCompleted,
-  });
-  if (!hasRemoteApi(session)) {
-    return localSaved;
-  }
   const res = await apiFetch(
     session,
     "/v1/profile",
@@ -486,17 +375,13 @@ export async function saveProfile(
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  const data = (await res.json()) as { profile: UserProfile };
-  saveLocalProfile(data.profile);
+  const data = await safeResponseJson<{ profile: UserProfile }>(res, CONSUMER_MESSAGES.saveFailed);
   return data.profile;
 }
 
 export async function fetchCircle(session: AuthSession): Promise<CircleConnection[]> {
-  if (!hasRemoteApi(session)) {
-    return loadLocalCircle();
-  }
   const res = await apiFetch(session, "/v1/circle", {}, CONSUMER_MESSAGES.fetchFailed);
-  const data = (await res.json()) as { connections?: CircleConnection[] };
+  const data = await safeResponseJson<{ connections?: CircleConnection[] }>(res);
   return data.connections ?? [];
 }
 
@@ -505,29 +390,25 @@ export async function addCircleContact(
   input: {
     displayName: string;
     email?: string;
+    phone?: string;
     relation: CircleRelation;
-    role: UserRole;
+    role: SelfAssignableRole;
   }
 ): Promise<CircleConnection> {
-  if (!hasRemoteApi(session)) {
-    return addLocalCircleContact(input);
-  }
   const res = await apiFetch(
     session,
     "/v1/circle",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        displayName: input.displayName.trim(),
-        email: input.email?.trim() ? input.email.trim().toLowerCase() : undefined,
-        relation: input.relation,
-        role: input.role,
-      }),
+      body: JSON.stringify(input),
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  const data = (await res.json()) as { connection: CircleConnection };
+  const data = await safeResponseJson<{ connection: CircleConnection }>(
+    res,
+    CONSUMER_MESSAGES.saveFailed
+  );
   return data.connection;
 }
 
@@ -535,10 +416,6 @@ export async function removeCircleContact(
   session: AuthSession,
   connectionId: string
 ): Promise<void> {
-  if (!hasRemoteApi(session)) {
-    removeLocalCircleContact(connectionId);
-    return;
-  }
   await apiFetch(
     session,
     `/v1/circle/${encodeURIComponent(connectionId)}`,
@@ -548,35 +425,16 @@ export async function removeCircleContact(
 }
 
 // ============================================================================
-// Regions, Categorized Spots, Ratings, Highlights & Photo Uploads
+// Regions, Spots, Ratings, Highlights & Community Endpoints
 // ============================================================================
 
-export async function fetchRegions(session: AuthSession): Promise<{
-  regions: IndiaRegion[];
-  templates: PredefinedTripPlan[];
-}> {
-  if (!hasRemoteApi(session)) {
-    return {
-      regions: [...INDIA_REGIONS],
-      templates: [...PREDEFINED_TRIP_TEMPLATES],
-    };
-  }
-  try {
-    const res = await apiFetch(session, "/v1/regions", {}, CONSUMER_MESSAGES.fetchFailed);
-    const data = (await res.json()) as {
-      regions?: IndiaRegion[];
-      templates?: PredefinedTripPlan[];
-    };
-    return {
-      regions: data.regions ?? [...INDIA_REGIONS],
-      templates: data.templates ?? [...PREDEFINED_TRIP_TEMPLATES],
-    };
-  } catch {
-    return {
-      regions: [...INDIA_REGIONS],
-      templates: [...PREDEFINED_TRIP_TEMPLATES],
-    };
-  }
+export async function fetchRegions(
+  session: AuthSession,
+  typeFilter?: "state" | "ut"
+): Promise<{ regions: IndiaRegion[]; templates: PredefinedTripPlan[] }> {
+  const query = typeFilter ? `?type=${encodeURIComponent(typeFilter)}` : "";
+  const res = await apiFetch(session, `/v1/regions${query}`, {}, CONSUMER_MESSAGES.fetchFailed);
+  return safeResponseJson<{ regions: IndiaRegion[]; templates: PredefinedTripPlan[] }>(res);
 }
 
 export async function fetchRegionSpots(
@@ -584,33 +442,18 @@ export async function fetchRegionSpots(
   regionCode: string,
   opts: { category?: SpotCategory | "all"; discover?: boolean; query?: string } = {}
 ): Promise<Spot[]> {
-  const category = opts.category && opts.category !== "all" ? opts.category : undefined;
-  if (!hasRemoteApi(session)) {
-    const base = listLocalRegionSpots(regionCode, category);
-    if (!opts.discover && opts.query?.trim()) {
-      const q = opts.query.trim().toLowerCase();
-      return base.filter(
-        (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.city.toLowerCase().includes(q) ||
-          s.summary.toLowerCase().includes(q)
-      );
-    }
-    return base;
-  }
-
   const params = new URLSearchParams();
-  if (category) params.set("category", category);
+  if (opts.category && opts.category !== "all") params.set("category", opts.category);
   if (opts.discover) params.set("discover", "true");
   if (opts.query?.trim()) params.set("q", opts.query.trim());
-  const qs = params.toString();
+  const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await apiFetch(
     session,
-    `/v1/regions/${encodeURIComponent(regionCode)}/spots${qs ? `?${qs}` : ""}`,
+    `/v1/regions/${encodeURIComponent(regionCode)}/spots${qs}`,
     {},
     CONSUMER_MESSAGES.fetchFailed
   );
-  const data = (await res.json()) as { spots?: Spot[] };
+  const data = await safeResponseJson<{ spots?: Spot[] }>(res);
   return data.spots ?? [];
 }
 
@@ -625,12 +468,8 @@ export async function createSpot(
     summary: string;
     tags?: string[];
     mediaIds?: string[];
-    photoUrls?: string[];
   }
 ): Promise<Spot> {
-  if (!hasRemoteApi(session)) {
-    return createLocalSpot(input);
-  }
   const res = await apiFetch(
     session,
     `/v1/regions/${encodeURIComponent(input.regionCode)}/spots`,
@@ -650,132 +489,64 @@ export async function createSpot(
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  const data = (await res.json()) as { spot: Spot };
+  const data = await safeResponseJson<{ spot: Spot }>(res, CONSUMER_MESSAGES.saveFailed);
   return data.spot;
 }
 
 export async function rateSpot(
   session: AuthSession,
-  spot: Spot,
+  spotId: string,
   rating: number,
-  note?: string
+  note?: string,
+  fallbackSpot?: Spot
 ): Promise<Spot> {
-  if (!hasRemoteApi(session)) {
-    return rateLocalSpot(spot, rating);
-  }
   const res = await apiFetch(
     session,
-    `/v1/spots/${encodeURIComponent(spot.id)}/rate`,
+    `/v1/spots/${encodeURIComponent(spotId)}/rate`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rating, note, spot }),
+      body: JSON.stringify({
+        rating,
+        ...(note ? { note } : {}),
+        ...(fallbackSpot ? { spot: fallbackSpot } : {}),
+      }),
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  const data = (await res.json()) as { spot: Spot };
+  const data = await safeResponseJson<{ spot: Spot }>(res, CONSUMER_MESSAGES.saveFailed);
   return data.spot;
 }
 
 export async function toggleSpotHighlight(
   session: AuthSession,
-  spot: Spot
+  spotId: string,
+  fallbackSpot?: Spot
 ): Promise<{ spot: Spot; highlighted: boolean }> {
-  if (!hasRemoteApi(session)) {
-    return toggleLocalSpotHighlight(spot);
-  }
   const res = await apiFetch(
     session,
-    `/v1/spots/${encodeURIComponent(spot.id)}/highlight`,
+    `/v1/spots/${encodeURIComponent(spotId)}/highlight`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ spot }),
+      body: JSON.stringify(fallbackSpot ? { spot: fallbackSpot } : {}),
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  return (await res.json()) as { spot: Spot; highlighted: boolean };
+  return safeResponseJson<{ spot: Spot; highlighted: boolean }>(res, CONSUMER_MESSAGES.saveFailed);
 }
-
-export async function uploadPhoto(
-  session: AuthSession,
-  file: File,
-  scope: MediaScope,
-  targetId: string
-): Promise<{ mediaId?: string; previewUrl: string }> {
-  const validation = validateImageFile(file);
-  if (!validation.valid || !validation.contentType) {
-    throw new Error(validation.error ?? CONSUMER_MESSAGES.invalidImageType);
-  }
-
-  if (!hasRemoteApi(session)) {
-    const previewUrl = await readImageFileAsPreview(file);
-    return { previewUrl };
-  }
-
-  const presignRes = await apiFetch(
-    session,
-    "/v1/media/presign",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scope,
-        targetId,
-        contentType: validation.contentType,
-        fileSizeBytes: file.size,
-        fileName: file.name,
-      }),
-    },
-    CONSUMER_MESSAGES.uploadFailed
-  );
-
-  const presigned = await safeResponseJson<PresignMediaResponse>(
-    presignRes,
-    CONSUMER_MESSAGES.uploadFailed
-  );
-  if (!presigned?.uploadUrl || !presigned?.mediaId) {
-    throw new Error(CONSUMER_MESSAGES.uploadFailed);
-  }
-  let putRes: Response;
-  try {
-    putRes = await fetch(presigned.uploadUrl, {
-      method: "PUT",
-      headers: { "Content-Type": validation.contentType },
-      body: file,
-    });
-  } catch {
-    throw new Error(CONSUMER_MESSAGES.uploadFailed);
-  }
-
-  if (!putRes.ok) {
-    throw new Error(CONSUMER_MESSAGES.uploadFailed);
-  }
-
-  return {
-    mediaId: presigned.mediaId,
-    previewUrl: presigned.previewUrl,
-  };
-}
-
-// ============================================================================
-// Regional Community Threads & Comments
-// ============================================================================
 
 export async function fetchRegionThreads(
   session: AuthSession,
   regionCode: string
 ): Promise<CommunityThread[]> {
-  if (!hasRemoteApi(session)) {
-    return listLocalRegionThreads(regionCode);
-  }
   const res = await apiFetch(
     session,
     `/v1/regions/${encodeURIComponent(regionCode)}/threads`,
     {},
     CONSUMER_MESSAGES.fetchFailed
   );
-  const data = (await res.json()) as { threads?: CommunityThread[] };
+  const data = await safeResponseJson<{ threads?: CommunityThread[] }>(res);
   return data.threads ?? [];
 }
 
@@ -788,14 +559,10 @@ export async function createThread(
     postType: CommunityPostType;
     spotId?: string;
     spotName?: string;
-    mediaIds?: string[];
-    photoUrls?: string[];
     tags?: string[];
+    mediaIds?: string[];
   }
 ): Promise<CommunityThread> {
-  if (!hasRemoteApi(session)) {
-    return createLocalThread(input);
-  }
   const res = await apiFetch(
     session,
     `/v1/regions/${encodeURIComponent(input.regionCode)}/threads`,
@@ -809,43 +576,35 @@ export async function createThread(
         postType: input.postType,
         spotId: input.spotId,
         spotName: input.spotName,
-        mediaIds: input.mediaIds ?? [],
         tags: input.tags ?? [],
+        mediaIds: input.mediaIds ?? [],
       }),
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  const data = (await res.json()) as { thread: CommunityThread };
+  const data = await safeResponseJson<{ thread: CommunityThread }>(res, CONSUMER_MESSAGES.saveFailed);
   return data.thread;
 }
 
 export async function fetchThreadComments(
   session: AuthSession,
   threadId: string
-): Promise<CommunityComment[]> {
-  if (!hasRemoteApi(session)) {
-    return listLocalThreadComments(threadId);
-  }
+): Promise<{ thread?: CommunityThread; comments: CommunityComment[] }> {
   const res = await apiFetch(
     session,
     `/v1/threads/${encodeURIComponent(threadId)}/comments`,
     {},
     CONSUMER_MESSAGES.fetchFailed
   );
-  const data = (await res.json()) as { comments?: CommunityComment[] };
-  return data.comments ?? [];
+  const data = await safeResponseJson<{ thread?: CommunityThread; comments?: CommunityComment[] }>(res);
+  return { thread: data.thread, comments: data.comments ?? [] };
 }
 
 export async function createComment(
   session: AuthSession,
   threadId: string,
-  regionCode: string,
   body: string
 ): Promise<{ comment: CommunityComment; thread?: CommunityThread }> {
-  if (!hasRemoteApi(session)) {
-    const comment = createLocalComment(threadId, regionCode, body);
-    return { comment };
-  }
   const res = await apiFetch(
     session,
     `/v1/threads/${encodeURIComponent(threadId)}/comments`,
@@ -856,7 +615,86 @@ export async function createComment(
     },
     CONSUMER_MESSAGES.saveFailed
   );
-  return (await res.json()) as { comment: CommunityComment; thread?: CommunityThread };
+  return safeResponseJson<{ comment: CommunityComment; thread?: CommunityThread }>(
+    res,
+    CONSUMER_MESSAGES.saveFailed
+  );
+}
+
+export async function submitContentReport(
+  session: AuthSession,
+  input: {
+    targetType: ReportTargetType;
+    targetId: string;
+    regionCode?: string;
+    reason: string;
+    details?: string;
+  }
+): Promise<ContentReport> {
+  const res = await apiFetch(
+    session,
+    "/v1/reports",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ report: ContentReport }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.report;
+}
+
+// ============================================================================
+// Photo Upload (Presigned Storage)
+// ============================================================================
+
+export async function uploadPhoto(
+  session: AuthSession,
+  file: File,
+  scope: MediaScope,
+  targetId: string
+): Promise<{ mediaId: string; previewUrl: string }> {
+  const validationError = validateImageFile(file);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  const presignRes = await apiFetch(
+    session,
+    "/v1/media/presign",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scope,
+        targetId,
+        contentType: file.type as AllowedImageMime,
+        fileSizeBytes: file.size,
+        fileName: file.name,
+      }),
+    },
+    CONSUMER_MESSAGES.uploadFailed
+  );
+  const presigned = await safeResponseJson<PresignMediaResponse>(
+    presignRes,
+    CONSUMER_MESSAGES.uploadFailed
+  );
+
+  let putRes: Response;
+  try {
+    putRes = await fetch(presigned.uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+  } catch {
+    throw new Error(CONSUMER_MESSAGES.uploadFailed);
+  }
+  if (!putRes.ok) {
+    throw new Error(CONSUMER_MESSAGES.uploadFailed);
+  }
+  return { mediaId: presigned.mediaId, previewUrl: presigned.previewUrl };
 }
 
 // ============================================================================
@@ -867,30 +705,6 @@ export async function searchPlaces(
   session: AuthSession,
   input: { query: string; regionCode?: string; category?: SpotCategory }
 ): Promise<PlaceSearchResponse> {
-  if (!hasRemoteApi(session)) {
-    const local = searchSeedsLocally(input);
-    const region = input.regionCode ? getRegionByCode(input.regionCode) : undefined;
-    const regionLabel = region ? ` in ${region.name}` : " across India";
-    return {
-      query: input.query,
-      regionCode: input.regionCode,
-      aiOverview:
-        local.spots.length > 0 || local.communityMentions.length > 0
-          ? `Found ${local.spots.length} curated spots and ${local.communityMentions.length} community notes matching "${input.query}"${regionLabel}.`
-          : `No curated spots matched "${input.query}"${regionLabel} yet. Try a city, landmark, or food category.`,
-      spots: local.spots.slice(0, 12),
-      communityMentions: local.communityMentions.slice(0, 8),
-      externalResults: [],
-      sourcesUsed: {
-        community: local.communityMentions.length > 0 || local.spots.length > 0,
-        locationPlaces: false,
-        webSearch: false,
-        aiSynthesis: false,
-      },
-      searchNotice: "Showing curated spots and community discussions.",
-    };
-  }
-
   const res = await apiFetch(
     session,
     "/v1/search/places",
@@ -901,46 +715,159 @@ export async function searchPlaces(
     },
     CONSUMER_MESSAGES.fetchFailed
   );
-  return (await res.json()) as PlaceSearchResponse;
+  return safeResponseJson<PlaceSearchResponse>(res);
 }
 
 export async function fetchUpcomingEvents(
   session: AuthSession,
-  input: { regionCode?: string; query?: string } = {}
+  input: { regionCode: string; query?: string }
 ): Promise<UpcomingEventsResponse> {
-  const targetRegionCode = input.regionCode ?? "IN-DL";
-  if (!hasRemoteApi(session)) {
-    const region = getRegionByCode(targetRegionCode) ?? INDIA_REGIONS[0];
-    const query = input.query?.trim() ?? "";
-    const local = searchSeedsLocally({ query, regionCode: region.code });
-    const events =
-      local.events.length > 0
-        ? local.events
-        : query
-          ? []
-          : SEEDED_UPCOMING_EVENTS.filter((e) => e.regionCode === region.code);
-    return {
-      regionCode: region.code,
-      regionName: region.name,
-      aiOverview:
-        events.length > 0
-          ? `Curated seasonal and cultural events for ${region.name} (${region.bestMonths}).`
-          : `No matching events found for ${region.name} right now.`,
-      events,
-      externalSearchConfigured: false,
-      notice: "Showing curated seasonal and cultural events.",
-    };
-  }
-
-  const params = new URLSearchParams();
-  if (input.regionCode) params.set("regionCode", input.regionCode);
+  const params = new URLSearchParams({ regionCode: input.regionCode });
   if (input.query?.trim()) params.set("query", input.query.trim());
-  const qs = params.toString();
   const res = await apiFetch(
     session,
-    `/v1/events${qs ? `?${qs}` : ""}`,
+    `/v1/events?${params.toString()}`,
     {},
     CONSUMER_MESSAGES.fetchFailed
   );
-  return (await res.json()) as UpcomingEventsResponse;
+  return safeResponseJson<UpcomingEventsResponse>(res);
+}
+
+// ============================================================================
+// Dashboard Hydration (Strictly Backend-Enforced, Role-Aware)
+// ============================================================================
+
+export async function loadDashboardData(session: AuthSession): Promise<{
+  profile: UserProfile;
+  proposals: InboxProposal[];
+  trips: Trip[];
+  circle: CircleConnection[];
+}> {
+  const [profile, proposals, circle] = await Promise.all([
+    fetchProfile(session),
+    fetchInbox(session),
+    fetchCircle(session),
+  ]);
+
+  const canManageTrips = profile.role !== "parent" || session.groups.includes("admin");
+  const trips = canManageTrips ? await fetchTrips(session) : [];
+  return { profile, proposals, trips, circle };
+}
+
+// ============================================================================
+// Admin Control Portal Endpoints (Strictly Admin-Role Guarded)
+// ============================================================================
+
+export async function fetchAdminOverview(session: AuthSession): Promise<AdminOverviewResponse> {
+  const res = await apiFetch(session, "/v1/admin/overview", {}, CONSUMER_MESSAGES.fetchFailed);
+  return safeResponseJson<AdminOverviewResponse>(res);
+}
+
+export async function fetchAdminUsers(
+  session: AuthSession,
+  filters: { role?: string; status?: string; q?: string } = {}
+): Promise<UserProfile[]> {
+  const params = new URLSearchParams();
+  if (filters.role && filters.role !== "all") params.set("role", filters.role);
+  if (filters.status && filters.status !== "all") params.set("status", filters.status);
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await apiFetch(session, `/v1/admin/users${qs}`, {}, CONSUMER_MESSAGES.fetchFailed);
+  const data = await safeResponseJson<{ users?: UserProfile[] }>(res);
+  return data.users ?? [];
+}
+
+export async function updateAdminUser(
+  session: AuthSession,
+  userSub: string,
+  input: { role?: UserRole; accountStatus?: AccountStatus; reason: string }
+): Promise<{ user: UserProfile; audit: AdminAuditEntry }> {
+  const res = await apiFetch(
+    session,
+    `/v1/admin/users/${encodeURIComponent(userSub)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
+}
+
+export async function fetchAdminModeration(session: AuthSession): Promise<{
+  reports: ContentReport[];
+  spots: Spot[];
+  threads: CommunityThread[];
+}> {
+  const res = await apiFetch(session, "/v1/admin/moderation", {}, CONSUMER_MESSAGES.fetchFailed);
+  return safeResponseJson(res);
+}
+
+export async function resolveAdminReport(
+  session: AuthSession,
+  reportId: string,
+  input: { action: AdminModerationAction; reason: string }
+): Promise<{ report: ContentReport; audit: AdminAuditEntry }> {
+  const res = await apiFetch(
+    session,
+    `/v1/admin/moderation/reports/${encodeURIComponent(reportId)}/resolve`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
+}
+
+export async function moderateAdminContent(
+  session: AuthSession,
+  targetType: "spot" | "thread",
+  targetId: string,
+  input: { action: AdminModerationAction; reason: string }
+): Promise<{ audit: AdminAuditEntry }> {
+  const res = await apiFetch(
+    session,
+    `/v1/admin/content/${encodeURIComponent(targetType)}/${encodeURIComponent(targetId)}/moderate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
+}
+
+export async function createAdminCuratedSpot(
+  session: AuthSession,
+  input: AdminCurateSpotRequest
+): Promise<{ spot: Spot; audit: AdminAuditEntry }> {
+  const res = await apiFetch(
+    session,
+    "/v1/admin/spots",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  return safeResponseJson(res, CONSUMER_MESSAGES.saveFailed);
+}
+
+export async function fetchAdminAudit(
+  session: AuthSession,
+  limit = 100
+): Promise<AdminAuditEntry[]> {
+  const res = await apiFetch(
+    session,
+    `/v1/admin/audit?limit=${limit}`,
+    {},
+    CONSUMER_MESSAGES.fetchFailed
+  );
+  const data = await safeResponseJson<{ audits?: AdminAuditEntry[] }>(res);
+  return data.audits ?? [];
 }

@@ -30,6 +30,7 @@ function stripAllowedProtocolConstants(source: string): string {
     .replace(/NEXT_PUBLIC_COGNITO_CLIENT_ID/g, "")
     .replace(/NEXT_PUBLIC_AWS_REGION/g, "")
     .replace(/signInCognito|signUpCognito|confirmSignUpCognito|CognitoSession/g, "")
+    .replace(/"cognito:(?:username|groups)"/g, "")
     .replace(/analysis\.modelSource === "bedrock"/g, "")
     .replace(/spot\.source === "amazon-location"/g, "")
     .replace(/requestTranscribePresignedUrl|@\/lib\/transcribe/g, "");

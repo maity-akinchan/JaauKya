@@ -4,49 +4,149 @@ import { CONSUMER_MESSAGES, sanitizeConsumerMessage } from "./errors";
 export interface AuthSession {
   idToken: string;
   accessToken: string;
+  refreshToken?: string;
+  sub: string;
   email: string;
   name: string;
-  role?: UserRole;
-  mode: "account" | "guest";
+  groups: string[];
+  role: UserRole;
+  expiresAt: number; // unix epoch seconds (0 when non-JWT test token)
 }
 
-// Backward-compatible type alias for existing imports
 export type CognitoSession = AuthSession;
 
-const STORAGE_KEY = "jaaukya_parent_session_v1";
+const STORAGE_KEY = "jaaukya_session_v2";
+const LEGACY_STORAGE_KEY = "jaaukya_parent_session_v1";
 
-export function isGuestSession(session: AuthSession | null | undefined): boolean {
-  if (!session) return true;
-  return session.mode === "guest";
+interface DecodedJwtPayload {
+  sub?: string;
+  email?: string;
+  name?: string;
+  "cognito:username"?: string;
+  "cognito:groups"?: string[] | string;
+  exp?: number;
 }
 
-export function isAuthConfigured(): boolean {
+export function decodeJwtPayload(token: string): DecodedJwtPayload | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const json =
+      typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+    return JSON.parse(json) as DecodedJwtPayload;
+  } catch {
+    return null;
+  }
+}
+
+function parseGroups(raw: string[] | string | undefined): string[] {
+  if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+  if (typeof raw === "string") {
+    return raw
+      .replace(/^\[|\]$/g, "")
+      .split(/[,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function deriveRoleFromGroups(groups: string[], fallback?: UserRole): UserRole {
+  if (groups.includes("admin")) return "admin";
+  if (groups.includes("parent") && !groups.includes("traveler")) return "parent";
+  if (groups.includes("traveler")) return "traveler";
+  return fallback ?? "traveler";
+}
+
+export function isTokenExpired(expiresAt: number, skewSeconds = 30): boolean {
+  if (!expiresAt || expiresAt <= 0) return false;
+  return Date.now() / 1000 >= expiresAt - skewSeconds;
+}
+
+export function isAdminSession(session: AuthSession | null | undefined): boolean {
+  if (!session) return false;
+  return session.groups.includes("admin");
+}
+
+export function isBackendConfigured(): boolean {
   return Boolean(
-    process.env.NEXT_PUBLIC_API_BASE_URL &&
-      process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID &&
-      process.env.NEXT_PUBLIC_AWS_REGION
+    process.env.NEXT_PUBLIC_API_BASE_URL?.trim() &&
+      process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID?.trim() &&
+      process.env.NEXT_PUBLIC_AWS_REGION?.trim()
   );
+}
+
+export const isAuthConfigured = isBackendConfigured;
+
+export function buildSessionFromTokens(input: {
+  idToken: string;
+  accessToken: string;
+  refreshToken?: string;
+  emailFallback?: string;
+  nameFallback?: string;
+  roleFallback?: UserRole;
+}): AuthSession {
+  const claims = decodeJwtPayload(input.idToken);
+  const groups = parseGroups(claims?.["cognito:groups"]);
+  const email = (claims?.email ?? input.emailFallback ?? "").trim().toLowerCase();
+  const name =
+    claims?.name?.trim() ||
+    claims?.["cognito:username"]?.trim() ||
+    input.nameFallback?.trim() ||
+    email.split("@")[0] ||
+    "Member";
+
+  return {
+    idToken: input.idToken,
+    accessToken: input.accessToken,
+    refreshToken: input.refreshToken,
+    sub: claims?.sub ?? email,
+    email,
+    name,
+    groups,
+    role: deriveRoleFromGroups(groups, input.roleFallback),
+    expiresAt: typeof claims?.exp === "number" ? claims.exp : 0,
+  };
 }
 
 export function loadSession(): AuthSession | null {
   if (typeof window === "undefined") return null;
+  window.localStorage.removeItem(LEGACY_STORAGE_KEY);
   const raw = window.localStorage.getItem(STORAGE_KEY);
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<Record<keyof AuthSession, unknown>>;
-    if (!parsed || typeof parsed !== "object") return null;
-    const rawMode = String(parsed.mode ?? "");
-    const normalizedMode: "account" | "guest" =
-      rawMode === "guest" || rawMode === "demo" ? "guest" : "account";
+    const parsed = JSON.parse(raw) as Partial<AuthSession>;
+    if (!parsed || typeof parsed !== "object" || !parsed.idToken?.trim()) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    const expiresAt = typeof parsed.expiresAt === "number" ? parsed.expiresAt : 0;
+    if (isTokenExpired(expiresAt)) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    const groups = Array.isArray(parsed.groups) ? parsed.groups.map(String) : [];
+    const role: UserRole =
+      parsed.role === "admin" || parsed.role === "parent" || parsed.role === "traveler"
+        ? parsed.role
+        : deriveRoleFromGroups(groups);
     return {
-      idToken: String(parsed.idToken ?? ""),
+      idToken: String(parsed.idToken),
       accessToken: String(parsed.accessToken ?? ""),
+      refreshToken: parsed.refreshToken ? String(parsed.refreshToken) : undefined,
+      sub: String(parsed.sub ?? ""),
       email: String(parsed.email ?? ""),
-      name: String(parsed.name ?? "Traveler"),
-      role: parsed.role === "parent" || parsed.role === "traveler" ? parsed.role : undefined,
-      mode: normalizedMode,
+      name: String(parsed.name ?? "Member"),
+      groups,
+      role: groups.includes("admin") ? "admin" : role === "admin" ? "traveler" : role,
+      expiresAt,
     };
   } catch {
+    window.localStorage.removeItem(STORAGE_KEY);
     return null;
   }
 }
@@ -60,26 +160,14 @@ export function saveSession(session: AuthSession): void {
 export function clearSession(): void {
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
   }
 }
 
-export function signInDemo(name = "Guest", role: UserRole = "traveler"): AuthSession {
-  const session: AuthSession = {
-    idToken: "guest-token",
-    accessToken: "guest-token",
-    email: "guest@jaaukya.local",
-    name: name.trim() || "Guest",
-    role,
-    mode: "guest",
-  };
-  saveSession(session);
-  return session;
-}
-
 function getIdpConfig(): { endpoint: string; clientId: string } {
-  const region = process.env.NEXT_PUBLIC_AWS_REGION ?? "ap-south-1";
-  const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-  if (!clientId) {
+  const region = process.env.NEXT_PUBLIC_AWS_REGION?.trim();
+  const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID?.trim();
+  if (!clientId || !region || !process.env.NEXT_PUBLIC_API_BASE_URL?.trim()) {
     throw new Error(CONSUMER_MESSAGES.authUnavailable);
   }
   return {
@@ -105,6 +193,9 @@ function mapAuthError(payload: Record<string, unknown>, fallback: string): strin
   if (rawType.includes("UserNotConfirmedException")) {
     return "Please verify your email with the confirmation code first.";
   }
+  if (rawType.includes("NotAuthorizedException") && /disabled/i.test(rawMsg)) {
+    return CONSUMER_MESSAGES.accountSuspended;
+  }
   if (rawType.includes("NotAuthorizedException") || rawType.includes("UserNotFoundException")) {
     return CONSUMER_MESSAGES.signInFailed;
   }
@@ -112,7 +203,7 @@ function mapAuthError(payload: Record<string, unknown>, fallback: string): strin
     return "An account with this email already exists. Try signing in instead.";
   }
   if (rawType.includes("InvalidPasswordException")) {
-    return "Please choose a password with at least 8 characters, including letters and numbers.";
+    return "Please choose a password with at least 8 characters, including upper/lowercase letters and numbers.";
   }
   if (rawType.includes("CodeMismatchException") || rawType.includes("ExpiredCodeException")) {
     return CONSUMER_MESSAGES.confirmFailed;
@@ -129,7 +220,7 @@ function mapAuthError(payload: Record<string, unknown>, fallback: string): strin
  */
 export async function signInCognito(email: string, password: string): Promise<AuthSession> {
   const { endpoint, clientId } = getIdpConfig();
-  const trimmedEmail = email.trim();
+  const trimmedEmail = email.trim().toLowerCase();
 
   let res: Response;
   try {
@@ -154,22 +245,65 @@ export async function signInCognito(email: string, password: string): Promise<Au
 
   const payload = await safeParseJson(res);
   const authResult = payload.AuthenticationResult as
-    | { IdToken?: string; AccessToken?: string }
+    | { IdToken?: string; AccessToken?: string; RefreshToken?: string }
     | undefined;
 
   if (!res.ok || !authResult?.IdToken) {
     throw new Error(mapAuthError(payload, CONSUMER_MESSAGES.signInFailed));
   }
 
-  const session: AuthSession = {
+  const session = buildSessionFromTokens({
     idToken: String(authResult.IdToken),
     accessToken: String(authResult.AccessToken ?? ""),
-    email: trimmedEmail,
-    name: trimmedEmail.split("@")[0] || "Traveler",
-    mode: "account",
-  };
+    refreshToken: authResult.RefreshToken ? String(authResult.RefreshToken) : undefined,
+    emailFallback: trimmedEmail,
+  });
   saveSession(session);
   return session;
+}
+
+/**
+ * Refreshes an active session using its refresh token.
+ */
+export async function refreshAuthSession(current: AuthSession): Promise<AuthSession | null> {
+  if (!current.refreshToken) return null;
+  const { endpoint, clientId } = getIdpConfig();
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-amz-json-1.1",
+        "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
+      },
+      body: JSON.stringify({
+        AuthFlow: "REFRESH_TOKEN_AUTH",
+        ClientId: clientId,
+        AuthParameters: {
+          REFRESH_TOKEN: current.refreshToken,
+        },
+      }),
+    });
+    const payload = await safeParseJson(res);
+    const authResult = payload.AuthenticationResult as
+      | { IdToken?: string; AccessToken?: string }
+      | undefined;
+    if (!res.ok || !authResult?.IdToken) {
+      clearSession();
+      return null;
+    }
+    const next = buildSessionFromTokens({
+      idToken: String(authResult.IdToken),
+      accessToken: String(authResult.AccessToken ?? current.accessToken),
+      refreshToken: current.refreshToken,
+      emailFallback: current.email,
+      nameFallback: current.name,
+      roleFallback: current.role,
+    });
+    saveSession(next);
+    return next;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -181,8 +315,8 @@ export async function signUpCognito(input: {
   name: string;
 }): Promise<{ userConfirmed: boolean; deliveryHint?: string }> {
   const { endpoint, clientId } = getIdpConfig();
-  const trimmedEmail = input.email.trim();
-  const trimmedName = input.name.trim() || trimmedEmail.split("@")[0] || "Traveler";
+  const trimmedEmail = input.email.trim().toLowerCase();
+  const trimmedName = input.name.trim() || trimmedEmail.split("@")[0] || "Member";
 
   let res: Response;
   try {
@@ -219,10 +353,12 @@ export async function signUpCognito(input: {
 }
 
 /**
- * Verifies a newly registered account using the email confirmation code.
+ * Confirms a newly created account with the emailed verification code.
  */
 export async function confirmSignUpCognito(email: string, code: string): Promise<void> {
   const { endpoint, clientId } = getIdpConfig();
+  const trimmedEmail = email.trim().toLowerCase();
+
   let res: Response;
   try {
     res = await fetch(endpoint, {
@@ -233,7 +369,7 @@ export async function confirmSignUpCognito(email: string, code: string): Promise
       },
       body: JSON.stringify({
         ClientId: clientId,
-        Username: email.trim(),
+        Username: trimmedEmail,
         ConfirmationCode: code.trim(),
       }),
     });
@@ -248,7 +384,7 @@ export async function confirmSignUpCognito(email: string, code: string): Promise
 }
 
 /**
- * Resends the email verification code for an unconfirmed account.
+ * Resends the email verification code.
  */
 export async function resendConfirmationCode(email: string): Promise<void> {
   const { endpoint, clientId } = getIdpConfig();
@@ -262,15 +398,15 @@ export async function resendConfirmationCode(email: string): Promise<void> {
       },
       body: JSON.stringify({
         ClientId: clientId,
-        Username: email.trim(),
+        Username: email.trim().toLowerCase(),
       }),
     });
   } catch {
-    throw new Error("Unable to resend the code right now. Please try again.");
+    throw new Error(CONSUMER_MESSAGES.confirmFailed);
   }
 
   const payload = await safeParseJson(res);
   if (!res.ok) {
-    throw new Error(mapAuthError(payload, "Unable to resend the code right now. Please try again."));
+    throw new Error(mapAuthError(payload, CONSUMER_MESSAGES.confirmFailed));
   }
 }
