@@ -415,10 +415,28 @@ export function createAdminHandler(
         throw new HttpError(400, "INVALID_TARGET_TYPE", `Unsupported target type: ${targetTypeParam}`);
       }
 
-      // POST /v1/admin/spots — Official curated spot creation
-      if (method === "POST" && path === "/v1/admin/spots") {
+      const editing = method === "PUT" && path.startsWith("/v1/admin/spots/");
+      if (editing || (method === "POST" && path === "/v1/admin/spots")) {
         const body = parseJsonBody(event, AdminCurateSpotRequestSchema);
         const region = assertValidRegionCode(body.regionCode);
+        const id = event.pathParameters?.spotId;
+        const stored = editing && id
+          ? (await repo.listRegionSpots(region.code)).find(s => s.id === id) ?? null : null;
+        const current = stored ?? (editing ? SEEDED_SPOTS.find(s => s.id === id) : undefined);
+        if (editing && (!current || current.source !== "curated" || current.regionCode !== region.code)) {
+          throw new HttpError(404, "SPOT_NOT_FOUND", "Choose a catalogue place in this region.");
+        }
+        if (editing && body.expectedRevision !== (current?.catalogRevision ?? 0)) {
+          throw new HttpError(409, "REVISION_CONFLICT", "Place changed. Reload before editing.");
+        }
+        const mediaIds = [...new Set(body.mediaIds ?? current?.mediaIds ?? [])];
+        for (const mediaId of mediaIds) {
+          const record = await repo.getMediaRecord(mediaId);
+          if (!record || record.scope !== "spot" || (!current?.mediaIds.includes(mediaId) &&
+              (record.ownerSub !== auth.sub || record.targetId !== "catalog-" + region.code))) {
+            throw new HttpError(403, "ARTWORK_REQUIRED", "Only catalogue artwork for this region can be attached.");
+          }
+        }
         const decision = await moderation.moderateContent({
           text: [body.name, body.city, body.address, body.summary, body.tags.join(" ")].join("\n"),
           context: "spot",
@@ -426,7 +444,8 @@ export function createAdminHandler(
         assertModerationApproved(decision);
 
         const spot: Spot = {
-          id: `spot-curated-${crypto.randomUUID().slice(0, 8)}`,
+          id: current?.id ?? "spot-curated-" + crypto.randomUUID(),
+          catalogRevision: (current?.catalogRevision ?? 0) + 1,
           regionCode: region.code,
           name: body.name,
           category: body.category,
@@ -434,31 +453,31 @@ export function createAdminHandler(
           address: body.address,
           summary: body.summary,
           source: "curated",
-          coordinates: body.coordinates ?? region.centroid,
-          averageRating: 0,
-          ratingCount: 0,
-          ratingSum: 0,
-          highlightCount: 0,
+          coordinates: body.coordinates,
+          averageRating: current?.averageRating ?? 0,
+          ratingCount: current?.ratingCount ?? 0,
+          ratingSum: current?.ratingSum ?? 0,
+          highlightCount: current?.highlightCount ?? 0,
           highlightedByUser: false,
           tags: body.tags,
-          mediaIds: [],
+          mediaIds,
           photoUrls: [],
-          authorSub: auth.sub,
-          authorName: auth.name,
+          authorSub: current?.authorSub ?? auth.sub,
+          authorName: current?.authorName ?? auth.name,
           isCuratedStarter: true,
-          moderationStatus: "active",
-          createdAt: new Date().toISOString(),
+          moderationStatus: body.published === false ? "hidden" : body.published === true ? "active" : current?.moderationStatus ?? "active",
+          createdAt: current?.createdAt ?? new Date().toISOString(),
         };
-        const saved = await repo.putSpot(spot);
+        const saved = await repo.saveCatalogSpot(spot, stored);
         const audit = await recordAudit(
           repo,
           auth,
-          "CURATED_SPOT_CREATED",
+          editing ? "CURATED_SPOT_UPDATED" : "CURATED_SPOT_CREATED",
           "spot",
           saved.id,
-          `Published curated spot in ${region.name}`
+          `${saved.moderationStatus === "active" ? "Published" : "Unpublished"} ${saved.name} in ${region.name}`
         );
-        return jsonResponse(201, { spot: saved, audit });
+        return jsonResponse(editing ? 200 : 201, { spot: saved, audit });
       }
 
       // GET /v1/admin/audit

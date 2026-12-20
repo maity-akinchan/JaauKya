@@ -99,7 +99,7 @@ export function createSearchHandler(
           : `${body.query} India travel`;
 
         const [storedSpots, storedThreads, locationSpots, webRes] = await Promise.all([
-          region ? repo.listRegionSpots(region.code, body.category) : Promise.resolve([]),
+          region ? repo.listRegionSpots(region.code) : repo.listCatalogEntries?.() ?? Promise.resolve([]),
           region ? repo.listRegionThreads(region.code) : Promise.resolve([]),
           locationPlaces.searchPlaces({
             query: body.query,
@@ -115,6 +115,8 @@ export function createSearchHandler(
           spotMap.set(s.id, s);
         }
         for (const s of storedSpots) {
+          spotMap.delete(s.id);
+          if (body.category && s.category !== body.category) continue;
           if (matchesQueryTokens(`${s.name} ${s.city} ${s.summary} ${s.tags.join(" ")}`, body.query)) {
             spotMap.set(s.id, s);
           }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
+import { SEEDED_SPOTS, createSampleManaliTrip, projectFamilyVersion } from "@jaaukya/shared";
 import { expect, it } from "vitest";
 import { DynamoTripRepository } from "../lib/dynamo.js";
 
@@ -27,6 +27,12 @@ it.skipIf(!port)("persists family versions and concurrent replies atomically", a
   }));
   try {
     const repo = new DynamoTripRepository(TableName, client);
+    const place = {...SEEDED_SPOTS[0],catalogRevision:1,mediaIds:["first"]};
+    await repo.saveCatalogSpot(place,null);
+    const [existing] = await repo.listRegionSpots(place.regionCode);
+    await repo.saveCatalogSpot({...existing,catalogRevision:2,mediaIds:["replacement"]},existing);
+    await expect(repo.saveCatalogSpot(place,existing)).rejects.toMatchObject({statusCode:409});
+    expect((await repo.listCatalogEntries())[0].mediaIds).toEqual(["replacement"]);
     const sample = createSampleManaliTrip();
     const tripId = sample.id;
     const owner = { tripId, userSub: "owner", role: "OWNER" as const };

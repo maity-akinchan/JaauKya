@@ -93,6 +93,7 @@ const approveModeration: ModerationPort = {
 };
 
 const mockMediaStorage: MediaStoragePort = {
+  isConfigured: () => true,
   async presignPut({ objectKey }) {
     return `https://uploads.example.com/${objectKey}`;
   },
@@ -265,6 +266,35 @@ describe("RBAC, Security Integrity, Media Isolation & Admin Control Portal", () 
     );
     expect(auditRes.statusCode).toBe(200);
     expect(auditRes.body.audits).toHaveLength(2);
+  });
+
+  it("limits destination edits to administrators and publishes only approved catalogue images", async () => {
+    const repo = new InMemoryJaauKyaRepository();
+    const admin = createAdminHandler(repo,new MockAdminCognito(),approveModeration);
+    const spots = createSpotsHandler(repo,approveModeration,{searchPlaces:async()=>[]},mockMediaStorage);
+    const regionCode = "IN-HP";
+    const form = {name:"Lake walk",city:"Mandi",category:"nature",regionCode,summary:"A lakeside walk.",tags:["lakes"]};
+    const write = async (body:object,spotId?:string,sub="admin") => parseRes(await admin(makeEvent({
+      method:spotId?"PUT":"POST",path:"/v1/admin/spots"+(spotId?"/"+spotId:""),sub,groups:[sub],
+      pathParameters:spotId?{spotId}:undefined,body:{...form,...body},
+    })));
+    const read = async () => parseRes(await spots(makeEvent({method:"GET",path:"/v1/regions/IN-HP/spots",
+      sub:"traveller",groups:["traveler"],pathParameters:{regionCode}}))).body.spots;
+    for (const [mediaId,ownerSub,scope] of [["cover","admin","spot"],["other","traveller","spot"],["secret","admin","trip"]] as const) {
+      await repo.putMediaRecord({mediaId,ownerSub,scope,objectKey:mediaId+".webp",targetId:"catalog-IN-HP",
+        contentType:"image/webp",fileSizeBytes:1000,createdAt:new Date().toISOString()});
+    }
+    for (const id of ["other","secret","unknown"]) expect((await write({mediaIds:[id]})).statusCode).toBe(403);
+    const result = await write({published:false,mediaIds:["cover"]});
+    expect(result.statusCode).toBe(201);
+    const id = result.body.spot.id;
+    expect((await read()).some((s:{id:string})=>s.id===id)).toBe(false);
+    expect((await write({expectedRevision:1},id,"traveler")).statusCode).toBe(403);
+    expect((await write({expectedRevision:1,published:true,mediaIds:["cover"]},id)).statusCode).toBe(200);
+    expect((await read()).find((s:{id:string})=>s.id===id).photoUrls).toEqual(["https://cdn.example.com/cover.webp"]);
+    expect((await write({expectedRevision:1},id)).statusCode).toBe(409);
+    expect((await write({expectedRevision:2,published:false,mediaIds:[]},id)).body.spot.mediaIds).toEqual([]);
+    expect((await read()).some((s:{id:string})=>s.id===id)).toBe(false);
   });
 
   it("runs full report -> admin moderation -> hide/restore lifecycle and curates official spots", async () => {

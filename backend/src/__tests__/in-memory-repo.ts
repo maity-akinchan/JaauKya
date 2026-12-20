@@ -194,6 +194,17 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return this.spots.get(spotId) ?? null;
   }
 
+  async listCatalogEntries() {
+    return [...this.spots.values()].filter(s=>s.source==="curated");
+  }
+
+  async saveCatalogSpot(spot: Spot, previous: Spot | null) {
+    if ((this.spots.get(spot.id)?.catalogRevision ?? 0) !== (previous?.catalogRevision ?? 0)) {
+      throw new HttpError(409,"REVISION_CONFLICT","Reload this place.");
+    }
+    return this.putSpot(spot);
+  }
+
   async putSpot(spot: Spot): Promise<Spot> {
     const clone = structuredClone(spot);
     this.spots.set(clone.id, clone);

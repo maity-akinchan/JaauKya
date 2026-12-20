@@ -49,6 +49,7 @@ fun RegionDetailScreen(
     var selectedSpotCategory by rememberSaveable(region.code) { mutableStateOf("all") }
 
     var localSpots by remember(region.code) { mutableStateOf(profileStore.loadLocalSpots()) }
+    var catalogueLoaded by remember(region.code) { mutableStateOf(false) }
     var remoteSpots by remember(region.code) { mutableStateOf<List<Spot>>(emptyList()) }
     var userRatings by remember(region.code) { mutableStateOf(profileStore.loadUserRatings()) }
     var userHighlights by remember(region.code) { mutableStateOf(profileStore.loadUserHighlights()) }
@@ -74,9 +75,9 @@ fun RegionDetailScreen(
         SeedRepository.templatesForRegion(context, region.code)
     }
 
-    val allSpots = remember(region.code, localSpots, remoteSpots, userRatings, userHighlights) {
+    val allSpots = remember(region.code, localSpots, remoteSpots, catalogueLoaded, userRatings, userHighlights) {
         val base = SeedRepository.spotsForRegion(context, region.code, localSpots, userRatings, userHighlights)
-        (remoteSpots + base).distinctBy { it.id }
+        if (catalogueLoaded) remoteSpots else (remoteSpots + base).distinctBy { it.id }
     }
     val visibleSpots = remember(allSpots, selectedSpotCategory) {
         if (selectedSpotCategory == "all") allSpots
@@ -94,7 +95,7 @@ fun RegionDetailScreen(
 
     LaunchedEffect(region.code, isSignedIn) {
         if (isSignedIn && aws.isConfigured) {
-            aws.fetchRegionSpots(region.code, discover = false).onSuccess { remoteSpots = it }
+            aws.fetchRegionSpots(region.code, discover = false).onSuccess { remoteSpots = it; catalogueLoaded = true }
             aws.fetchRegionThreads(region.code).onSuccess { remoteThreads = it }
             aws.fetchUpcomingEvents(region.code).onSuccess { eventsResponse = it }
         }
@@ -265,6 +266,7 @@ fun RegionDetailScreen(
                                         aws.fetchRegionSpots(region.code, discover = true)
                                             .onSuccess {
                                                 remoteSpots = it
+                                                catalogueLoaded = true
                                                 statusNotice = "Updated with nearby places in ${region.name}."
                                             }
                                             .onFailure {
@@ -488,7 +490,7 @@ private fun SpotCard(
                 contentDescription = spot.name,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
+                    .aspectRatio(1.8f)
                     .clip(RoundedCornerShape(18.dp)),
             )
             Spacer(Modifier.height(10.dp))

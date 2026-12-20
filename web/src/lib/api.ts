@@ -882,13 +882,14 @@ export async function moderateAdminContent(
 
 export async function createAdminCuratedSpot(
   session: AuthSession,
-  input: AdminCurateSpotRequest
+  input: AdminCurateSpotRequest,
+  spotId?: string
 ): Promise<{ spot: Spot; audit: AdminAuditEntry }> {
   const res = await apiFetch(
     session,
-    "/v1/admin/spots",
+    spotId ? "/v1/admin/spots/" + encodeURIComponent(spotId) : "/v1/admin/spots",
     {
-      method: "POST",
+      method: spotId ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     },

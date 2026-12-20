@@ -110,7 +110,7 @@ export function createSpotsHandler(
         const discoverQuery = event.queryStringParameters?.q?.trim() || region.capital;
 
         const [storedSpots, discoveredSpots] = await Promise.all([
-          repo.listRegionSpots(region.code, category),
+          repo.listRegionSpots(region.code),
           discover
             ? locationPlaces.searchPlaces({
                 query: discoverQuery,
@@ -139,7 +139,7 @@ export function createSpotsHandler(
         }
 
         const merged = [...byId.values()].filter(
-          (s) => auth.isAdmin || (s.moderationStatus ?? "active") === "active"
+          (s) => (!category || s.category === category) && (auth.isAdmin || (s.moderationStatus ?? "active") === "active")
         );
         const highlightedSet = await repo.listUserHighlightedSpotIds(
           auth.sub,

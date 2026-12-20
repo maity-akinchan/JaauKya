@@ -700,7 +700,11 @@ function RegionDetailPageContent({
         ) : (
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {spots.map((spot) => (
-              <article key={spot.id} className="rounded-2xl bg-[#FAF8F5] p-4">
+              <article key={spot.id} className="min-w-0 rounded-2xl bg-[#FAF8F5] p-4">
+                {spot.source === "curated" && spot.photoUrls[0] && (
+                  <img src={spot.photoUrls[0]} alt={spot.name} loading="lazy"
+                    className="mb-4 aspect-[16/9] w-full rounded-xl object-cover" />
+                )}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold uppercase text-[#EE7A44]">
@@ -740,9 +744,9 @@ function RegionDetailPageContent({
                 </p>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#6B7280]">{spot.summary}</p>
 
-                {spot.photoUrls.length > 0 && (
+                {spot.photoUrls.length > (spot.source === "curated" ? 1 : 0) && (
                   <div className="mt-3 flex gap-2 overflow-x-auto">
-                    {spot.photoUrls.map((url, idx) => (
+                    {spot.photoUrls.slice(spot.source === "curated" ? 1 : 0).map((url, idx) => (
                       <img
                         key={`${spot.id}-photo-${idx}`}
                         src={url}

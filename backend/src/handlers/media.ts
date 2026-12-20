@@ -42,6 +42,9 @@ export function createMediaHandler(
       // POST /v1/media/presign
       if (method === "POST" && path === "/v1/media/presign") {
         const body = parseJsonBody(event, PresignInputPrecheckSchema);
+        if (body.targetId.startsWith("catalog-") && (!auth.isAdmin || body.scope !== "spot")) {
+          throw new HttpError(403, "ADMIN_REQUIRED", "Only administrators can upload catalogue artwork.");
+        }
         if (body.scope === "trip" && !(await repo.getMemberGrant?.(body.targetId, auth.sub))) {
           throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Trip access required.");
         }
@@ -76,6 +79,9 @@ export function createMediaHandler(
           );
         }
 
+        if (record.targetId.startsWith("catalog-") && !auth.isAdmin) {
+          throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Use the published place to view its artwork.");
+        }
         // Enforce strict per-scope object authorization (prevents private trip/profile media IDOR)
         const isOwnerOrAdmin = record.ownerSub === auth.sub || auth.isAdmin;
         if (!isOwnerOrAdmin || record.scope === "trip") {

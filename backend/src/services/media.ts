@@ -179,7 +179,7 @@ export async function validateMediaIds(
         "One or more selected photos are unavailable. Please upload them again."
       );
     }
-    if (rec.ownerSub !== ownerSub) {
+    if (rec.ownerSub !== ownerSub || rec.targetId.startsWith("catalog-")) {
       throw new HttpError(
         403,
         "MEDIA_OWNERSHIP_MISMATCH",
