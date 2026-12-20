@@ -44,7 +44,8 @@ fun TripShelf(
     onCreateTrip: () -> Unit,
     onOpenProfile: () -> Unit,
     onExploreRegions: () -> Unit = {},
-    onOpenChats: (() -> Unit)? = null,
+    isParentMode: Boolean = false,
+    onSwitchMode: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -111,8 +112,11 @@ fun TripShelf(
                     )
                 }
             }
-            if (onOpenChats != null) {
-                CircleIconButton(Icons.Rounded.Forum, "Chats and trip invites", onOpenChats)
+            if (onSwitchMode != null) {
+                ModeToggleSwitch(
+                    isGuardianMode = isParentMode,
+                    onToggle = { onSwitchMode(if (isParentMode) "traveler" else "parent") },
+                )
             }
             CircleIconButton(
                 icon = Icons.Rounded.Public,

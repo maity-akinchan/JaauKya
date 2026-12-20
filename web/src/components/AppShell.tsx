@@ -16,7 +16,7 @@ interface AppShellProps {
 export function AppShell({ session, profile, onSignOut, children }: AppShellProps) {
   const pathname = usePathname();
   const isAdmin = isAdminSession(session);
-  const roleLabel = isAdmin ? "Admin" : profile.role === "parent" ? "Parent" : "Traveler";
+  const roleLabel = isAdmin ? "Admin" : profile.role === "parent" ? "Guardian" : "Traveller";
   const locationLabel = profile.homeCity?.trim() || "Explore India";
 
   const navItems = [

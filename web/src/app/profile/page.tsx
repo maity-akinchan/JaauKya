@@ -12,7 +12,7 @@ import {
   type SelfAssignableRole,
   type UserProfile,
 } from "@jaaukya/shared";
-import { CheckCircle2, Images, LogOut, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Images, LogOut, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
@@ -103,7 +103,7 @@ function ProfilePageContent({
       });
       setProfile(updated);
       await refreshProfile();
-      setProfileNotice("Your profile and role preferences have been saved.");
+      setProfileNotice("Your profile preferences have been saved.");
     } catch (err) {
       setProfileError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
     } finally {
@@ -184,48 +184,14 @@ function ProfilePageContent({
       </section>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        {/* Profile & Role Switcher */}
+        {/* Profile details (mode switching lives on the Home screen) */}
         <section className="rounded-[28px] bg-white p-5 shadow-xs sm:p-6">
-          <h2 className="text-lg font-extrabold text-[#141923]">Personal Details & Role</h2>
+          <h2 className="text-lg font-extrabold text-[#141923]">Personal Details</h2>
           <p className="mt-1 text-xs text-[#6B7280]">
-            Both Travelers and Parents can explore all 36 regions, add/rate spots, share photos, and join community threads.
+            Update your name, home city, and preferred language. Switch between Traveller and Guardian Mode from the home screen.
           </p>
 
           <form onSubmit={handleSaveProfile} className="mt-4 space-y-4">
-            <fieldset>
-              <legend className="text-xs font-bold text-[#6B7280]">Active role</legend>
-              <div className="mt-2 grid grid-cols-2 gap-2.5">
-                {SELF_ASSIGNABLE_ROLES.map((r) => {
-                  const selected = role === r;
-                  return (
-                    <label
-                      key={r}
-                      className={`cursor-pointer rounded-2xl border-2 p-3 transition ${
-                        selected
-                          ? "border-[#EE7A44] bg-[#FFF4EA]"
-                          : "border-[#F1F3F5] bg-[#FAF8F5]"
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="profile-role"
-                        value={r}
-                        checked={selected}
-                        onChange={() => setRole(r)}
-                        className="sr-only"
-                      />
-                      <span className="flex items-center justify-between text-sm font-extrabold capitalize">
-                        {r}
-                        {selected && <CheckCircle2 className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-[#6B7280]">
-                        {r === "parent" ? "Review family proposals" : "Create & customize plans"}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
 
             <div>
               <label htmlFor="prof-name" className="block text-xs font-bold text-[#6B7280]">

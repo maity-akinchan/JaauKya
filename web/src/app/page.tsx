@@ -24,12 +24,14 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
+import { ModeSwitchOverlay, ModeToggleSwitch } from "@/components/ModeSwitchOverlay";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
-import type { AuthSession } from "@/lib/auth";
+import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
   createCustomTrip,
   createTripFromRegion,
   loadDashboardData,
+  saveProfile,
   type InboxProposal,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
@@ -39,14 +41,17 @@ const tripArt = (index: number) => `/trips/trip${index >= 0 && index <= 3 ? inde
 function HomePageContent({
   session,
   profile: initialProfile,
+  updateProfile,
   signOut,
 }: {
   session: AuthSession;
   profile: UserProfile;
+  updateProfile: (next: UserProfile) => void;
   signOut: () => void;
 }) {
   const router = useRouter();
   const [profile, setProfile] = useState<UserProfile>(initialProfile);
+  const [switchingMode, setSwitchingMode] = useState<"parent" | "traveler" | null>(null);
 
   const [proposals, setProposals] = useState<InboxProposal[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -140,10 +145,45 @@ function HomePageContent({
 
   const featuredRegions = INDIA_REGIONS.slice(0, 6);
   const spotlightThreads = SEEDED_COMMUNITY_THREADS.slice(0, 3);
+  const isAdmin = isAdminSession(session);
   const isParent = profile.role === "parent";
+
+  async function handleSwitchMode() {
+    if (isAdmin || switchingMode) return;
+    const nextRole: "parent" | "traveler" = isParent ? "traveler" : "parent";
+    setSwitchingMode(nextRole);
+    setError("");
+    const startedAt = Date.now();
+    try {
+      const updated = await saveProfile(session, {
+        displayName: profile.displayName,
+        email: session.email,
+        role: nextRole,
+        homeCity: profile.homeCity,
+        homeRegionCode: profile.homeRegionCode,
+        preferredLanguage: profile.preferredLanguage,
+        onboardingCompleted: true,
+      });
+      setProfile(updated);
+      updateProfile(updated);
+      const data = await loadDashboardData(session);
+      setProposals(data.proposals);
+      setTrips(data.trips);
+      setCircle(data.circle);
+    } catch (err) {
+      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
+    } finally {
+      const remaining = Math.max(0, 950 - (Date.now() - startedAt));
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+      setSwitchingMode(null);
+    }
+  }
 
   return (
     <AppShell session={session} profile={profile} onSignOut={signOut}>
+      {switchingMode && <ModeSwitchOverlay mode={switchingMode} />}
 
       {/* Trip planning and family review entry points */}
       <section className="relative isolate overflow-hidden rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs sm:p-7">
@@ -158,7 +198,14 @@ function HomePageContent({
               {isParent ? "Review family plans & explore India." : "Plan with friends. Share with family."}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!isAdmin && (
+              <ModeToggleSwitch
+                isGuardianMode={isParent}
+                disabled={Boolean(switchingMode)}
+                onToggle={() => void handleSwitchMode()}
+              />
+            )}
             <Link
               href={isParent ? "#family-proposals" : "#my-trips"}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
@@ -557,8 +604,13 @@ function HomePageContent({
 export default function HomePage() {
   return (
     <AuthGate>
-      {({ session, profile, signOut }) => (
-        <HomePageContent session={session} profile={profile} signOut={signOut} />
+      {({ session, profile, updateProfile, signOut }) => (
+        <HomePageContent
+          session={session}
+          profile={profile}
+          updateProfile={updateProfile}
+          signOut={signOut}
+        />
       )}
     </AuthGate>
   );

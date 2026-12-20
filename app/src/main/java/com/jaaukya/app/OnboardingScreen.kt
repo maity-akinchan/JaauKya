@@ -307,7 +307,7 @@ private fun RoleStep(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Switch anytime in Profile.",
+            text = "Switch anytime from the home screen.",
             fontSize = 14.sp,
             color = JaauKyaColors.Muted,
         )

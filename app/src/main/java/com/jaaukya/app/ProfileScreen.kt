@@ -117,7 +117,7 @@ fun ProfileScreen(
                     Text(
                         text = "${when {
                             session.isAdmin -> "Admin"
-                            role == "parent" -> "Parent"
+                            role == "parent" -> "Guardian"
                             else -> "Traveler"
                         }} · ${homeCity.ifBlank { selectedRegion?.name ?: "India" }}",
                         fontSize = 13.sp,
@@ -237,23 +237,12 @@ fun ProfileScreen(
             }
         }
 
-        // Compact Preferences (Role & Language)
+        // Compact Preferences (Language)
         Panel {
             Text("Preferences", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-            Spacer(Modifier.height(10.dp))
             if (session.isAdmin) {
+                Spacer(Modifier.height(10.dp))
                 StatusPill("Admin access active", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DarkFilterPill("Traveler", role == "traveler", {
-                        role = "traveler"
-                        persistProfile(nextRole = "traveler")
-                    })
-                    DarkFilterPill("Parent", role == "parent", {
-                        role = "parent"
-                        persistProfile(nextRole = "parent")
-                    })
-                }
             }
             Spacer(Modifier.height(12.dp))
             Row(

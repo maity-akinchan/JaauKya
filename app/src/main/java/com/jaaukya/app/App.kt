@@ -1,6 +1,9 @@
 package com.jaaukya.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +22,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,6 +33,7 @@ import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.network.AwsSession
 import com.jaaukya.app.network.ConsumerApiException
 import com.jaaukya.app.ui.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 fun art(index: Int) = listOf(
@@ -59,6 +66,7 @@ fun JaauKya(
     var circle by remember { mutableStateOf<List<CircleContact>>(emptyList()) }
 
     var loadingBackend by remember { mutableStateOf(false) }
+    var switchingModeTarget by remember { mutableStateOf<String?>(null) }
     var backendError by remember { mutableStateOf("") }
     var suspendedMessage by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf("") }
@@ -90,6 +98,7 @@ fun JaauKya(
         suspendedMessage = ""
         syncNotice = ""
         authError = reason
+        switchingModeTarget = null
     }
 
     fun handleApiFailure(err: Throwable, fallback: String): String {
@@ -218,6 +227,43 @@ fun JaauKya(
         }
     }
 
+    fun switchMode(nextRole: String) {
+        val active = awsSession ?: return
+        val current = profile ?: return
+        if (active.isAdmin || switchingModeTarget != null) return
+        val normalized = if (nextRole.equals("parent", ignoreCase = true)) "parent" else "traveler"
+        if (current.role == normalized) return
+        switchingModeTarget = normalized
+        syncNotice = ""
+        selectedTripId = ""
+        selectedRegionCode = ""
+        homeTab = 0
+        scope.launch {
+            val startedAt = System.currentTimeMillis()
+            val updated = current.copy(
+                role = normalized,
+                onboardingCompleted = true,
+                updatedAt = now(),
+            )
+            val result = aws.saveProfile(updated)
+            result.onSuccess { synced ->
+                profile = synced
+                if (synced.isParent) {
+                    aws.fetchFamilyInbox().onSuccess { familyProposals = it }
+                    trips = emptyList()
+                } else {
+                    aws.fetchTrips().onSuccess { trips = it }
+                }
+            }.onFailure { err ->
+                syncNotice = handleApiFailure(err, "Couldn't switch mode right now, try again later")
+            }
+            val elapsed = System.currentTimeMillis() - startedAt
+            val remaining = (950L - elapsed).coerceAtLeast(0L)
+            if (remaining > 0L) delay(remaining)
+            switchingModeTarget = null
+        }
+    }
+
     fun goHome() {
         selectedTripId = ""
         selectedRegionCode = ""
@@ -300,6 +346,11 @@ fun JaauKya(
                         }
                     }
                 }
+            }
+
+            // Gate 5b: Short mode-switch transition screen
+            switchingModeTarget != null -> {
+                ModeSwitchScreen(isGuardianMode = switchingModeTarget == "parent")
             }
 
             // Gate 6: Mandatory post-login onboarding persisted directly to backend
@@ -523,7 +574,7 @@ fun JaauKya(
                                     onBack = { selectedRegionCode = "" },
                                     onUseTemplateTrip = { cloned ->
                                         if (isParentOnly) {
-                                            syncNotice = "Switch your role to Traveler in Profile to create trips."
+                                            syncNotice = "Switch to Traveller Mode from the home screen to create trips."
                                         } else {
                                             createNewTrip(cloned, openTab = 1)
                                         }
@@ -543,10 +594,12 @@ fun JaauKya(
                                             onExploreRegions = { homeTab = 1 },
                                             onOpenProfile = { homeTab = profileTabIndex },
                                             onRefresh = { hydrateFromBackend(activeSession) },
+                                            onSwitchMode = if (isAdmin) null else ({ switchMode(it) }),
                                         )
                                     } else {
                                         TripShelf(
-                                            onOpenChats = if (activeProfile.role == "traveler") ({ homeTab = 3 }) else null,
+                                            isParentMode = false,
+                                            onSwitchMode = if (isAdmin) null else ({ switchMode(it) }),
                                             trips = trips,
                                             isSignedIn = true,
                                             userName = activeProfile.displayName.ifBlank { activeSession.name },
@@ -720,6 +773,7 @@ private fun ParentInboxScreen(
     onExploreRegions: () -> Unit,
     onOpenProfile: () -> Unit,
     onRefresh: () -> Unit,
+    onSwitchMode: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
@@ -750,6 +804,13 @@ private fun ParentInboxScreen(
                         fontSize = 13.sp,
                         color = JaauKyaColors.Muted,
                     )
+                }
+                if (onSwitchMode != null) {
+                    ModeToggleSwitch(
+                        isGuardianMode = true,
+                        onToggle = { onSwitchMode("traveler") },
+                    )
+                    Spacer(Modifier.width(8.dp))
                 }
                 CircleIconButton(Icons.Rounded.Refresh, "Refresh inbox", onClick = onRefresh)
                 Spacer(Modifier.width(8.dp))
@@ -913,5 +974,151 @@ private fun BottomTabItem(
                 .clip(CircleShape)
                 .background(if (selected) JaauKyaColors.Coral else Color.Transparent),
         )
+    }
+}
+
+@Composable
+internal fun ModeToggleSwitch(
+    isGuardianMode: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = if (isGuardianMode) "Switch to Traveller Mode" else "Switch to Guardian Mode"
+    val travelerBg by animateColorAsState(
+        targetValue = if (!isGuardianMode) JaauKyaColors.Coral else Color.Transparent,
+        animationSpec = tween(200),
+        label = "travelerModeBg",
+    )
+    val guardianBg by animateColorAsState(
+        targetValue = if (isGuardianMode) JaauKyaColors.Charcoal else Color.Transparent,
+        animationSpec = tween(200),
+        label = "guardianModeBg",
+    )
+    val travelerTint by animateColorAsState(
+        targetValue = if (!isGuardianMode) Color.White else JaauKyaColors.Muted,
+        animationSpec = tween(200),
+        label = "travelerModeTint",
+    )
+    val guardianTint by animateColorAsState(
+        targetValue = if (isGuardianMode) Color.White else JaauKyaColors.Muted,
+        animationSpec = tween(200),
+        label = "guardianModeTint",
+    )
+    Surface(
+        modifier = modifier
+            .height(40.dp)
+            .semantics { contentDescription = label }
+            .clip(CircleShape)
+            .clickable(role = Role.Switch, onClick = onToggle),
+        shape = CircleShape,
+        color = JaauKyaColors.SurfaceWhite,
+        border = BorderStroke(1.dp, JaauKyaColors.Divider),
+        shadowElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(travelerBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Backpack,
+                    contentDescription = null,
+                    tint = travelerTint,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(guardianBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = guardianTint,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeSwitchScreen(isGuardianMode: Boolean) {
+    val bgColor = if (isGuardianMode) JaauKyaColors.PastelSky else JaauKyaColors.PastelCream
+    val haloColor = if (isGuardianMode) JaauKyaColors.SurfaceWhite.copy(alpha = 0.85f) else JaauKyaColors.CoralSoft
+    val badgeColor = if (isGuardianMode) JaauKyaColors.Charcoal else JaauKyaColors.Coral
+    val icon = if (isGuardianMode) Icons.Rounded.Shield else Icons.Rounded.Backpack
+    val title = if (isGuardianMode) "Guardian Mode" else "Traveller Mode"
+    val subtitle = if (isGuardianMode) {
+        "Preparing your family review inbox…"
+    } else {
+        "Preparing your trips and plans…"
+    }
+
+    Surface(Modifier.fillMaxSize(), color = bgColor) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(CircleShape)
+                        .background(haloColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = Color.White,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = title,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = JaauKyaColors.Charcoal,
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = JaauKyaColors.Muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                CircularProgressIndicator(
+                    color = badgeColor,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
     }
 }

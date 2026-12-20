@@ -38,6 +38,7 @@ export interface AuthenticatedContext {
   session: AuthSession;
   profile: UserProfile;
   refreshProfile: () => Promise<void>;
+  updateProfile: (next: UserProfile) => void;
   signOut: () => void;
 }
 
@@ -764,6 +765,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
         session,
         profile,
         refreshProfile: () => verifyBackendAndProfile(session),
+        updateProfile: (next: UserProfile) => setProfile(next),
         signOut: handleSignOut,
       })}
     </>
