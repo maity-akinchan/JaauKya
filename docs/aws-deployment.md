@@ -9,7 +9,7 @@ This guide covers deploying **Jaau Kya? v2** (`JaauKyaStack`) to `ap-south-1`, c
 - **Node.js `>= 20`** (Node 22 recommended) and **npm `>= 10`**
 - **JDK 21** (required for Android Gradle / Robolectric builds)
 - **AWS CLI v2** configured (`aws configure` or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION=ap-south-1`) with permissions for CDK, Cognito, DynamoDB, S3, Lambda, API Gateway v2, Bedrock, Comprehend, Amazon Location Places v2 (`geo-places`), Transcribe, EventBridge Scheduler, SNS, and CloudWatch
-- **Amazon Bedrock** model access enabled in `ap-south-1` for `amazon.nova-lite-v1:0` (or override via `BEDROCK_MODEL_ID`)
+- **Amazon Bedrock** model access enabled in `ap-south-1` for `qwen.qwen3-32b-v1:0` (or override via `BEDROCK_MODEL_ID`)
 - *(Optional)* External web-search API key (`SEARCH_API_KEY`) for **Tavily**, **Serper**, or **Brave Search** (`SEARCH_API_PROVIDER=tavily|serper|brave`). If omitted, `/v1/search/places` and `/v1/events` degrade gracefully using curated seeds, DynamoDB community data, Amazon Location Places v2, and Bedrock synthesis.
 
 ---
@@ -37,7 +37,7 @@ cd infra
 npx cdk bootstrap aws://<ACCOUNT_ID>/ap-south-1
 
 ALLOWED_ORIGINS="http://localhost:3000,https://<your-amplify-domain>" \
-BEDROCK_MODEL_ID="amazon.nova-lite-v1:0" \
+BEDROCK_MODEL_ID="qwen.qwen3-32b-v1:0" \
 SEARCH_API_PROVIDER="tavily" \
 SEARCH_API_KEY="<optional-search-api-key>" \
 npx cdk deploy --require-approval never
@@ -184,3 +184,13 @@ curl -sS "$API/v1/events?regionCode=IN-RJ" -H "Authorization: Bearer $ID_TOKEN" 
 cd infra && npx cdk destroy
 ```
 *(Note: `UserPool`, `JaauKyaTable`, and `JaauKyaMediaBucket` use `RemovalPolicy.RETAIN` to protect user data — empty and remove them manually in the AWS Console when retiring an environment.)*
+
+## SafarSaathi rollout checks
+
+Deploy the API, database permissions and functions together before updating clients. Confirm the configured Bedrock model supports Converse and tool use in Mumbai. Test a real answer and a forced provider failure separately because the local fallback can mask configuration problems. Check the [regional model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-qwen-qwen3-32b.html) before overriding the model. No booking credentials are needed for the regional Places lookup.
+
+1. Sign in with separate organiser, friend and family accounts. Save each verified profile. Link the friend and family email addresses in the organiser's circle.
+2. Create a trip and add the friend. Ask privately, reopen the room on another device and check that neither private message appears. Ask together and check the question and reply appear once.
+3. Share a family copy with names and costs disabled. Verify the recipient can read that copy and send feedback but cannot access chat, trip media or raw updates. Confirm the friend cannot see the family discussion.
+4. Remove the friend, revoke the family copy and repeat reads from both devices. Previously viewed data and already issued temporary media links may remain accessible until cleared or expired.
+5. Check the planner counter with test data in a separate environment. The response should be null for 99 unique creators, 100 for 100 through 199, and unchanged for repeat trips by the same account. Markers persist after deletion to preserve historical totals.

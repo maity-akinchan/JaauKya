@@ -471,6 +471,18 @@ fun JaauKya(
                                                 ) {
                                                     Checks(currentTrip, ::updateTrip)
                                                 }
+                                                4 -> key(activeSession.sub, currentTrip.id) {
+                                                    TripChatScreen(
+                                                        trip = currentTrip, aws = aws, circle = circle,
+                                                        userSub = activeSession.sub, language = activeProfile.preferredLanguage,
+                                                        onAccessLost = { error ->
+                                                            handleApiFailure(error, "Trip unavailable.")
+                                                            trips = trips.filterNot { it.id == currentTrip.id }
+                                                            editingTrip = false
+                                                            goHome()
+                                                        },
+                                                    )
+                                                }
                                                 3 -> Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -804,6 +816,7 @@ private fun TripBottomBar(
         "Plan" to Icons.Rounded.Route,
         "Checks" to Icons.Rounded.Checklist,
         "Family" to Icons.Rounded.Favorite,
+        "Chat" to Icons.Rounded.ChatBubbleOutline,
     )
     Surface(
         color = JaauKyaColors.SurfaceWhite,

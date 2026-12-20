@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { plannerCount } from "@/lib/api";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -69,6 +70,15 @@ function RegionDetailPageContent({
   const router = useRouter();
   const slug = params.slug;
   const region = useMemo(() => getRegionBySlug(slug), [slug]);
+
+  const [count,setCount] = useState<{code:string;value:number}|null>(null);
+  useEffect(()=>{
+    let current = true;
+    if (region) void plannerCount(session,region.code).then(value=>{
+      if (current && value) setCount({code:region.code,value});
+    }).catch(()=>{ /* Optional statistic. */ });
+    return ()=>{current=false;};
+  },[region,session]);
 
   // Spots state
   const [selectedCategory, setSelectedCategory] = useState<SpotCategory | "all">("all");
@@ -448,6 +458,9 @@ function RegionDetailPageContent({
               Capital: {activeRegion.capital}
             </p>
             <p className="mt-2 text-sm leading-relaxed text-[#6B7280]">{activeRegion.tagline}</p>
+            {count?.code === activeRegion.code && <p className="mt-2 text-sm font-semibold text-[#1D7A56]">
+              {count.value.toLocaleString("en-IN")}+ people have planned trips in this region
+            </p>}
 
             <div className="mt-3 flex flex-wrap justify-center gap-1.5 sm:justify-start">
               {activeRegion.highlights.map((hl) => (

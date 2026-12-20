@@ -52,6 +52,31 @@ data class AwsSession(
 }
 
 @Serializable
+data class TripChatMessage(
+    val id: String,
+    val author: String,
+    val topic: String,
+    val text: String,
+    val sentAt: String,
+)
+
+@Serializable
+data class TripChatMember(val userSub: String, val name: String)
+
+@Serializable
+data class TripChatRoom(
+    val messages: List<TripChatMessage>,
+    val owner: Boolean = false,
+    val members: List<TripChatMember> = emptyList(),
+)
+
+@Serializable
+private data class SentChat(val message: TripChatMessage, val answer: TripChatMessage? = null)
+
+@Serializable
+internal data class RegionPopularity(val regionCode: String, val plannersAtLeast: Long? = null)
+
+@Serializable
 private data class TripsEnvelope(val trips: List<Trip> = emptyList())
 
 @Serializable
@@ -455,6 +480,45 @@ class AwsGatewayClient(
 
     suspend fun fetchTrip(id: String): Result<Trip> = runSafeCall("Couldn’t refresh the trip.") {
         json.decodeFromString<TripEnvelope>(tripRequest(id)).trip
+    }
+
+    suspend fun tripChat(id: String): Result<TripChatRoom> = runSafeCall("Couldn’t load messages.") {
+        json.decodeFromString<TripChatRoom>(tripRequest("$id/messages"))
+    }
+
+    suspend fun postTripChat(id: String, topic: String, text: String): Result<List<TripChatMessage>> =
+        runSafeCall("Couldn’t send your message.") {
+            val body = buildJsonObject {
+                put("topic", topic)
+                put("text", text.trim())
+            }
+            val result = json.decodeFromString<SentChat>(tripRequest("$id/messages", body.toString()))
+            listOfNotNull(result.message, result.answer)
+        }
+
+    suspend fun changeTripAccess(id: String, member: TripChatMember, add: Boolean): Result<Unit> =
+        runSafeCall("Couldn’t update trip access.") {
+            require(member.userSub.isNotBlank())
+            if (add) {
+                tripRequest("$id/members", json.encodeToString(member))
+            } else {
+                val sub = android.net.Uri.encode(member.userSub)
+                tripRequest("$id/members?userSub=$sub", delete = true)
+            }
+            Unit
+        }
+
+    suspend fun fetchPlannerCount(regionCode: String): Result<Long?> = runSafeCall("Couldn’t check interest.") {
+        val url = requireNotNull("$apiBaseUrl/v1/planner-counts".toHttpUrlOrNull())
+            .newBuilder().addQueryParameter("regionCode", regionCode).build()
+        val request = Request.Builder().url(url)
+            .addHeader("Authorization", "Bearer ${requireConfiguredToken()}").build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throwForStatus(response.code, raw, "Couldn’t check interest.")
+            val count = json.decodeFromString<RegionPopularity>(raw)
+            count.plannersAtLeast?.takeIf { count.regionCode == regionCode && it >= 100 }
+        }
     }
 
     suspend fun fetchFamilyVersions(id: String): Result<List<Version>> = runSafeCall("Couldn’t load history.") {

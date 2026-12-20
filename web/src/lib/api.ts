@@ -910,3 +910,30 @@ export async function fetchAdminAudit(
   const data = await safeResponseJson<{ audits?: AdminAuditEntry[] }>(res);
   return data.audits ?? [];
 }
+
+export type TripMessage = { id: string; topic: string; author: string; sentAt: string; text: string };
+
+export async function tripRoom(session: AuthSession, id: string, body?: {topic:string; text:string}) {
+  const res = await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/messages",
+    body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {cache:"no-store"});
+  return safeResponseJson<{messages?:TripMessage[]; message?:TripMessage; answer?:TripMessage;
+    owner?:boolean; members?:{userSub:string;name:string}[]}>(res);
+}
+
+export async function addTripFriend(session: AuthSession, id: string, friend: CircleConnection) {
+  await apiFetch(session, "/v1/trips/" + encodeURIComponent(id) + "/members", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({userSub:friend.contactSub, name:friend.displayName}),
+  });
+}
+
+export async function removeTripFriend(session: AuthSession, id:string, userSub:string) {
+  await apiFetch(session, "/v1/trips/"+encodeURIComponent(id)+"/members?userSub="+encodeURIComponent(userSub), {method:"DELETE"});
+}
+
+export async function plannerCount(session: AuthSession, regionCode:string) {
+  const res = await apiFetch(session,"/v1/planner-counts?regionCode="+encodeURIComponent(regionCode));
+  const data = await safeResponseJson<{regionCode:string;plannersAtLeast:number|null}>(res);
+  const n = data.plannersAtLeast;
+  return data.regionCode===regionCode && n && Number.isSafeInteger(n) && n>=100 ? Math.floor(n/100)*100 : null;
+}

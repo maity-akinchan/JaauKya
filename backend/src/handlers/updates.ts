@@ -89,8 +89,7 @@ export function createUpdatesHandler(
 
       if (method === "GET") {
         const isMember = (await repo.getMemberGrant(tripId, auth.sub)) !== null;
-        const parentGrant = await repo.getParentGrant(tripId, auth.sub);
-        if (!isMember && (!parentGrant || parentGrant.revoked)) {
+        if (!isMember) {
           throw new HttpError(403, "ACCESS_DENIED", "Not authorized to read updates for this trip.");
         }
         return jsonResponse(200, { updates: await repo.listQuickUpdates(tripId) });

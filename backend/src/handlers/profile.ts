@@ -13,6 +13,7 @@ import {
   type UserProfile,
   type UserRole,
 } from "@jaaukya/shared";
+import { isVerifiedContact, verifiedIdentityEmail, type DirectoryProfile } from "../lib/identity.js";
 import { requireActiveAuth } from "../lib/auth.js";
 import { defaultRepo, type ProfileRepositoryPort } from "../lib/dynamo.js";
 import {
@@ -103,6 +104,7 @@ export function createProfileHandler(
         if (existing) {
           const effectiveProfile: UserProfile = {
             ...existing,
+            email: verifiedIdentityEmail(event),
             role: auth.isAdmin ? "admin" : existing.role === "admin" ? "traveler" : existing.role,
             accountStatus: existing.accountStatus ?? "active",
           };
@@ -116,7 +118,7 @@ export function createProfileHandler(
         const defaultProfile: UserProfile = {
           userSub: auth.sub,
           displayName: auth.name,
-          email: auth.email,
+          email: verifiedIdentityEmail(event),
           role: defaultRole,
           accountStatus: "active",
           homeCity: "",
@@ -137,10 +139,13 @@ export function createProfileHandler(
         const existing = await repo.getProfile(auth.sub);
         // Never allow self-escalation to admin or self-unsuspension.
         const effectiveRole: UserRole = auth.isAdmin ? "admin" : body.role;
-        const profile: UserProfile = {
+        const verifiedEmail = verifiedIdentityEmail(event);
+        const profile: DirectoryProfile = {
           userSub: auth.sub,
           displayName: body.displayName,
-          email: (body.email ?? auth.email ?? existing?.email ?? "").trim().toLowerCase(),
+          // The directory must never be keyed by an editable address or a stale profile fallback.
+          email: verifiedEmail,
+          verifiedEmail: verifiedEmail || undefined,
           role: effectiveRole,
           accountStatus: existing?.accountStatus ?? "active",
           homeCity: body.homeCity,
@@ -167,7 +172,15 @@ export function createProfileHandler(
 
       // GET /v1/circle
       if (method === "GET" && path === "/v1/circle") {
-        const connections = await repo.listCircleConnections(auth.sub);
+        const saved = await repo.listCircleConnections(auth.sub);
+        const connections = await Promise.all(saved.map(async (contact) => {
+          if (!contact.contactSub) return contact;
+          const current = await repo.getProfile(contact.contactSub);
+          if (isVerifiedContact(current, contact.email) && current.userSub === contact.contactSub) {
+            return contact;
+          }
+          return { ...contact, contactSub: undefined, status: "invited" };
+        }));
         return jsonResponse(200, { connections });
       }
 
@@ -175,7 +188,11 @@ export function createProfileHandler(
       if (method === "POST" && path === "/v1/circle") {
         const body = parseJsonBody(event, CreateCircleConnectionRequestSchema);
         const normalizedEmail = body.email?.trim().toLowerCase();
-        const matchedProfile = normalizedEmail ? await repo.getProfileByEmail(normalizedEmail) : null;
+        // The email index can lag behind profile changes. Confirm the canonical record too.
+        const indexed = normalizedEmail ? await repo.getProfileByEmail(normalizedEmail) : null;
+        const current = indexed ? await repo.getProfile(indexed.userSub) : null;
+        const matchedProfile = isVerifiedContact(current, normalizedEmail)
+          && current.userSub === indexed?.userSub && current.userSub !== auth.sub ? current : null;
         const connection: CircleConnection = {
           connectionId: `conn-${crypto.randomUUID()}`,
           ownerSub: auth.sub,
@@ -185,7 +202,7 @@ export function createProfileHandler(
           contactSub: matchedProfile?.userSub,
           relation: body.relation,
           role: body.role,
-          status: matchedProfile || !normalizedEmail ? "active" : "invited",
+          status: matchedProfile ? "active" : "invited",
           createdAt: new Date().toISOString(),
         };
         const saved = await repo.putCircleConnection(connection);

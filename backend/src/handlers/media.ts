@@ -42,6 +42,9 @@ export function createMediaHandler(
       // POST /v1/media/presign
       if (method === "POST" && path === "/v1/media/presign") {
         const body = parseJsonBody(event, PresignInputPrecheckSchema);
+        if (body.scope === "trip" && !(await repo.getMemberGrant?.(body.targetId, auth.sub))) {
+          throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Trip access required.");
+        }
         const presigned = await createPresignedUpload({
           ownerSub: auth.sub,
           scope: body.scope,
@@ -75,7 +78,7 @@ export function createMediaHandler(
 
         // Enforce strict per-scope object authorization (prevents private trip/profile media IDOR)
         const isOwnerOrAdmin = record.ownerSub === auth.sub || auth.isAdmin;
-        if (!isOwnerOrAdmin) {
+        if (!isOwnerOrAdmin || record.scope === "trip") {
           if (record.scope === "profile") {
             throw new HttpError(
               403,
@@ -89,14 +92,11 @@ export function createMediaHandler(
             const member = repo.getMemberGrant
               ? await repo.getMemberGrant(record.targetId, auth.sub)
               : null;
-            const parent = repo.getParentGrant
-              ? await repo.getParentGrant(record.targetId, auth.sub)
-              : null;
-            if (!member && (!parent || parent.revoked)) {
+            if (!member) {
               throw new HttpError(
                 403,
                 "MEDIA_ACCESS_DENIED",
-                "Trip media is restricted to authorized trip members and invited family.",
+                "Trip media is restricted to authorized trip members.",
                 undefined,
                 "You do not have permission to view this photo."
               );

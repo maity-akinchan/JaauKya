@@ -65,6 +65,11 @@ fun RegionDetailScreen(
     var showAddThread by rememberSaveable(region.code) { mutableStateOf(false) }
     var activeThread by remember(region.code) { mutableStateOf<CommunityThread?>(null) }
 
+    var planners by remember(region.code, isSignedIn) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(region.code, isSignedIn) {
+        if (isSignedIn && aws.isConfigured) planners = aws.fetchPlannerCount(region.code).getOrNull()
+    }
+
     val templates = remember(region.code) {
         SeedRepository.templatesForRegion(context, region.code)
     }
@@ -156,6 +161,13 @@ fun RegionDetailScreen(
                 fontWeight = FontWeight.SemiBold,
                 color = JaauKyaColors.Muted,
             )
+
+            planners?.let { count ->
+                Text(
+                    text = "${java.text.NumberFormat.getIntegerInstance().format(count)}+ people have planned trips here",
+                    fontSize = 13.sp, color = JaauKyaColors.CoralDeep, fontWeight = FontWeight.SemiBold,
+                )
+            }
 
             // Compact highlights row (max 3 chips)
             Row(

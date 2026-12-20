@@ -1,12 +1,16 @@
+import { isVerifiedContact } from "../lib/identity.js";
+import { AwsBedrockClient, type BedrockClientPort } from "./assistant.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import {
   answerTask,
   calculateCost,
+  matchConcernLocally,
   chooseOption,
   computeDiff,
   evaluateTimingShortfall,
   formatNow,
+  getRegionByCode,
   TripSchema,
   withPlan,
   activePlan,
@@ -19,6 +23,15 @@ import {
   type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+
+// A blank ID from a new web draft is valid only at this boundary. Keep the
+// non-empty ID requirement for saved trips, updates and family snapshots.
+const CreateTripBodySchema = z.preprocess(value => {
+  if (value && typeof value === "object" && "id" in value && value.id === "") {
+    return { ...value, id: `trip-${crypto.randomUUID()}` };
+  }
+  return value;
+}, TripSchema);
 
 const UpdateTripBodySchema = z.object({
   expectedRevision: z.number().int().positive(),
@@ -45,7 +58,8 @@ const AddMemberBodySchema = z.object({
 });
 
 export function createTripsHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile">> = defaultRepo()
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> = defaultRepo(),
+  guide: BedrockClientPort = new AwsBedrockClient()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
@@ -55,6 +69,17 @@ export function createTripsHandler(
       const tripId = event.pathParameters?.tripId;
       const taskId = event.pathParameters?.taskId;
 
+      if (path.endsWith("/planner-counts") && !tripId && method === "GET") {
+        const query = event.queryStringParameters ?? {};
+        const region = getRegionByCode((query.regionCode ?? "").trim().toUpperCase());
+        if (!region || Object.keys(query).length !== 1) {
+          throw new HttpError(400, "INVALID_REGION", "Supply a single region code.");
+        }
+        if (!repo.regionPlannerFloor) throw new HttpError(503, "UNAVAILABLE", "Counts unavailable.");
+        const plannersAtLeast = await repo.regionPlannerFloor(region.code);
+        return jsonResponse(200, { regionCode: region.code, plannersAtLeast });
+      }
+
       if (!auth.isTraveler) {
         throw new HttpError(403, "TRAVELER_ROLE_REQUIRED", "Only travelers can manage collaborative trips.");
       }
@@ -62,7 +87,11 @@ export function createTripsHandler(
       // GET /v1/trips
       if (method === "GET" && !tripId) {
         const ids = await repo.listTravelerTripIds(auth.sub);
-        const trips = (await Promise.all(ids.map((id) => repo.getTrip(id)))).filter(
+        const trips = (await Promise.all(ids.map(async (id) => {
+          if (!await repo.getMemberGrant(id, auth.sub)) return null;
+          const trip = await repo.getTrip(id);
+          return trip ? { ...trip, versions: [] } : null;
+        }))).filter(
           (t): t is NonNullable<typeof t> => t !== null
         );
         return jsonResponse(200, { trips });
@@ -70,9 +99,9 @@ export function createTripsHandler(
 
       // POST /v1/trips
       if (method === "POST" && !tripId) {
-        const input = parseJsonBody(event, TripSchema);
+        const input = parseJsonBody(event, CreateTripBodySchema);
         const id = input.id || `trip-${crypto.randomUUID()}`;
-        const normalized = withPlan({ ...input, id }, activePlan(input));
+        const normalized = withPlan({ ...input, id, versions: [] }, activePlan(input));
         const created = await repo.createTrip(normalized, {
           tripId: id,
           userSub: auth.sub,
@@ -80,7 +109,7 @@ export function createTripsHandler(
           email: auth.email,
           name: auth.name,
         });
-        logStructured("INFO", "trip_created", { tripId: id, userSub: auth.sub });
+        logStructured("INFO", "trip_created");
         return jsonResponse(201, {
           trip: created,
           cost: calculateCost(created),
@@ -97,12 +126,60 @@ export function createTripsHandler(
         throw new HttpError(403, "NOT_A_MEMBER", "You do not have traveler access to this trip.");
       }
 
+      if (path.endsWith("/messages")) {
+        if (!repo.recentMessages || !repo.postMessage) throw new HttpError(503, "UNAVAILABLE", "Chat unavailable.");
+        if (method === "GET") {
+          const owner = member.role === "OWNER";
+          const members = owner ? (await repo.listMembers?.(tripId) ?? [])
+            .filter(m => m.role === "MEMBER").map(m => ({ userSub: m.userSub, name: m.name || "Traveller" })) : [];
+          return jsonResponse(200, { messages: await repo.recentMessages(tripId), owner, members });
+        }
+        if (method !== "POST") throw new HttpError(405, "METHOD", "Unsupported action.");
+        const body = parseJsonBody(event, z.object({
+          topic: z.enum(["Chat", "Place", "Dates", "Budget", "Stay", "Travel", "Food", "Booking", "SafarSaathi"]),
+          text: z.string().trim().min(1).max(600),
+        }).strict());
+        const message = { ...body, id: crypto.randomUUID(), sentAt: new Date().toISOString(),
+          author: /@|^safarsaathi$/i.test(auth.name.trim()) ? "Trip member" : auth.name || "Trip member" };
+        if (body.topic === "SafarSaathi") {
+          const trip = await repo.getTrip(tripId);
+          if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
+          // A group answer sees only this question and shared facts, never private exchanges.
+          const shared = { ...trip, versions: [], checkIns: [], tasks: trip.tasks.filter(t => t.visible) };
+          const language = /[\u0980-\u09ff]/.test(body.text) ? "bn-IN" : /[\u0900-\u097f]/.test(body.text) ? "hi-IN" : "en-IN";
+          let summary: string;
+          try {
+            summary = (await guide.askGrounded({trip:shared, language, question:body.text})).answerSummary;
+          } catch {
+            summary = matchConcernLocally(shared, body.text, language).answerSummary;
+          }
+          const answer = { id: crypto.randomUUID(), sentAt: new Date().toISOString(),
+            topic: "Assistant", author: "SafarSaathi", text: summary.slice(0, 1600) };
+          await repo.postMessage(tripId, message, auth.sub, answer);
+          return jsonResponse(201, { message, answer });
+        }
+        await repo.postMessage(tripId, message, auth.sub);
+        return jsonResponse(201, { message });
+      }
+
+      if (method === "DELETE" && path.endsWith("/members")) {
+        const sub = event.queryStringParameters?.userSub;
+        if (member.role !== "OWNER" || !sub || sub === auth.sub || !repo.removeMember) {
+          throw new HttpError(403, "OWNER_ONLY", "Only an organiser can remove another member.");
+        }
+        if ((await repo.getMemberGrant(tripId, sub))?.role !== "MEMBER") {
+          throw new HttpError(404, "NOT_FOUND", "No such member.");
+        }
+        await repo.removeMember(tripId, sub);
+        return jsonResponse(200, { removed: true });
+      }
+
       // GET /v1/trips/{tripId}
       if (method === "GET" && !path.endsWith("/compare")) {
         const trip = await repo.getTrip(tripId);
         if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
         return jsonResponse(200, {
-          trip,
+          trip: { ...trip, versions: [] },
           cost: calculateCost(trip),
           timing: evaluateTimingShortfall(activePlan(trip)),
         });
@@ -114,9 +191,9 @@ export function createTripsHandler(
         if (trip.id !== tripId) {
           throw new HttpError(400, "ID_MISMATCH", "Trip ID in body does not match path.");
         }
-        const normalized = withPlan(trip, activePlan(trip));
+        const normalized = withPlan({ ...trip, versions: [] }, activePlan(trip));
         const saved = await repo.saveTripOptimistic(normalized, expectedRevision);
-        logStructured("INFO", "trip_updated", { tripId, revision: saved.revision, userSub: auth.sub });
+        logStructured("INFO", "trip_updated");
         return jsonResponse(200, {
           trip: saved,
           cost: calculateCost(saved),
@@ -158,7 +235,7 @@ export function createTripsHandler(
         if (!current.tasks.some((t) => t.id === taskId)) {
           throw new HttpError(404, "TASK_NOT_FOUND", "Checklist question not found.");
         }
-        const updated = answerTask(current, taskId, {
+        const updated = answerTask({ ...current, versions: [] }, taskId, {
           text: body.text,
           source: body.source,
           result: body.result,
@@ -176,12 +253,18 @@ export function createTripsHandler(
           throw new HttpError(403, "OWNER_ONLY", "Only the trip creator can invite members.");
         }
         const body = parseJsonBody(event, AddMemberBodySchema);
+        if (body.userSub === auth.sub) throw new HttpError(400, "SELF", "You are already on this trip.");
+        const linked = (await repo.listCircleConnections?.(auth.sub))?.find(c =>
+          c.status === "active" && c.relation === "friend" && c.contactSub === body.userSub);
+        const friend = await repo.getProfile?.(body.userSub);
+        if (!linked || !isVerifiedContact(friend, linked.email) || friend.role !== "traveler") {
+          throw new HttpError(403, "CONTACT_REQUIRED", "Choose a verified friend from your circle.");
+        }
         await repo.putMemberGrant({
           tripId,
           userSub: body.userSub,
           role: "MEMBER",
-          email: body.email,
-          name: body.name,
+          name: friend.displayName,
         });
         return jsonResponse(201, { added: true, userSub: body.userSub });
       }

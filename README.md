@@ -1,8 +1,16 @@
 # Jaau Kya? 🎒🏔️
 
-**Plan with friends. Share a clear trip proposal with family.**
+**Friends ke saath planning.**  
+**Ghar walon ke saath understanding.**  
+**Aur apne liye thodi travelling.**
 
-**Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 15 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
+### SafarSaathi
+
+Open Chat on Android or Trip chat and planning in the web trip preview. Ask privately to keep the question and reply out of group history. Ask together to share both with current and future members. Only the organiser can add a linked friend, remove access or share a family copy. New invitations require a verified email. Existing users can save their profile again to register it.
+
+Regional totals count distinct creators of new trips since rollout. Totals are hidden below 100 and rounded down to the nearest hundred. They do not measure attendance, bookings or individual attractions.
+
+**Jaau Kya?** is a full-stack, serverless consumer travel planning and regional exploration community platform across **all 28 Indian States and 8 Union Territories**, built with Kotlin + Jetpack Compose (`app/`), Next.js 16 (`web/`), shared TypeScript contracts (`shared/`), and AWS Lambda + CDK in **`ap-south-1` (Mumbai)** (`backend/`, `infra/`).
 
 Trip details come from travelers and their sources. Quotes can change. Review outstanding checks before making decisions about weather, access or bookings.
 
@@ -19,7 +27,7 @@ Trip details come from travelers and their sources. Quotes can change. Review ou
 3. **Categorized Visiting Spots, Ratings, Highlights & Cloud Photo Sharing**
    - Hotels, monuments, restaurants, cafes, nature spots, spiritual sites, and markets — seeded across all 36 regions (`77` curated spots), enriched via Amazon Location Places API v2 (`@aws-sdk/client-geo-places`), rated/highlighted by users, and paired with device photo picking + private S3 presigned uploads.
 4. **AI-Moderated Regional Community & Cold-Start Starters**
-   - `72` clearly badged `"Curated Starter"` discussions, local tips, and spot highlights alongside real traveler/parent posts. User submissions are moderated server-side via deterministic guards + Amazon Comprehend PII detection + Amazon Bedrock (`amazon.nova-lite-v1:0`).
+   - `72` clearly badged `"Curated Starter"` discussions, local tips, and spot highlights alongside real traveler/parent posts. User submissions are moderated server-side via deterministic guards + Amazon Comprehend PII detection + Amazon Bedrock (`qwen.qwen3-32b-v1:0`).
 5. **AI Place Search & Upcoming Events**
    - Combines in-app community threads, curated/DynamoDB spots, Amazon Location Places v2, optional external web search (`Tavily` / `Serper` / `Brave` via `SEARCH_API_KEY`), and Bedrock Converse synthesis — degrading gracefully to curated calendars when no external search key is configured.
 6. **Deterministic Dependency Invalidation & Privacy-Bounded Family Proposals**

@@ -7,19 +7,40 @@ permissions:
 jobs:
   cloud-and-web:
     runs-on: ubuntu-latest
+    services:
+      dynamo:
+        image: amazon/dynamodb-local:latest
+        ports:
+          - 8000:8000
     steps:
+      - name: Match repository object format
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify checked out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
       - name: Install workspace dependencies
         run: npm ci
+      - name: Check dependencies
+        run: npm audit --audit-level=high
       - name: Build shared package and export canonical seeds
         run: npm run build --workspace=shared
       - name: Verify Android seed bundle matches shared export
         run: cmp -s shared/dist/jaaukya_seeds.json app/src/main/res/raw/jaaukya_seeds.json
+      - name: Type-check backend
+        run: npm run build --workspace=backend
       - name: Run shared, backend, infra, and web tests
+        env:
+          DYNAMODB_LOCAL_PORT: 8000
         run: npm test
       - name: Synthesize AWS CDK stack (ap-south-1)
         run: npm run synth --workspace=infra
@@ -29,7 +50,17 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
+      - name: Match repository object format
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify checked out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

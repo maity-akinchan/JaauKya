@@ -51,7 +51,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
 
 export class AwsModerationService implements ModerationPort {
   constructor(
-    private readonly modelId: string = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0",
+    private readonly modelId: string = process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
     private readonly bedrock: Pick<BedrockRuntimeClient, "send"> = new BedrockRuntimeClient({}),
     private readonly comprehend: Pick<ComprehendClient, "send"> | null = new ComprehendClient({}),
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
@@ -129,7 +129,6 @@ export class AwsModerationService implements ModerationPort {
           },
         ],
         toolConfig: {
-          toolChoice: { tool: { name: "submit_moderation_verdict" } },
           tools: [
             {
               toolSpec: {

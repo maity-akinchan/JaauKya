@@ -94,7 +94,7 @@ export function buildDeterministicOverview(input: SynthesisInput): string {
 
 export class AwsAiSynthesisService implements AiSynthesisPort {
   constructor(
-    private readonly modelId: string = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0",
+    private readonly modelId: string = process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
     private readonly bedrock: Pick<BedrockRuntimeClient, "send"> | null = new BedrockRuntimeClient({}),
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
   ) {}

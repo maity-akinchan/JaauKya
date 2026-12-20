@@ -1,5 +1,6 @@
 "use client";
 
+import { TripRoom } from "@/components/TripRoom";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -123,6 +124,8 @@ function TripDetailContent({
 
   // Voice & Q&A state
   const [lang, setLang] = useState<VoiceLanguageCode>("hi-IN");
+  const [draft, setDraft] = useState("");
+  const [sendingDraft, setSendingDraft] = useState(false);
   const [question, setQuestion] = useState("");
   const [listening, setListening] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -160,12 +163,29 @@ function TripDetailContent({
 
   useEffect(() => {
     return () => {
+      window.speechSynthesis?.cancel();
       voiceRef.current?.stop();
       voiceRef.current = null;
     };
   }, []);
 
+  function speak(text: string, language: string) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+      setVoiceError("Reading aloud isn’t available on this device.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const speech = new SpeechSynthesisUtterance(text);
+    speech.lang = language === "hinglish" ? "hi-IN" : language;
+    speech.rate = 0.92;
+    speech.onerror = event => {
+      if (!["canceled","interrupted"].includes(event.error)) setVoiceError("Couldn’t read aloud. Check your device’s voice settings.");
+    };
+    window.speechSynthesis.speak(speech);
+  }
+
   async function toggleMic() {
+    window.speechSynthesis?.cancel();
     setVoiceError("");
     if (listening) {
       voiceRef.current?.stop();
@@ -194,6 +214,8 @@ function TripDetailContent({
   async function handleAsk(customPrompt?: string) {
     const text = (customPrompt ?? question).trim();
     if (!text || !session || !data) return;
+    window.speechSynthesis?.cancel();
+    setAnalysis(null);
     setAsking(true);
     setVoiceError("");
     setSentBanner("");
@@ -218,7 +240,7 @@ function TripDetailContent({
     item: string,
     text: string
   ) {
-    if (!session || !data) return;
+    if (!session || !data) return false;
     setFeedbackError("");
     try {
       const saved = await submitParentFeedback(session, tripId, data.version.number, {
@@ -227,9 +249,11 @@ function TripDetailContent({
         text,
       });
       setFeedbackLog((prev) => [...prev, saved]);
-      setSentBanner(`Sent "${action}" to the group.`);
+      setSentBanner("Your message was sent to the organiser.");
+      return true;
     } catch (err) {
       setFeedbackError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.feedbackFailed));
+      return false;
     }
   }
 
@@ -322,6 +346,8 @@ function TripDetailContent({
             }}
           />
         )}
+
+        {isPreviewMode && <TripRoom key={session.sub + tripId} session={session} id={tripId} regionCode={trip.regionCode} />}
 
         {/* Two side-by-side compact cards */}
         <div className="mt-5 grid grid-cols-2 gap-3">
@@ -547,7 +573,7 @@ function TripDetailContent({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[#EE7A44]" aria-hidden="true" />
-              <h2 className="text-base font-extrabold text-[#141923]">Ask about this plan</h2>
+              <h2 className="text-base font-extrabold text-[#141923]">Ask SafarSaathi</h2>
             </div>
             <div className="flex gap-1.5">
               {LANGUAGES.map((item) => (
@@ -642,10 +668,10 @@ function TripDetailContent({
                   ) : (
                     <HelpCircle className="h-4 w-4 text-[#B85C14]" aria-hidden="true" />
                   )}
-                  {analysis.groundingStatus.replace("_", " ")}
+                  {{ RECORDED: "From the plan", UNCONFIRMED: "Still to confirm", NEEDS_RECHECK: "Worth checking again", TIMING_CONFLICT: "Times overlap" }[analysis.groundingStatus]}
                 </span>
                 <span className="text-[#6B7280]">
-                  {analysis.modelSource === "bedrock" ? "Plan check" : "Instant check"}
+                  <button type="button" disabled={listening} onClick={() => speak(analysis.answerSummary, analysis.language)}>Read aloud</button>
                 </span>
               </div>
               <p className="mt-2 text-sm font-semibold text-[#141923]">{analysis.answerSummary}</p>
@@ -678,14 +704,44 @@ function TripDetailContent({
                   }
                   className="mt-3 rounded-full bg-[#EE7A44] px-4 py-2 text-xs font-bold text-white"
                 >
-                  Request group confirmation
+                  Ask the organiser
                 </button>
               )}
             </div>
           )}
 
+          <div className="mt-3 flex flex-wrap gap-4 text-sm font-bold">
+            <button type="button" disabled={listening} onClick={()=>speak({
+              "en-IN": "Let’s look at the proposed trip together. ",
+              "hi-IN": "आइए, साथ में यात्रा की योजना समझते हैं। ",
+              "bn-IN": "চলুন, একসঙ্গে ভ্রমণের পরিকল্পনা দেখে নিই। ",
+            }[lang] + [trip.title,trip.destination,trip.dates,plan.stay,plan.bus,plan.departure,version.note].filter(Boolean).join(". "),lang)}>Read plan aloud</button>
+            <button type="button" onClick={() => window.speechSynthesis?.cancel()}>Stop reading</button>
+          </div>
           {canSendFeedback && (
             <>
+              <div className="mt-4 rounded-2xl bg-[#FAF8F5] p-4">
+                <h3 className="font-bold">What would you change?</h3>
+                <p className="my-2 text-sm">This draft stays on this page until you send it. Leaving clears it. Your suggestions won’t change any bookings.</p>
+                <div className="flex flex-wrap gap-2">
+                  {["Daytime travel", "A different stay", "Lower expenses", "Earlier return"].map(choice =>
+                    <button key={choice} type="button" disabled={sendingDraft}
+                      className="rounded-full border bg-white px-3 py-2 text-xs"
+                      onClick={()=>setDraft(old=>[old,choice].filter(Boolean).join("\n").slice(0,500))}>{choice}</button>)}
+                  {question.trim() && <button type="button" disabled={sendingDraft} className="text-xs font-bold"
+                    onClick={()=>setDraft(old=>[old,question.trim()].filter(Boolean).join("\n").slice(0,500))}>Include my question</button>}
+                </div>
+                <textarea className="my-3 w-full rounded-xl border bg-white p-3 text-sm" rows={4}
+                  aria-label="Private suggestions" disabled={sendingDraft} maxLength={500}
+                  value={draft} onChange={e=>setDraft(e.target.value)} />
+                <button type="button" disabled={sendingDraft || !draft.trim()}
+                  className="rounded-full bg-[#141923] px-4 py-2 text-sm text-white disabled:opacity-50"
+                  onClick={async()=>{
+                    setSendingDraft(true);
+                    try { if (await handleSendFeedback("Change","Plan",draft.trim())) setDraft(""); }
+                    finally { setSendingDraft(false); }
+                  }}>Send suggestions to the organiser</button>
+              </div>
               <div className="mt-4 flex gap-2 border-t border-[#F3F4F6] pt-4">
                 <button
                   type="button"
@@ -693,7 +749,7 @@ function TripDetailContent({
                     handleSendFeedback(
                       "Looks good",
                       "Plan",
-                      `Proposal v${version.number} looks thoughtfully planned.`
+                      "I’m comfortable with this plan."
                     )
                   }
                   className="flex-1 rounded-full bg-[#EAF6F0] py-2.5 text-xs font-extrabold text-[#1D7A56]"
@@ -706,7 +762,7 @@ function TripDetailContent({
                     handleSendFeedback(
                       "Let’s talk",
                       "Plan",
-                      "Let’s discuss the remaining open checks tonight."
+                      "Can we talk through the plan together?"
                     )
                   }
                   className="flex-1 rounded-full bg-[#FCE0CE] py-2.5 text-xs font-extrabold text-[#B85C14]"

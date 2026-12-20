@@ -158,6 +158,73 @@ function mockEvent(opts: {
 }
 
 describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
+  it("restricts the trip room to members and rejects forged authors", async () => {
+    const repo = Object.assign(new InMemoryTripRepo(), {
+      recentMessages: vi.fn(async () => []),
+      postMessage: vi.fn(async () => undefined),
+    });
+    const handler = createTripsHandler(repo);
+    const tripId = "manali";
+    repo.members.set("manali#owner", {tripId, userSub:"owner", role:"OWNER"});
+    const request = async (sub:string, body?:Record<string,string>) => {
+      const response = await handler(mockEvent({
+        path: "/v1/trips/manali/messages", pathParameters:{tripId},
+        method: body ? "POST" : "GET", sub, groups:["traveler"], body,
+      })) as APIGatewayProxyStructuredResultV2;
+      return response.statusCode;
+    };
+    expect(await request("other")).toBe(403);
+    expect(repo.recentMessages).not.toHaveBeenCalled();
+    expect(await request("owner")).toBe(200);
+    expect(await request("owner",{topic:"Stay",text:"Coorg",author:"Other"})).toBe(400);
+    expect(await request("owner",{topic:"Dates",text:"Next weekend"})).toBe(201);
+    expect(repo.postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("separates private questions, shared assistant answers and membership revocation", async () => {
+    const trip = createSampleManaliTrip();
+    const tripId = trip.id;
+    const rows: unknown[] = [];
+    const repo = Object.assign(new InMemoryJaauKyaRepository(), {
+      recentMessages: async () => [],
+      postMessage: async (_trip:string, message:unknown, _sub:string, answer?:unknown) => {
+        rows.push(message,answer);
+      },
+      removeMember: async (id:string,sub:string) => { repo.members.delete(id+"#"+sub); },
+    });
+    await repo.createTrip(trip, {tripId,userSub:"owner",role:"OWNER"});
+    const guide: BedrockClientPort = {askGrounded:async input=>({
+      answerSummary:input.question, language:input.language, modelSource:"bedrock",
+      citations:[],groundingStatus:"UNCONFIRMED",suggestedChangePreview:null,suggestedChecklistTask:null,
+    })};
+    const chat = createTripsHandler(repo,guide);
+    const ask = createAssistantHandler(repo,guide);
+    const send = async (sub:string,route:string,method:string,body?:unknown) => {
+      const event = mockEvent({method,sub,groups:["traveler"],body,
+        path:"/v1/trips/"+tripId+"/"+route,pathParameters:{tripId}});
+      if (method==="DELETE") event.queryStringParameters = {userSub:"friend"};
+      return (await (route==="ask"?ask:chat)(event) as APIGatewayProxyStructuredResultV2).statusCode;
+    };
+    const invite = {userSub:"friend",name:"Friend"};
+    expect(await send("owner","members","POST",invite)).toBe(403);
+    const friend = {userSub:"friend",email:"friend@example.com",verifiedEmail:"friend@example.com",
+      displayName:"Friend",role:"traveler" as const,accountStatus:"active" as const,homeCity:"",
+      preferredLanguage:"en-IN" as const,onboardingCompleted:true,updatedAt:new Date().toISOString()};
+    await repo.putProfile(friend);
+    await repo.putCircleConnection({ownerSub:"owner",connectionId:"1",contactSub:"friend",displayName:"Friend",
+      relation:"friend",role:"traveler",status:"active",email:friend.email,createdAt:friend.updatedAt});
+    expect(await send("owner","members","POST",invite)).toBe(201);
+    expect(await send("friend","ask","POST",{question:"private question"})).toBe(200);
+    expect(rows).toHaveLength(0);
+    expect(await send("friend","messages","POST",{topic:"SafarSaathi",text:"shared question"})).toBe(201);
+    expect(rows).toHaveLength(2);
+    expect(JSON.stringify(rows)).not.toContain("private question");
+    expect(await send("friend","members","DELETE")).toBe(403);
+    expect(await send("owner","members","DELETE")).toBe(200);
+    expect(await send("friend","messages","GET")).toBe(403);
+    expect(await send("friend","ask","POST",{question:"private question"})).toBe(403);
+  });
+
   it("enforces optimistic concurrency control (409 Conflict) and traveler RBAC", async () => {
     const repo = new InMemoryTripRepo();
     const tripsHandler = createTripsHandler(repo);
@@ -205,7 +272,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
   it("enforces privacy boundary and immediate revocation for parent versions", async () => {
     const repo = new InMemoryJaauKyaRepository();
     await repo.putCircleConnection({
-      ownerSub: "aanya-1", contactSub: "mum-1", connectionId: "mum",
+      email: await saveVerifiedParent(repo,"mum-1"), ownerSub: "aanya-1", contactSub: "mum-1", connectionId: "mum",
       displayName: "Mum", relation: "parent", role: "parent", status: "active",
       createdAt: new Date().toISOString(),
     });
@@ -304,6 +371,8 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
       modelSource: "bedrock",
     });
     expect(hallucinated.groundingStatus).toBe("UNCONFIRMED");
+    expect(hallucinated.answerSummary).not.toContain("swimming pool");
+    expect(hallucinated.suggestedChangePreview).toBeNull();
     expect(hallucinated.citations).toHaveLength(0);
     expect(hallucinated.suggestedChecklistTask).not.toBeNull();
 
@@ -426,7 +495,7 @@ describe("Family proposal access", () => {
     await repo.createTrip(trip, { tripId, userSub: "owner", role: "OWNER" });
     for (const contactSub of ["one", "two", "pending"]) {
       await repo.putCircleConnection({
-        ownerSub: "owner", contactSub, connectionId: contactSub,
+        email: await saveVerifiedParent(repo,contactSub), ownerSub: "owner", contactSub, connectionId: contactSub,
         displayName: "Parent", relation: "parent", role: "parent",
         status: contactSub === "pending" ? "invited" : "active",
         createdAt: new Date().toISOString(),
@@ -494,6 +563,16 @@ describe("Family proposal access", () => {
     expect(diff).not.toContain(trip.tasks[0].question);
   });
 
+  it("keeps family discussions out of a fellow traveller's workspace", async () => {
+    const {repo,trip,publish,request,askGrounded} = await setup();
+    await publish("one");
+    await repo.putMemberGrant({tripId:trip.id, userSub:"nonmember",role:"MEMBER"});
+    for (const [method,path] of [["GET","versions"],["GET","versions/1"],["DELETE","versions/1"],["POST","versions/1/feedback"],["POST","ask"]]) {
+      expect((await request("nonmember",method,path,{question:"Stay?",versionNumber:1,text:"Hello"})).status).toBe(403);
+    }
+    expect(askGrounded).not.toHaveBeenCalled();
+  });
+
   it("isolates reads, feedback, diffs and assistant facts even with identical recipient labels", async () => {
     const { request, publish, askGrounded, repo, trip } = await setup();
     const first = await publish("one");
@@ -548,3 +627,12 @@ describe("Family proposal access", () => {
     expect((await request("two", "GET", "inbox")).data.proposals).toMatchObject([{ latestVersion: 2 }]);
   });
 });
+
+async function saveVerifiedParent(repo: InMemoryJaauKyaRepository, userSub: string) {
+  const email = userSub + "@example.com";
+  const profile = { userSub, email, verifiedEmail: email, displayName: "Parent", role: "parent" as const,
+    accountStatus: "active" as const, homeCity: "", preferredLanguage: "en-IN" as const,
+    onboardingCompleted: true, updatedAt: new Date().toISOString() };
+  await repo.putProfile(profile);
+  return email;
+}

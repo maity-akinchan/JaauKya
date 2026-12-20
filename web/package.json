@@ -13,7 +13,7 @@
     "@smithy/eventstream-codec": "^4.1.0",
     "@smithy/util-utf8": "^4.1.0",
     "lucide-react": "^0.475.0",
-    "next": "^15.2.3",
+    "next": "16.5.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -24,6 +24,6 @@
     "@types/react-dom": "^19.0.4",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
-    "vitest": "^3.2.7"
+    "vitest": "5.1.2"
   }
 }
