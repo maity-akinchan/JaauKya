@@ -15,6 +15,9 @@ new JaauKyaStack(app, "JaauKyaStack", {
   },
   allowedOrigins,
   bedrockModelId: process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0",
+  geminiApiKey: process.env.GEMINI_API_KEY,
+  geminiModelId: process.env.GEMINI_MODEL_ID ?? "gemini-4-hydrogen",
+  aiPrimaryProvider: process.env.AI_PRIMARY_PROVIDER ?? "bedrock",
   searchApiKey: process.env.SEARCH_API_KEY,
   searchApiProvider: process.env.SEARCH_API_PROVIDER ?? "tavily",
 });

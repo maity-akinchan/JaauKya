@@ -20,6 +20,12 @@ export interface JaauKyaStackProps extends cdk.StackProps {
   allowedOrigins?: string[];
   /** Amazon Bedrock model ID for grounded Q&A, AI moderation, and discovery synthesis. */
   bedrockModelId?: string;
+  /** Optional Google Gemini API key for automatic fallback when Bedrock is unavailable. */
+  geminiApiKey?: string;
+  /** Google Gemini model ID (default: gemini-4-hydrogen). */
+  geminiModelId?: string;
+  /** Primary AI provider ("bedrock" | "gemini"). Defaults to "bedrock". */
+  aiPrimaryProvider?: string;
   /** Optional external web-search API key for place search and upcoming events. */
   searchApiKey?: string;
   /** External web-search provider ("tavily" | "serper" | "brave"). */
@@ -34,10 +40,20 @@ export class JaauKyaStack extends cdk.Stack {
     super(scope, id, props);
 
     const bedrockModelId = props.bedrockModelId ?? "qwen.qwen3-32b-v1:0";
+    const geminiApiKey = props.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "";
+    const geminiModelId = props.geminiModelId ?? process.env.GEMINI_MODEL_ID ?? "gemini-4-hydrogen";
+    const aiPrimaryProvider = props.aiPrimaryProvider ?? process.env.AI_PRIMARY_PROVIDER ?? "bedrock";
     const allowedOrigins = props.allowedOrigins ?? ["http://localhost:3000"];
     const searchApiKey = props.searchApiKey ?? process.env.SEARCH_API_KEY ?? "";
     const searchApiProvider = props.searchApiProvider ?? process.env.SEARCH_API_PROVIDER ?? "tavily";
     const backendDir = path.resolve(__dirname, "../../backend/src/handlers");
+    const aiSharedEnv = {
+      BEDROCK_MODEL_ID: bedrockModelId,
+      GEMINI_API_KEY: geminiApiKey,
+      GEMINI_MODEL_ID: geminiModelId,
+      AI_PRIMARY_PROVIDER: aiPrimaryProvider,
+      AI_ENABLED: "true",
+    };
 
     // 1. Amazon Cognito User Pool with explicit admin, traveler & parent RBAC groups
     const userPool = new cognito.UserPool(this, "UserPool", {
@@ -57,6 +73,23 @@ export class JaauKyaStack extends cdk.Stack {
         requireSymbols: false,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      userVerification: {
+        emailSubject: "Your Jaau Kya? verification code",
+        emailStyle: cognito.VerificationEmailStyle.CODE,
+        emailBody: [
+          '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;background:#FAF7F2;padding:28px 16px;color:#141923;">',
+          '<div style="max-width:520px;margin:0 auto;background:#FFFFFF;border-radius:24px;padding:28px;border:1px solid #EFE7DC;">',
+          '<p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:1px;color:#EE7A44;text-transform:uppercase;">Jaau Kya?</p>',
+          '<h1 style="margin:0 0 10px;font-size:22px;color:#141923;">Verify your Jaau Kya? account</h1>',
+          '<p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#4B5563;">Plan trips with friends, compare stays and routes together, and share calm, transparent plans with family across India.</p>',
+          '<div style="background:#EAF4F4;border-radius:16px;padding:18px;text-align:center;margin:0 0 18px;">',
+          '<p style="margin:0 0 6px;font-size:12px;font-weight:700;color:#4B5563;">Your Jaau Kya? verification code</p>',
+          '<p style="margin:0;font-size:32px;font-weight:800;letter-spacing:6px;color:#141923;">{####}</p>',
+          '</div>',
+          '<p style="margin:0;font-size:12px;color:#6B7280;">Enter this code in the Jaau Kya? app to finish creating your account. If you did not request this email, you can safely ignore it.</p>',
+          '</div></div>',
+        ].join(""),
+      },
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
@@ -117,6 +150,7 @@ export class JaauKyaStack extends cdk.Stack {
       pointInTimeRecoverySpecification: {
         pointInTimeRecoveryEnabled: true,
       },
+      timeToLiveAttribute: "ttl",
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
@@ -192,7 +226,7 @@ export class JaauKyaStack extends cdk.Stack {
     const tripsFn = new nodejs.NodejsFunction(this, "TripsFn", {
       ...commonLambdaProps("TripsFn", "trips.ts"),
       timeout: cdk.Duration.seconds(25),
-      environment: { TABLE_NAME: table.tableName, BEDROCK_MODEL_ID: bedrockModelId },
+      environment: { TABLE_NAME: table.tableName, ...aiSharedEnv },
     });
     tripsFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ["bedrock:InvokeModel"], resources: [bedrockFoundationModelArn],
@@ -214,10 +248,12 @@ export class JaauKyaStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(25),
       environment: {
         TABLE_NAME: table.tableName,
-        BEDROCK_MODEL_ID: bedrockModelId,
+        SEARCH_API_KEY: searchApiKey,
+        SEARCH_API_PROVIDER: searchApiProvider,
+        ...aiSharedEnv,
       },
     });
-    table.grantReadData(assistantFn);
+    table.grantReadWriteData(assistantFn);
     assistantFn.addToRolePolicy(
       new iam.PolicyStatement({
         sid: "BedrockConverseGroundedQA",
@@ -304,7 +340,7 @@ export class JaauKyaStack extends cdk.Stack {
         TABLE_NAME: table.tableName,
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
-        BEDROCK_MODEL_ID: bedrockModelId,
+        ...aiSharedEnv,
       },
     });
     table.grantReadWriteData(spotsFn);
@@ -338,7 +374,7 @@ export class JaauKyaStack extends cdk.Stack {
         TABLE_NAME: table.tableName,
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
-        BEDROCK_MODEL_ID: bedrockModelId,
+        ...aiSharedEnv,
       },
     });
     table.grantReadWriteData(communityFn);
@@ -377,12 +413,12 @@ export class JaauKyaStack extends cdk.Stack {
         TABLE_NAME: table.tableName,
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
-        BEDROCK_MODEL_ID: bedrockModelId,
         SEARCH_API_KEY: searchApiKey,
         SEARCH_API_PROVIDER: searchApiProvider,
+        ...aiSharedEnv,
       },
     });
-    table.grantReadData(searchEventsFn);
+    table.grantReadWriteData(searchEventsFn);
     mediaBucket.grantRead(searchEventsFn);
     searchEventsFn.addToRolePolicy(
       new iam.PolicyStatement({
@@ -405,7 +441,7 @@ export class JaauKyaStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
-        BEDROCK_MODEL_ID: bedrockModelId,
+        ...aiSharedEnv,
       },
     });
     table.grantReadWriteData(adminFn);
@@ -486,6 +522,11 @@ export class JaauKyaStack extends cdk.Stack {
     httpApi.addRoutes({
       path: "/v1/trips/{tripId}/messages",
       methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      integration: tripsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/trips/{tripId}/messages/{messageId}/vote",
+      methods: [apigwv2.HttpMethod.POST],
       integration: tripsIntegration,
     });
     httpApi.addRoutes({
@@ -596,6 +637,11 @@ export class JaauKyaStack extends cdk.Stack {
       integration: communityIntegration,
     });
     httpApi.addRoutes({
+      path: "/v1/threads/{threadId}/helpful",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: communityIntegration,
+    });
+    httpApi.addRoutes({
       path: "/v1/reports",
       methods: [apigwv2.HttpMethod.POST],
       integration: communityIntegration,
@@ -616,6 +662,11 @@ export class JaauKyaStack extends cdk.Stack {
     // AI Place Search & Upcoming Events routes (v2)
     httpApi.addRoutes({
       path: "/v1/search/places",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: searchEventsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/places/enrich",
       methods: [apigwv2.HttpMethod.POST],
       integration: searchEventsIntegration,
     });
@@ -663,6 +714,11 @@ export class JaauKyaStack extends cdk.Stack {
     });
     httpApi.addRoutes({
       path: "/v1/admin/spots/{spotId}",
+      methods: [apigwv2.HttpMethod.PUT],
+      integration: adminIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/admin/regions/{regionCode}/poster",
       methods: [apigwv2.HttpMethod.PUT],
       integration: adminIntegration,
     });
