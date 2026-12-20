@@ -1027,7 +1027,45 @@ export class DynamoTripRepository implements FullRepositoryPort {
         Item: item,
       })
     );
+    if (stored.phoneHash) {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: {
+            PK: `PHONE_HASH#${stored.phoneHash}`,
+            SK: "PROFILE",
+            entityType: "PHONE_HASH_LOOKUP",
+            userSub: stored.userSub,
+            displayName: stored.displayName,
+            avatarUrl: stored.avatarUrl,
+            phoneHash: stored.phoneHash,
+          },
+        })
+      );
+    }
     return stored;
+  }
+
+  async getProfilesByPhoneHashes(hashes: string[]): Promise<Array<{ userSub: string; displayName: string; avatarUrl?: string; phoneHash: string }>> {
+    const unique = [...new Set(hashes)].slice(0, 500);
+    const results = await Promise.all(
+      unique.map(async (phoneHash) => {
+        const res = await this.doc.send(
+          new GetCommand({
+            TableName: this.tableName,
+            Key: { PK: `PHONE_HASH#${phoneHash}`, SK: "PROFILE" },
+          })
+        );
+        if (!res.Item?.userSub) return null;
+        return {
+          userSub: String(res.Item.userSub),
+          displayName: String(res.Item.displayName ?? "Traveler"),
+          avatarUrl: typeof res.Item.avatarUrl === "string" ? res.Item.avatarUrl : undefined,
+          phoneHash,
+        };
+      })
+    );
+    return results.filter((x): x is NonNullable<typeof x> => x !== null);
   }
 
   async getProfileByEmail(email: string): Promise<UserProfile | null> {

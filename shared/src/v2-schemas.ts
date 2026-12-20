@@ -33,6 +33,7 @@ export const UserProfileSchema = z.object({
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
   onboardingCompleted: z.boolean().default(false),
   avatarUrl: z.string().optional(),
+  phoneHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   updatedAt: z.string(),
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;
@@ -46,6 +47,7 @@ export const UpdateProfileRequestSchema = z.object({
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
   onboardingCompleted: z.boolean().default(true),
   avatarUrl: z.string().optional(),
+  phoneHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
 });
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 
@@ -677,3 +679,26 @@ export const EnrichPlaceResponseSchema = z.object({
 });
 export type EnrichPlaceResponse = z.infer<typeof EnrichPlaceResponseSchema>;
 export type AdminOverviewResponse = z.infer<typeof AdminOverviewResponseSchema>;
+
+/**
+ * Normalizes an Indian mobile number to uniform E.164 format (+91XXXXXXXXXX).
+ * Returns null if the input is not a valid 10-digit Indian mobile number (starting with 6-9).
+ */
+export function normalizeIndianPhone(raw: string): string | null {
+  const digits = raw.replace(/[\s\-()]/g, "");
+  const match = /^(?:\+91|91|0)?([6-9]\d{9})$/.exec(digits);
+  return match ? `+91${match[1]}` : null;
+}
+
+export const MatchContactsRequestSchema = z.object({
+  hashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(500),
+});
+export type MatchContactsRequest = z.infer<typeof MatchContactsRequestSchema>;
+
+export const MatchedContactSchema = z.object({
+  userSub: z.string().min(1),
+  displayName: z.string().min(1),
+  avatarUrl: z.string().optional(),
+  phoneHash: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type MatchedContact = z.infer<typeof MatchedContactSchema>;

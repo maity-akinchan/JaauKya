@@ -8,6 +8,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import {
   CreateCircleConnectionRequestSchema,
+  MatchContactsRequestSchema,
   UpdateProfileRequestSchema,
   type CircleConnection,
   type SelfAssignableRole,
@@ -155,6 +156,7 @@ export function createProfileHandler(
           preferredLanguage: body.preferredLanguage,
           onboardingCompleted: body.onboardingCompleted,
           avatarUrl: body.avatarUrl,
+          phoneHash: body.phoneHash === null ? undefined : (body.phoneHash ?? existing?.phoneHash),
           updatedAt: new Date().toISOString(),
         };
         const saved = await repo.putProfile(profile);
@@ -170,6 +172,13 @@ export function createProfileHandler(
           onboardingCompleted: saved.onboardingCompleted,
         });
         return jsonResponse(200, { profile: saved });
+      }
+
+      if (method === "POST" && path === "/v1/circle/contacts/match") {
+        const body = parseJsonBody(event, MatchContactsRequestSchema);
+        const rawMatches = await (repo as { getProfilesByPhoneHashes?: (h: string[]) => Promise<Array<{ userSub: string; displayName: string; avatarUrl?: string; phoneHash: string }>> }).getProfilesByPhoneHashes?.(body.hashes) ?? [];
+        const matches = rawMatches.filter((m) => m.userSub !== auth.sub);
+        return jsonResponse(200, { matches });
       }
 
       // Single-use invitations link verified accounts, never grant trip access.

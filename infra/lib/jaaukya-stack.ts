@@ -703,7 +703,7 @@ export class JaauKyaStack extends cdk.Stack {
       integration: updatesIntegration,
     });
 
-    for (const path of ["/v1/circle/invites", "/v1/circle/invites/redeem"]) {
+    for (const path of ["/v1/circle/invites", "/v1/circle/invites/redeem", "/v1/circle/contacts/match"]) {
       httpApi.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: profileIntegration });
     }
 

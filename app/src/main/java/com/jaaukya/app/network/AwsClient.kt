@@ -559,6 +559,13 @@ class AwsGatewayClient(
         }
     }
 
+    internal suspend fun matchContacts(hashes: List<String>): Result<List<MatchedContact>> =
+        runSafeCall("Couldn’t match contacts.") {
+            if (hashes.isEmpty()) return@runSafeCall emptyList()
+            val body = json.encodeToString(MatchContactsRequest(hashes.distinct().take(500)))
+            json.decodeFromString<MatchContactsEnvelope>(authenticatedRequest("circle/contacts/match", body)).matches
+        }
+
     internal suspend fun createCircleInvite() = runSafeCall("Couldn’t create invite.") {
         org.json.JSONObject(authenticatedRequest("circle/invites", "{}")).getString("code")
     }

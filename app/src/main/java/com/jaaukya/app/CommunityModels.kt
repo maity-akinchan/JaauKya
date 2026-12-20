@@ -62,6 +62,7 @@ data class UserProfile(
     val preferredLanguage: String = "en-IN",
     val onboardingCompleted: Boolean = false,
     val avatarUrl: String? = null,
+    val phoneHash: String? = null,
     val updatedAt: String = "",
 ) {
     val isParent: Boolean get() = role.equals("parent", ignoreCase = true)
@@ -724,4 +725,32 @@ fun AsyncLocalOrRemoteImage(
             )
         }
     }
+}
+
+@Serializable
+data class MatchContactsRequest(val hashes: List<String>)
+
+@Serializable
+data class MatchedContact(
+    val userSub: String,
+    val displayName: String,
+    val avatarUrl: String? = null,
+    val phoneHash: String,
+)
+
+@Serializable
+data class MatchContactsEnvelope(val matches: List<MatchedContact> = emptyList())
+
+/** Normalizes an Indian mobile number to uniform +91XXXXXXXXXX format, or null if invalid. */
+fun normalizeIndianPhone(raw: String): String? {
+    val digits = raw.replace(Regex("[\\s\\-()]"), "")
+    val match = Regex("^(?:\\+91|91|0)?([6-9]\\d{9})$").matchEntire(digits) ?: return null
+    return "+91${match.groupValues[1]}"
+}
+
+/** Salted SHA-256 hash of a normalized +91XXXXXXXXXX phone number for privacy-preserving matching. */
+fun hashIndianPhone(e164: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest("jaaukya-in-v1:$e164".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
 }
