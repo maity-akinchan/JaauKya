@@ -1,11 +1,5 @@
 package com.jaaukya.app
 
-import android.app.Activity
-import android.content.Intent
-import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,6 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,7 +28,6 @@ import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 data class CompanionBubble(
     val id: String = newId(),
@@ -55,12 +49,9 @@ fun ParentCompanionChat(
     onSendFeedback: (suspend (Feedback) -> Result<Feedback>)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var language by rememberSaveable(trip.id) { mutableStateOf("hi-IN") }
     var draft by rememberSaveable(trip.id) { mutableStateOf("") }
-    var voiceReplyEnabled by rememberSaveable(trip.id) { mutableStateOf(false) }
-    var isSpeaking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var sending by remember { mutableStateOf(false) }
@@ -69,7 +60,7 @@ fun ParentCompanionChat(
         mutableStateListOf(
             CompanionBubble(
                 isParent = false,
-                text = "Namaste! Ask me anything about ${trip.title} in Hindi, English, Bengali, or Hinglish — you can interrupt me anytime.",
+                text = "Namaste! Ask me anything about ${trip.title} in Hindi, English, Bengali, or Hinglish — tap Live voice for a hands-free chat you can interrupt anytime.",
             ),
         )
     }
@@ -91,90 +82,52 @@ fun ParentCompanionChat(
         }
     }
 
-    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
-    DisposableEffect(context) {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts = engine
-            }
-        }
-        onDispose {
-            engine.stop()
-            engine.shutdown()
-        }
-    }
-
-    fun interruptNow() {
-        tts?.stop()
-        isSpeaking = false
+    fun cancelActiveJob() {
         activeJob?.cancel()
         activeJob = null
         busy = false
     }
 
-    fun speak(text: String, lang: String) {
-        if (!voiceReplyEnabled) return
-        val engine = tts ?: return
-        val locale = when (lang) {
-            "hi-IN", "hinglish" -> Locale("hi", "IN")
-            "bn-IN" -> Locale("bn", "IN")
-            else -> Locale("en", "IN")
-        }
-        engine.language = locale
-        isSpeaking = true
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, newId())
-    }
+    lateinit var ask: (String, Boolean) -> Unit
 
-    fun ask(questionText: String, reset: Boolean = false) {
+    val voice = rememberHandsFreeVoiceAgent(
+        language = language,
+        onFinalUtterance = { spoken -> ask(spoken, false) },
+        onInterimTranscript = { interim -> draft = interim },
+        onInterrupt = ::cancelActiveJob,
+        onNotice = { notice = it },
+    )
+    val handsFree by voice.handsFree
+    val voiceReplyEnabled by voice.voiceEnabled
+    val listening by voice.listening
+    val isSpeaking by voice.isSpeaking
+
+    ask = { questionText: String, reset: Boolean ->
         val cleaned = questionText.trim().take(500)
-        if (cleaned.isBlank()) return
-        interruptNow()
-        draft = ""
-        onQuestion(cleaned)
-        notice = ""
-        messages.add(CompanionBubble(isParent = true, text = cleaned))
-        busy = true
-        activeJob = scope.launch {
-            val result = if (aws.isConfigured && (versionNumber != null || trip.revision > 0)) {
-                aws.askConcern(trip, cleaned, language, versionNumber, resetConversation = reset)
-            } else {
-                Result.success(matchConcernLocally(trip, cleaned, language))
+        if (cleaned.isNotBlank()) {
+            cancelActiveJob()
+            draft = ""
+            onQuestion(cleaned)
+            notice = ""
+            messages.add(CompanionBubble(isParent = true, text = cleaned))
+            busy = true
+            activeJob = scope.launch {
+                val result = if (aws.isConfigured && (versionNumber != null || trip.revision > 0)) {
+                    aws.askConcern(trip, cleaned, language, versionNumber, resetConversation = reset)
+                } else {
+                    Result.success(matchConcernLocally(trip, cleaned, language))
+                }
+                result.onSuccess { analysis ->
+                    messages.add(CompanionBubble(isParent = false, text = analysis.answerSummary, analysis = analysis))
+                    voice.speak(analysis.answerSummary, language)
+                }.onFailure { err ->
+                    // A failed access check must not be answered from a cached proposal.
+                    notice = err.message ?: "Couldn’t check this version. Please try again."
+                    voice.notifyAfterTurnError()
+                }
+                busy = false
             }
-            result.onSuccess { analysis ->
-                messages.add(CompanionBubble(isParent = false, text = analysis.answerSummary, analysis = analysis))
-                speak(analysis.answerSummary, language)
-            }.onFailure { err ->
-                // A failed access check must not be answered from a cached proposal.
-                notice = err.message ?: "Couldn’t check this version. Please try again."
-            }
-            busy = false
         }
-    }
-
-    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if (spoken.isNotBlank()) ask(spoken)
-        }
-    }
-
-    fun launchMic() {
-        interruptNow()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE,
-                when (language) {
-                    "hi-IN", "hinglish" -> "hi-IN"
-                    "bn-IN" -> "bn-IN"
-                    else -> "en-IN"
-                },
-            )
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask about ${trip.title}…")
-        }
-        runCatching { voiceLauncher.launch(intent) }
-            .onFailure { notice = "Voice input isn't available on this device — type below instead." }
     }
 
     Column(
@@ -192,13 +145,13 @@ fun ParentCompanionChat(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             supportedLanguages.forEach { (code, label) ->
-                DarkFilterPill(label, language == code, { language = code })
+                DarkFilterPill(label, language == code, {
+                    voice.interruptNow(false)
+                    language = code
+                })
             }
             Surface(
-                onClick = {
-                    voiceReplyEnabled = !voiceReplyEnabled
-                    if (!voiceReplyEnabled) interruptNow()
-                },
+                onClick = { voice.toggleVoiceReplies() },
                 shape = CircleShape,
                 color = if (voiceReplyEnabled) JaauKyaColors.PastelMint else JaauKyaColors.Canvas,
             ) {
@@ -208,7 +161,7 @@ fun ParentCompanionChat(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        if (voiceReplyEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                        if (voiceReplyEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                         contentDescription = "Toggle voice reply",
                         tint = JaauKyaColors.Charcoal,
                         modifier = Modifier.size(16.dp),
@@ -216,28 +169,57 @@ fun ParentCompanionChat(
                     Text(if (voiceReplyEnabled) "Voice on" else "Muted", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            Surface(
+                onClick = { voice.toggleHandsFree() },
+                shape = CircleShape,
+                color = if (handsFree) JaauKyaColors.Coral else JaauKyaColors.Charcoal,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        if (handsFree) Icons.Rounded.CallEnd else Icons.Rounded.Call,
+                        contentDescription = if (handsFree) "End live voice" else "Start live voice",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        if (handsFree) "End live" else "Live voice",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                    )
+                }
+            }
         }
 
-        if (isSpeaking || busy) {
+        if (handsFree || listening || isSpeaking || busy) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(JaauKyaColors.CoralSoft)
+                    .background(if (listening) JaauKyaColors.PastelMint else JaauKyaColors.CoralSoft)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    if (busy) "SafarSaathi is checking the plan…" else "SafarSaathi is speaking…",
+                    when {
+                        busy -> "SafarSaathi is checking the plan…"
+                        isSpeaking -> "Speaking… tap Interrupt to talk"
+                        listening -> "Listening… speak naturally"
+                        else -> "Live voice active"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = JaauKyaColors.CoralDeep,
+                    color = if (listening) JaauKyaColors.StatusGreen else JaauKyaColors.CoralDeep,
                 )
                 CoralPillButton(
-                    text = "Interrupt",
+                    text = if (isSpeaking || busy) "Interrupt" else "Stop",
                     leadingIcon = Icons.Rounded.Stop,
-                    onClick = ::interruptNow,
+                    onClick = { voice.interruptNow(true) },
                     soft = false,
                 )
             }
@@ -345,7 +327,7 @@ fun ParentCompanionChat(
                                     ) {
                                         analysis.followUpPrompts.take(3).forEach { prompt ->
                                             Surface(
-                                                onClick = { ask(prompt) },
+                                                onClick = { ask(prompt, false) },
                                                 shape = CircleShape,
                                                 color = JaauKyaColors.PastelSky,
                                             ) {
@@ -374,16 +356,16 @@ fun ParentCompanionChat(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CircleIconButton(
-                icon = Icons.Rounded.Mic,
-                contentDescription = "Speak or interrupt",
-                containerColor = JaauKyaColors.CoralSoft,
-                iconTint = JaauKyaColors.CoralDeep,
-                onClick = ::launchMic,
+                icon = if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = if (listening) "Send spoken question" else "Speak or interrupt",
+                containerColor = if (listening) JaauKyaColors.StatusGreen else JaauKyaColors.CoralSoft,
+                iconTint = if (listening) Color.White else JaauKyaColors.CoralDeep,
+                onClick = { voice.toggleMic() },
             )
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it.take(400) },
-                placeholder = { Text("Ask in Hindi, English, Bengali…") },
+                placeholder = { Text(if (listening) "Listening…" else "Ask in Hindi, English, Bengali…") },
                 singleLine = true,
                 shape = CircleShape,
                 modifier = Modifier.weight(1f),
@@ -393,7 +375,7 @@ fun ParentCompanionChat(
                 contentDescription = "Ask",
                 containerColor = JaauKyaColors.Coral,
                 iconTint = Color.White,
-                onClick = { ask(draft) },
+                onClick = { ask(draft, false) },
             )
         }
     }

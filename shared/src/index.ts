@@ -8,3 +8,4 @@ export * from "./seeds/events.js";
 export * from "./seeds/trip-templates.js";
 export * from "./v2-helpers.js";
 export * from "./safe-links.js";
+export * from "./trip-match.js";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -8,22 +8,29 @@ import {
   Hash,
   Inbox as InboxIcon,
   MessageCircle,
+  Mic,
+  PhoneCall,
+  PhoneOff,
   Pin,
   Plus,
   RefreshCw,
   Search,
   Send,
   Sparkles,
+  Square,
   Ticket,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
-import type { CircleConnection, Trip } from "@jaaukya/shared";
+import { matchTripsFromUtterance, type CircleConnection, type Trip } from "@jaaukya/shared";
 import { AuthGate } from "@/components/AuthGate";
 import { AppShell } from "@/components/AppShell";
 import { TripRoom } from "@/components/TripRoom";
 import { apiFetch, askConcern, fetchCircle, fetchInbox, fetchTrips, type InboxProposal } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
+import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 
 type Kind = "direct" | "group" | "invite";
 type FilterTab = "all" | "direct" | "group" | "trips";
@@ -40,6 +47,13 @@ type Room = {
 type Message = { id: string; authorSub: string; authorName: string; text: string; createdAt: string };
 type TaggedTrip = { id: string; title: string; destination: string; versionNumber?: number };
 type GuideTurn = { id: string; role: "user" | "assistant"; text: string; showTripPicker?: boolean };
+
+const GUIDE_LANGUAGES: Array<{ code: VoiceLang; label: string }> = [
+  { code: "en-IN", label: "English" },
+  { code: "hi-IN", label: "हिन्दी" },
+  { code: "bn-IN", label: "বাংলা" },
+  { code: "hinglish", label: "Hinglish" },
+];
 
 const SAFAR_SAATHI_ID = "__safarsaathi__";
 const REQUESTS_VIEW_ID = "__requests__";
@@ -141,17 +155,21 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
   const [loaded, setLoaded] = useState(!isTraveler);
   const [refresh, setRefresh] = useState(0);
 
-  // SafarSaathi 1-on-1 DM state with #trip tagging
+  // SafarSaathi 1-on-1 full-duplex voice & chat DM state with hands-free trip querying
   const [taggedTrip, setTaggedTrip] = useState<TaggedTrip | null>(null);
+  const [guideLang, setGuideLang] = useState<VoiceLang>("en-IN");
   const [guideDraft, setGuideDraft] = useState("");
   const [guideBusy, setGuideBusy] = useState(false);
+  const [guideNotice, setGuideNotice] = useState("");
   const [guideTurns, setGuideTurns] = useState<GuideTurn[]>([
     {
       id: "welcome",
       role: "assistant",
-      text: "Namaste! Message me directly anytime. Type #trip to pick a trip you want to talk about.",
+      text: "Namaste! Ask me directly in voice or text. Say a trip name like “check my Manali trip” or tap Live voice for hands-free chat.",
     },
   ]);
+  const guideAbortRef = useRef<AbortController | null>(null);
+  const sendGuideRef = useRef<(raw: string) => Promise<void>>(async () => {});
 
   const isGuide = selected === SAFAR_SAATHI_ID;
   const isRequests = selected === REQUESTS_VIEW_ID;
@@ -259,11 +277,30 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
     };
   }, [session, selected, refresh, isTraveler, isGuide, isTripChat]);
 
+  const cancelGuideRequest = useCallback(() => {
+    if (guideAbortRef.current) {
+      guideAbortRef.current.abort();
+      guideAbortRef.current = null;
+    }
+    setGuideBusy(false);
+  }, []);
+
+  const guideVoice = useHandsFreeVoiceAgent({
+    session,
+    language: guideLang,
+    onFinalUtterance: (spoken) => void sendGuideRef.current(spoken),
+    onInterimTranscript: (interim) => setGuideDraft(interim),
+    onInterrupt: cancelGuideRequest,
+    onNotice: setGuideNotice,
+  });
+
   function open(id: string) {
+    if (id !== SAFAR_SAATHI_ID) guideVoice.interruptNow(false);
     select(id);
     setMessages([]);
     setPeople([]);
     setError("");
+    setGuideNotice("");
   }
 
   async function post(body: object, form?: HTMLFormElement) {
@@ -290,60 +327,123 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
     }
   }
 
-  function selectGuideTrip(trip: TaggedTrip) {
+  function selectGuideTrip(trip: TaggedTrip, announce = true) {
     setTaggedTrip(trip);
-    setGuideTurns((prev) => [
-      ...prev,
-      {
-        id: `ctx-${Date.now()}`,
-        role: "assistant",
-        text: `Got it — we're talking about ${trip.title}. What would you like to check or plan?`,
-      },
-    ]);
+    if (announce) {
+      const reply = `Got it — we're talking about ${trip.title}. What would you like to check?`;
+      setGuideTurns((prev) => [...prev, { id: `ctx-${Date.now()}`, role: "assistant", text: reply }]);
+      guideVoice.speak(reply, guideLang);
+    }
   }
 
-  async function sendGuideMessage(rawText: string) {
+  const sendGuideMessage = useCallback(async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || guideBusy) return;
+    if (!text) return;
+    cancelGuideRequest();
     setGuideDraft("");
     setError("");
+    setGuideNotice("");
 
     const userTurn: GuideTurn = { id: `u-${Date.now()}`, role: "user", text };
-    const wantsTripPicker = /^#trip\b/i.test(text) || (!taggedTrip && /#trip\b/i.test(text));
-    if (wantsTripPicker || !taggedTrip) {
+    const matched = matchTripsFromUtterance(text, availableTrips, taggedTrip?.id);
+
+    let activeTrip = taggedTrip;
+    let questionToAsk = text.replace(/#trip\b/gi, "").trim() || text;
+
+    if (matched.intent === "list_trips") {
+      const names = availableTrips.slice(0, 4).map((t) => t.title).join(", ");
+      const reply = availableTrips.length
+        ? `You have ${availableTrips.length} trip${availableTrips.length === 1 ? "" : "s"}: ${names}. Which one would you like to talk about?`
+        : "You don't have any trips available yet. Create or open a trip first, then ask me here.";
       setGuideTurns((prev) => [
         ...prev,
         userTurn,
-        {
-          id: `pick-${Date.now()}`,
-          role: "assistant",
-          text: availableTrips.length
-            ? "Which trip would you like to talk about? Pick one below:"
-            : "You don't have any trips available yet. Create or open a trip first, then tag #trip here.",
-          showTripPicker: availableTrips.length > 0,
-        },
+        { id: `pick-${Date.now()}`, role: "assistant", text: reply, showTripPicker: availableTrips.length > 0 },
       ]);
+      guideVoice.speak(reply, guideLang);
+      return;
+    }
+
+    if (matched.intent === "ambiguous") {
+      const names = matched.matches.map((t) => t.title).join(" or ");
+      const reply = `I found more than one match: ${names}. Which trip did you mean?`;
+      setGuideTurns((prev) => [
+        ...prev,
+        userTurn,
+        { id: `amb-${Date.now()}`, role: "assistant", text: reply, showTripPicker: true },
+      ]);
+      guideVoice.speak(reply, guideLang);
+      return;
+    }
+
+    if (matched.intent === "select_trip") {
+      activeTrip = matched.trip;
+      setTaggedTrip(matched.trip);
+      if (!matched.question) {
+        const reply = `Switched to ${matched.trip.title}. What would you like to check or plan?`;
+        setGuideTurns((prev) => [...prev, userTurn, { id: `ctx-${Date.now()}`, role: "assistant", text: reply }]);
+        guideVoice.speak(reply, guideLang);
+        return;
+      }
+      questionToAsk = matched.question;
+    }
+
+    if (!activeTrip) {
+      const names = availableTrips.slice(0, 3).map((t) => t.title).join(", ");
+      const reply = availableTrips.length
+        ? `Which trip should I check? You can say or tap ${names}.`
+        : "You don't have any trips available yet. Create or open a trip first, then ask me here.";
+      setGuideTurns((prev) => [
+        ...prev,
+        userTurn,
+        { id: `pick-${Date.now()}`, role: "assistant", text: reply, showTripPicker: availableTrips.length > 0 },
+      ]);
+      guideVoice.speak(reply, guideLang);
       return;
     }
 
     setGuideTurns((prev) => [...prev, userTurn]);
     setGuideBusy(true);
+    const controller = new AbortController();
+    guideAbortRef.current = controller;
     try {
-      const cleaned = text.replace(/#trip\b/gi, "").trim() || text;
-      const analysis = await askConcern(session, taggedTrip.id, cleaned, "en-IN", taggedTrip.versionNumber);
+      const analysis = await askConcern(
+        session,
+        activeTrip.id,
+        questionToAsk,
+        guideLang,
+        activeTrip.versionNumber,
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      const prefix = matched.intent === "select_trip" && taggedTrip?.id !== activeTrip.id
+        ? `Checking ${activeTrip.title} — `
+        : "";
+      const reply = `${prefix}${analysis.answerSummary}`;
       setGuideTurns((prev) => [
         ...prev,
-        { id: `a-${Date.now()}`, role: "assistant", text: analysis.answerSummary },
+        { id: `a-${Date.now()}`, role: "assistant", text: reply },
       ]);
-    } catch {
-      setGuideTurns((prev) => [
-        ...prev,
-        { id: `err-${Date.now()}`, role: "assistant", text: "Couldn’t check that trip right now. Please try again." },
-      ]);
+      guideVoice.speak(reply, guideLang);
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setGuideTurns((prev) => [
+          ...prev,
+          { id: `err-${Date.now()}`, role: "assistant", text: "Couldn’t check that trip right now. Please try again." },
+        ]);
+        guideVoice.notifyAfterTurnError();
+      }
     } finally {
-      setGuideBusy(false);
+      if (guideAbortRef.current === controller) {
+        guideAbortRef.current = null;
+        setGuideBusy(false);
+      }
     }
-  }
+  }, [availableTrips, cancelGuideRequest, guideLang, guideVoice, session, taggedTrip]);
+
+  useEffect(() => {
+    sendGuideRef.current = sendGuideMessage;
+  }, [sendGuideMessage]);
 
   // Build unified WhatsApp-style chat list (SafarSaathi pinned first, then trips, DMs, groups)
   const unifiedRows = useMemo(() => {
@@ -641,34 +741,115 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
         </div>
       )}
 
-      {/* SafarSaathi 1-on-1 DM View with #trip tagging */}
+      {/* SafarSaathi 1-on-1 full-duplex voice & chat DM with hands-free trip querying */}
       {isGuide && (
         <section className={panel + " space-y-4"}>
-          <div className="flex flex-wrap items-center gap-2">
-            {taggedTrip ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF4F4] px-3 py-1 text-xs font-bold text-[#123f42]">
-                <Hash size={13} />
-                {taggedTrip.title}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {taggedTrip ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF4F4] px-3 py-1 text-xs font-bold text-[#123f42]">
+                  <Hash size={13} />
+                  {taggedTrip.title}
+                  <button
+                    type="button"
+                    aria-label="Clear tagged trip"
+                    onClick={() => setTaggedTrip(null)}
+                    className="ml-1 hover:opacity-70"
+                  >
+                    <X size={13} />
+                  </button>
+                </span>
+              ) : (
                 <button
                   type="button"
-                  aria-label="Clear tagged trip"
-                  onClick={() => setTaggedTrip(null)}
-                  className="ml-1 hover:opacity-70"
+                  onClick={() => void sendGuideMessage("#trip")}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#FFF4EA] px-3 py-1 text-xs font-bold text-[#B85C14]"
                 >
-                  <X size={13} />
+                  <Hash size={13} />
+                  Tag a trip (#trip)
                 </button>
-              </span>
-            ) : (
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {GUIDE_LANGUAGES.map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  onClick={() => {
+                    guideVoice.interruptNow(false);
+                    setGuideLang(l.code);
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                    guideLang === l.code
+                      ? "bg-[#141923] text-white"
+                      : "bg-[#FAF8F5] text-[#6B7280] hover:text-[#141923]"
+                  }`}
+                >
+                  {l.label}
+                </button>
+              ))}
               <button
                 type="button"
-                onClick={() => void sendGuideMessage("#trip")}
-                className="inline-flex items-center gap-1 rounded-full bg-[#FFF4EA] px-3 py-1 text-xs font-bold text-[#B85C14]"
+                onClick={guideVoice.toggleVoiceReplies}
+                aria-label={guideVoice.voiceEnabled ? "Mute voice replies" : "Enable voice replies"}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                  guideVoice.voiceEnabled ? "bg-[#EAF6F0] text-[#1D7A56]" : "bg-[#FAF8F5] text-[#6B7280]"
+                }`}
               >
-                <Hash size={13} />
-                Tag a trip (#trip)
+                {guideVoice.voiceEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
               </button>
-            )}
+              <button
+                type="button"
+                onClick={guideVoice.toggleHandsFree}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                  guideVoice.handsFree
+                    ? "bg-[#EE7A44] text-white shadow-xs"
+                    : "bg-[#141923] text-white hover:opacity-90"
+                }`}
+              >
+                {guideVoice.handsFree ? <PhoneOff size={13} /> : <PhoneCall size={13} />}
+                {guideVoice.handsFree ? "End live" : "Live voice"}
+              </button>
+            </div>
           </div>
+
+          {(guideVoice.handsFree || guideVoice.listening || guideVoice.isSpeaking || guideBusy) && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex items-center justify-between gap-2 rounded-2xl px-4 py-2 ${
+                guideVoice.listening ? "bg-[#EAF6F0]" : "bg-[#FCE0CE]"
+              }`}
+            >
+              <span
+                className={`text-xs font-bold ${
+                  guideVoice.listening ? "text-[#1D7A56]" : "text-[#B85C14]"
+                }`}
+              >
+                {guideBusy
+                  ? "SafarSaathi is checking your trip…"
+                  : guideVoice.isSpeaking
+                    ? "Speaking… tap Interrupt to talk"
+                    : guideVoice.listening
+                      ? "Listening… say a trip name or question"
+                      : "Live voice active"}
+              </span>
+              <button
+                type="button"
+                onClick={() => guideVoice.interruptNow(true)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#EE7A44] px-3 py-1 text-xs font-extrabold text-white"
+              >
+                <Square size={11} />
+                {guideVoice.isSpeaking || guideBusy ? "Interrupt" : "Stop"}
+              </button>
+            </div>
+          )}
+
+          {guideNotice && (
+            <p role="status" className="text-xs font-bold text-[#B85C14]">
+              {guideNotice}
+            </p>
+          )}
 
           <div className="max-h-[52dvh] space-y-3 overflow-y-auto" aria-live="polite">
             {guideTurns.map((t) => (
@@ -728,16 +909,33 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
               void sendGuideMessage(guideDraft);
             }}
           >
+            <button
+              type="button"
+              onClick={guideVoice.toggleMic}
+              aria-label={guideVoice.listening ? "Send spoken message" : "Speak to SafarSaathi"}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition ${
+                guideVoice.listening
+                  ? "bg-[#1D7A56] text-white"
+                  : "bg-[#FCE0CE] text-[#B85C14] hover:opacity-90"
+              }`}
+            >
+              {guideVoice.listening ? <Square size={18} /> : <Mic size={18} />}
+            </button>
             <input
               className={field + " min-w-0 flex-1 rounded-full px-4"}
               value={guideDraft}
               onChange={(e) => setGuideDraft(e.target.value.slice(0, 600))}
-              placeholder={taggedTrip ? `Ask about ${taggedTrip.title}…` : "Type #trip to choose a trip…"}
-              disabled={guideBusy}
+              placeholder={
+                guideVoice.listening
+                  ? "Listening…"
+                  : taggedTrip
+                    ? `Ask about ${taggedTrip.title}…`
+                    : "Say or type a trip name, or #trip…"
+              }
             />
             <button
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#123f42] text-white disabled:opacity-40"
-              disabled={guideBusy || !guideDraft.trim()}
+              disabled={!guideDraft.trim()}
               aria-label="Send"
             >
               <Send size={18} />

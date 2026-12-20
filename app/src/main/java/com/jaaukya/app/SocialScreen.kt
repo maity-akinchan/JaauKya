@@ -26,6 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.*
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -83,13 +86,35 @@ internal fun SocialScreen(
     }
     var guideOpen by remember { mutableStateOf(false) }
     var taggedTrip by remember { mutableStateOf<Trip?>(null) }
+    var guideLang by rememberSaveable { mutableStateOf(language.ifBlank { "en-IN" }) }
     var guideDraft by remember { mutableStateOf("") }
     var guideBusy by remember { mutableStateOf(false) }
+    var guideNotice by remember { mutableStateOf("") }
+    var guideJob by remember { mutableStateOf<Job?>(null) }
     val guideTurns = remember {
         mutableStateListOf(
-            Triple("welcome", false, "Namaste! Message me directly anytime. Type #trip to choose a trip to talk about."),
+            Triple("welcome", false, "Namaste! Ask me directly in voice or text. Say a trip name like “check my Manali trip” or tap Live voice for hands-free chat."),
         )
     }
+
+    fun cancelGuideJob() {
+        guideJob?.cancel()
+        guideJob = null
+        guideBusy = false
+    }
+
+    lateinit var sendGuideVoice: (String) -> Unit
+    val guideVoice = rememberHandsFreeVoiceAgent(
+        language = guideLang,
+        onFinalUtterance = { spoken -> sendGuideVoice(spoken) },
+        onInterimTranscript = { interim -> guideDraft = interim },
+        onInterrupt = ::cancelGuideJob,
+        onNotice = { guideNotice = it },
+    )
+    val guideHandsFree by guideVoice.handsFree
+    val guideVoiceOn by guideVoice.voiceEnabled
+    val guideListening by guideVoice.listening
+    val guideSpeaking by guideVoice.isSpeaking
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -117,6 +142,7 @@ internal fun SocialScreen(
     fun back() {
         if (busy) return
         if (guideOpen) {
+            guideVoice.interruptNow(false)
             guideOpen = false
             return
         }
@@ -390,35 +416,168 @@ internal fun SocialScreen(
             guideOpen -> {
                 fun sendGuide(raw: String) {
                     val text = raw.trim()
-                    if (text.isBlank() || guideBusy) return
+                    if (text.isBlank()) return
+                    cancelGuideJob()
                     guideDraft = ""
+                    guideNotice = ""
                     guideTurns.add(Triple(newId(), true, text))
-                    val wantsPicker = Regex("^#trip\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
-                        (taggedTrip == null && Regex("#trip\\b", RegexOption.IGNORE_CASE).containsMatchIn(text))
-                    val activeTrip = taggedTrip
-                    if (wantsPicker || activeTrip == null) {
-                        guideTurns.add(
-                            Triple(
-                                "pick-${newId()}",
-                                false,
-                                if (trips.isNotEmpty()) "Which trip would you like to talk about? Tap one below."
-                                else "Create or open a trip first, then tag #trip here.",
-                            ),
-                        )
+
+                    val matched = matchTripsFromUtterance(text, trips, taggedTrip?.id)
+                    var activeTrip = taggedTrip
+                    var questionToAsk = text.replace(Regex("#trip\\b", RegexOption.IGNORE_CASE), "").trim().ifBlank { text }
+
+                    when (matched) {
+                        is TripMatchResult.ListTrips -> {
+                            val names = trips.take(4).joinToString(", ") { it.title }
+                            val reply = if (trips.isNotEmpty()) {
+                                "You have ${trips.size} trip${if (trips.size == 1) "" else "s"}: $names. Which one would you like to talk about?"
+                            } else {
+                                "You don't have any trips available yet. Create or open a trip first, then ask me here."
+                            }
+                            guideTurns.add(Triple("pick-${newId()}", false, reply))
+                            guideVoice.speak(reply, guideLang)
+                            return
+                        }
+                        is TripMatchResult.Ambiguous -> {
+                            val names = matched.matches.joinToString(" or ") { it.title }
+                            val reply = "I found more than one match: $names. Which trip did you mean?"
+                            guideTurns.add(Triple("amb-${newId()}", false, reply))
+                            guideVoice.speak(reply, guideLang)
+                            return
+                        }
+                        is TripMatchResult.SelectTrip -> {
+                            activeTrip = matched.trip
+                            taggedTrip = matched.trip
+                            if (matched.question.isBlank()) {
+                                val reply = "Switched to ${matched.trip.title}. What would you like to check or plan?"
+                                guideTurns.add(Triple("ctx-${newId()}", false, reply))
+                                guideVoice.speak(reply, guideLang)
+                                return
+                            }
+                            questionToAsk = matched.question
+                        }
+                        is TripMatchResult.None -> {
+                            questionToAsk = matched.question
+                        }
+                    }
+
+                    val targetTrip = activeTrip
+                    if (targetTrip == null) {
+                        val names = trips.take(3).joinToString(", ") { it.title }
+                        val reply = if (trips.isNotEmpty()) {
+                            "Which trip should I check? Say or tap $names."
+                        } else {
+                            "Create or open a trip first, then ask me here."
+                        }
+                        guideTurns.add(Triple("pick-${newId()}", false, reply))
+                        guideVoice.speak(reply, guideLang)
                         return
                     }
+
+                    val autoSelectedPrefix = if (matched is TripMatchResult.SelectTrip) "Checking ${targetTrip.title} — " else ""
                     guideBusy = true
-                    val cleaned = text.replace(Regex("#trip\\b", RegexOption.IGNORE_CASE), "").trim().ifBlank { text }
-                    scope.launch {
-                        aws.askConcern(activeTrip, cleaned, "en-IN")
-                            .onSuccess { ans -> guideTurns.add(Triple(newId(), false, ans.answerSummary)) }
+                    guideJob = scope.launch {
+                        aws.askConcern(targetTrip, questionToAsk, guideLang)
+                            .onSuccess { ans ->
+                                val reply = "$autoSelectedPrefix${ans.answerSummary}"
+                                guideTurns.add(Triple(newId(), false, reply))
+                                guideVoice.speak(reply, guideLang)
+                            }
                             .onFailure {
-                                val fallback = matchConcernLocally(activeTrip, cleaned, "en-IN")
-                                guideTurns.add(Triple(newId(), false, fallback.answerSummary))
+                                val fallback = matchConcernLocally(targetTrip, questionToAsk, guideLang)
+                                val reply = "$autoSelectedPrefix${fallback.answerSummary}"
+                                guideTurns.add(Triple(newId(), false, reply))
+                                guideVoice.speak(reply, guideLang)
                             }
                         guideBusy = false
                     }
                 }
+                sendGuideVoice = ::sendGuide
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    supportedLanguages.forEach { (code, label) ->
+                        DarkFilterPill(label, guideLang == code, {
+                            guideVoice.interruptNow(false)
+                            guideLang = code
+                        })
+                    }
+                    Surface(
+                        onClick = { guideVoice.toggleVoiceReplies() },
+                        shape = CircleShape,
+                        color = if (guideVoiceOn) JaauKyaColors.PastelMint else JaauKyaColors.Canvas,
+                    ) {
+                        Box(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Icon(
+                                if (guideVoiceOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                                contentDescription = "Toggle voice replies",
+                                tint = JaauKyaColors.Charcoal,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { guideVoice.toggleHandsFree() },
+                        shape = CircleShape,
+                        color = if (guideHandsFree) JaauKyaColors.Coral else JaauKyaColors.Charcoal,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                if (guideHandsFree) Icons.Rounded.CallEnd else Icons.Rounded.Call,
+                                contentDescription = if (guideHandsFree) "End live voice" else "Start live voice",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                if (guideHandsFree) "End live" else "Live voice",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                if (guideHandsFree || guideListening || guideSpeaking || guideBusy) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (guideListening) JaauKyaColors.PastelMint else JaauKyaColors.CoralSoft)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            when {
+                                guideBusy -> "SafarSaathi is checking your trip…"
+                                guideSpeaking -> "Speaking… tap Interrupt to talk"
+                                guideListening -> "Listening… say a trip name or question"
+                                else -> "Live voice active"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (guideListening) JaauKyaColors.StatusGreen else JaauKyaColors.CoralDeep,
+                        )
+                        CoralPillButton(
+                            text = if (guideSpeaking || guideBusy) "Interrupt" else "Stop",
+                            leadingIcon = Icons.Rounded.Stop,
+                            onClick = { guideVoice.interruptNow(true) },
+                            soft = false,
+                        )
+                    }
+                }
+                if (guideNotice.isNotBlank()) {
+                    Text(guideNotice, fontSize = 11.sp, color = JaauKyaColors.StatusAmber)
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -434,7 +593,9 @@ internal fun SocialScreen(
                         if (t.id != currentTag?.id) {
                             DarkFilterPill("#${t.title}", false, {
                                 taggedTrip = t
-                                guideTurns.add(Triple(newId(), false, "Got it — we're talking about ${t.title}. What would you like to check?"))
+                                val reply = "Got it — we're talking about ${t.title}. What would you like to check?"
+                                guideTurns.add(Triple(newId(), false, reply))
+                                guideVoice.speak(reply, guideLang)
                             })
                         }
                     }
@@ -452,17 +613,38 @@ internal fun SocialScreen(
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircleIconButton(
+                        icon = if (guideListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (guideListening) "Send spoken message" else "Speak to SafarSaathi",
+                        containerColor = if (guideListening) JaauKyaColors.StatusGreen else JaauKyaColors.CoralSoft,
+                        iconTint = if (guideListening) Color.White else JaauKyaColors.CoralDeep,
+                        onClick = { guideVoice.toggleMic() },
+                    )
                     OutlinedTextField(
                         guideDraft, { if (it.length <= 600) guideDraft = it }, Modifier.weight(1f),
-                        enabled = !guideBusy,
-                        placeholder = { Text(taggedTrip?.let { "Ask about ${it.title}…" } ?: "Type #trip to choose a trip…") },
+                        placeholder = {
+                            Text(
+                                when {
+                                    guideListening -> "Listening…"
+                                    taggedTrip != null -> "Ask about ${taggedTrip?.title}…"
+                                    else -> "Say or type a trip name, or #trip…"
+                                },
+                            )
+                        },
                         maxLines = 3,
+                        shape = CircleShape,
                     )
-                    IconButton(
+                    CircleIconButton(
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Send",
+                        containerColor = JaauKyaColors.Coral,
+                        iconTint = Color.White,
                         onClick = { sendGuide(guideDraft) },
-                        enabled = !guideBusy && guideDraft.isNotBlank(),
-                    ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
+                    )
                 }
             }
             selectedTripChat != null -> {
