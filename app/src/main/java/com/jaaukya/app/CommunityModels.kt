@@ -118,6 +118,8 @@ data class IndiaRegion(
     val highlights: List<String>,
     val artIndex: Int,
     val visualTheme: RegionVisualTheme,
+    val customPosterMediaId: String? = null,
+    val customPosterUrl: String? = null,
 )
 
 @Serializable
@@ -152,6 +154,9 @@ data class Spot(
     val authorName: String? = null,
     val isCuratedStarter: Boolean = false,
     val moderationStatus: String = "active",
+    val mapUrl: String? = null,
+    val reviewUrl: String? = null,
+    val listingTier: String = "community",
     val createdAt: String = now(),
 )
 
@@ -165,6 +170,8 @@ data class CreateSpotRequest(
     val summary: String,
     val tags: List<String> = emptyList(),
     val mediaIds: List<String> = emptyList(),
+    val mapUrl: String? = null,
+    val reviewUrl: String? = null,
 )
 
 @Serializable
@@ -421,6 +428,63 @@ data class AdminCurateSpotRequest(
     val address: String = "",
     val summary: String,
     val tags: List<String> = emptyList(),
+)
+
+@Serializable
+data class ChatPollOption(
+    val id: String,
+    val label: String,
+    val votes: List<String> = emptyList(),
+)
+
+@Serializable
+data class ChatToolPayload(
+    val type: String, // stay_proposal | route_proposal | spot_drop | poll | check_assign
+    val role: String? = null, // primary | backup
+    val name: String? = null,
+    val city: String? = null,
+    val mode: String? = null,
+    val summary: String? = null,
+    val departure: String? = null,
+    val question: String? = null,
+    val kind: String? = null,
+    val notes: String? = null,
+    val amountPaise: Long? = null,
+    val mapUrl: String? = null,
+    val reviewUrl: String? = null,
+    val options: List<ChatPollOption> = emptyList(),
+    val linkedItem: String? = null,
+) {
+    val displayTitle: String
+        get() = question?.takeIf { it.isNotBlank() }
+            ?: name?.takeIf { it.isNotBlank() }
+            ?: summary?.takeIf { it.isNotBlank() }
+            ?: ""
+    val isBackup: Boolean get() = role.equals("backup", ignoreCase = true)
+}
+
+@Serializable
+data class EnrichPlaceRequest(
+    val name: String,
+    val city: String = "",
+    val regionCode: String? = null,
+    val kind: String = "stay",
+)
+
+@Serializable
+data class EnrichPlaceResponse(
+    val name: String,
+    val summary: String = "",
+    val mapUrl: String? = null,
+    val reviewLinks: List<ExternalSearchResult> = emptyList(),
+    val sourcesUsed: PlaceSearchSourcesUsed = PlaceSearchSourcesUsed(),
+    val notice: String? = null,
+)
+
+@Serializable
+data class AdminUpdateRegionPosterRequest(
+    val posterMediaId: String? = null,
+    val reason: String,
 )
 
 /**

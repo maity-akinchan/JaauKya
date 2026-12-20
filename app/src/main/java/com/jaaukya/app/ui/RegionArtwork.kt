@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.jaaukya.app.AsyncLocalOrRemoteImage
 import com.jaaukya.app.IndiaRegion
 
 fun parseHexColor(hex: String, fallback: Color = JaauKyaColors.PastelSky): Color {
@@ -72,6 +73,17 @@ fun RegionVectorArt(
             if (borderWidth > 0.dp) Modifier.border(borderWidth, JaauKyaColors.SurfaceWhite, shape)
             else Modifier,
         )
+
+    val customUrl = region.customPosterUrl?.takeIf { it.isNotBlank() }
+    if (customUrl != null) {
+        AsyncLocalOrRemoteImage(
+            pathOrUrl = customUrl,
+            contentDescription = region.name,
+            contentScale = ContentScale.Crop,
+            modifier = shapedModifier,
+        )
+        return
+    }
 
     if (overrideResId != 0) {
         Image(

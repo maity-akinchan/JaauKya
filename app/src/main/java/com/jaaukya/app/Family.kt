@@ -698,118 +698,24 @@ internal fun FamilySwipeDeckDialog(
                             }
                         }
                         5 -> {
-                            StatusPill("Ask SafarSaathi", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("hi-IN" to "हिन्दी", "en-IN" to "English", "bn-IN" to "বাংলা").forEach { (code, label) ->
-                                    DarkFilterPill(label, lang == code, { lang = code })
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CircleIconButton(
-                                    icon = Icons.Rounded.Mic,
-                                    contentDescription = "Speak question",
-                                    containerColor = JaauKyaColors.Coral,
-                                    iconTint = Color.White,
-                                    onClick = {
-                                        try {
-                                            voiceLauncher.launch(
-                                                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                                                }
-                                            )
-                                        } catch (_: ActivityNotFoundException) {
-                                            context.tell("Voice unavailable. Type your question.")
+                            StatusPill("1-on-1 SafarSaathi", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep, icon = Icons.Rounded.AutoAwesome)
+                            Spacer(Modifier.height(10.dp))
+                            ParentCompanionChat(
+                                trip = trip,
+                                versionNumber = version.number,
+                                aws = aws,
+                                onSendFeedback = { fb ->
+                                    if (onCreateCheck != null && fb.action == "Ask") {
+                                        onCreateCheck(fb.text, fb.item)
+                                    } else {
+                                        scope.launch {
+                                            aws.submitFamilyFeedback(version.trip.id, version.number, fb)
+                                                .onSuccess { context.tell("Sent to organiser") }
+                                                .onFailure { context.tell(it.message ?: "Couldn't send feedback") }
                                         }
-                                    },
-                                )
-                                OutlinedTextField(
-                                    value = askText,
-                                    onValueChange = { askText = it },
-                                    modifier = Modifier.weight(1f),
-                                    placeholder = { Text("Hotel mein heater hai?", fontSize = 13.sp) },
-                                    singleLine = true,
-                                    shape = CircleShape,
-                                )
-                                CircleIconButton(
-                                    icon = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Ask",
-                                    containerColor = JaauKyaColors.Charcoal,
-                                    iconTint = Color.White,
-                                    onClick = {
-                                        if (askText.isNotBlank()) {
-                                            asking = true
-                                            scope.launch {
-                                                aws.askConcern(trip, askText.trim(), lang, version.number)
-                                                    .onSuccess { analysis = it }
-                                                    .onFailure { err ->
-                                                        context.tell(err.message ?: "Unable to check right now, try again later")
-                                                    }
-                                                asking = false
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Hotel mein heater hai?", "সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", "Return fare?").forEach { sample ->
-                                    Surface(
-                                        onClick = {
-                                            askText = sample
-                                            asking = true
-                                            scope.launch {
-                                                aws.askConcern(trip, sample, lang, version.number)
-                                                    .onSuccess { analysis = it }
-                                                    .onFailure { err ->
-                                                        context.tell(err.message ?: "Unable to check right now, try again later")
-                                                    }
-                                                asking = false
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        color = JaauKyaColors.SearchFill,
-                                    ) {
-                                        Text(sample, fontSize = 11.sp, color = JaauKyaColors.Charcoal, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                                     }
-                                }
-                            }
-                            if (asking) {
-                                Spacer(Modifier.height(10.dp))
-                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
-                            }
-                            analysis?.let { res ->
-                                Spacer(Modifier.height(12.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(JaauKyaColors.PastelCream)
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(when (res.groundingStatus.toString()) {
-                                    "RECORDED" -> "From the plan"
-                                    "NEEDS_RECHECK" -> "Worth checking again"
-                                    "TIMING_CONFLICT" -> "Times overlap"
-                                    else -> "Still to confirm"
-                                }, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
-                                    Text(res.answerSummary, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
-                                    res.citations.forEach { cit ->
-                                        Text("${cit.owner} · ${cit.date} (${cit.source})", fontSize = 12.sp, color = JaauKyaColors.Muted)
-                                    }
-                                    if (onCreateCheck != null) res.suggestedChecklistTask?.let { sug ->
-                                        CoralPillButton(
-                                            text = "Add to group checklist",
-                                            onClick = {
-                                                onCreateCheck(sug.question, sug.item)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
+                                },
+                            )
                             if (onCreateCheck == null) {
                                 FamilyFeedbackForm(aws, version, askText)
                             }

@@ -183,22 +183,38 @@ fun AuthGateScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DarkFilterPill(
-                            label = "Sign in",
-                            selected = mode == "signin",
-                            onClick = { mode = "signin"; error = ""; notice = "" },
-                        )
-                        DarkFilterPill(
-                            label = "Create account",
-                            selected = mode == "signup",
-                            onClick = { mode = "signup"; error = ""; notice = "" },
-                        )
-                        DarkFilterPill(
-                            label = "Verify",
-                            selected = mode == "confirm",
-                            onClick = { mode = "confirm"; error = ""; notice = "" },
-                        )
+                    if (mode == "confirm") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Verify your email",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = JaauKyaColors.Charcoal,
+                            )
+                            TextButton(
+                                onClick = { mode = "signin"; error = ""; notice = "" },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Back to Sign in", color = JaauKyaColors.Coral, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DarkFilterPill(
+                                label = "Sign in",
+                                selected = mode == "signin",
+                                onClick = { mode = "signin"; error = ""; notice = "" },
+                            )
+                            DarkFilterPill(
+                                label = "Create account",
+                                selected = mode == "signup",
+                                onClick = { mode = "signup"; error = ""; notice = "" },
+                            )
+                        }
                     }
 
                     if (notice.isNotBlank()) {
