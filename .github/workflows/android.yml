@@ -8,10 +8,17 @@ jobs:
   cloud-and-web:
     runs-on: ubuntu-latest
     steps:
+      - name: Match repository object format
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
           persist-credentials: false
+      - name: Verify checked out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -34,10 +41,17 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
+      - name: Match repository object format
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
           persist-credentials: false
+      - name: Verify checked out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
