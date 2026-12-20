@@ -13,6 +13,7 @@
     "synth": "npm run synth --workspace=infra",
     "dev:web": "npm run dev --workspace=web"
   },
+  "overrides": { "postcss": "8.5.35" },
   "engines": {
     "node": ">=20.0.0"
   }

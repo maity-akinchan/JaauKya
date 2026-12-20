@@ -152,7 +152,7 @@ export interface Trip {
   revision: number;
 }
 
-export const VersionSchema: z.ZodType<Version, z.ZodTypeDef, unknown> = z.lazy(() =>
+export const VersionSchema: z.ZodType<Version, unknown> = z.lazy(() =>
   z.object({
     number: z.number().int().positive(),
     recipient: z.string().min(1).max(80),
@@ -168,7 +168,7 @@ export const VersionSchema: z.ZodType<Version, z.ZodTypeDef, unknown> = z.lazy((
   })
 );
 
-export const TripSchema: z.ZodType<Trip, z.ZodTypeDef, unknown> = z.lazy(() =>
+export const TripSchema: z.ZodType<Trip, unknown> = z.lazy(() =>
   z.object({
     id: z.string().min(1),
     title: z.string().default(""),
