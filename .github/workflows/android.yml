@@ -7,6 +7,11 @@ permissions:
 jobs:
   cloud-and-web:
     runs-on: ubuntu-latest
+    services:
+      dynamo:
+        image: amazon/dynamodb-local:latest
+        ports:
+          - 8000:8000
     steps:
       - name: Match repository object format
         run: |
@@ -25,6 +30,14 @@ jobs:
           cache: 'npm'
       - name: Install workspace dependencies
         run: npm ci
+      - name: Report dependency maintenance needs
+        run: |
+          npm audit --json | node -e '
+            const data=JSON.parse(require("fs").readFileSync(0,"utf8"));
+            if (!data.vulnerabilities) throw new Error("No dependency report");
+            for (const [name,v] of Object.entries(data.vulnerabilities))
+              console.log("Dependency",name,v.severity,JSON.stringify(v.fixAvailable));
+          '
       - name: Build shared package and export canonical seeds
         run: npm run build --workspace=shared
       - name: Verify Android seed bundle matches shared export
@@ -32,6 +45,8 @@ jobs:
       - name: Type-check backend
         run: npm run build --workspace=backend
       - name: Run shared, backend, infra, and web tests
+        env:
+          DYNAMODB_LOCAL_PORT: 8000
         run: npm test
       - name: Synthesize AWS CDK stack (ap-south-1)
         run: npm run synth --workspace=infra

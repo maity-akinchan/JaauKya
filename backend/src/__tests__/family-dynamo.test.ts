@@ -32,6 +32,17 @@ it.skipIf(!port)("persists family versions and concurrent replies atomically", a
     const owner = { tripId, userSub: "owner", role: "OWNER" as const };
     const trip = await repo.createTrip(sample, owner);
     expect(await repo.getMemberGrant(tripId, "owner")).toEqual(owner);
+    const friend = {tripId, userSub:"jay", role:"MEMBER" as const};
+    await repo.putMemberGrant(friend);
+    expect(await repo.listMembers(tripId)).toContainEqual(friend);
+    const question = {id:"q", text:"Stay?", author:"Jay", topic:"SafarSaathi", sentAt:new Date().toISOString()};
+    const reply = {...question, id:"a", author:"SafarSaathi", topic:"Assistant", text:"Still to confirm."};
+    await repo.postMessage(tripId,question,friend.userSub,reply);
+    expect(await repo.recentMessages(tripId)).toEqual([question,reply]);
+    await repo.removeMember(tripId,friend.userSub);
+    expect(await repo.getMemberGrant(tripId,friend.userSub)).toBeNull();
+    await expect(repo.postMessage(tripId,{...question,id:"blocked"},friend.userSub)).rejects.toThrow();
+    expect(await repo.recentMessages(tripId)).toEqual([question,reply]);
     const { version } = projectFamilyVersion(trip, { recipientSub: "parent" });
     const publish = (number: number) => repo.putFamilyVersion(tripId, { ...version, number }, {
       tripId, parentSub: "parent", latestVersion: number, revoked: false,
