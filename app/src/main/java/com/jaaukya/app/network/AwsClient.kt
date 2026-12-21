@@ -577,6 +577,10 @@ class AwsGatewayClient(
             org.json.JSONObject(authenticatedRequest("profile/mobile", body.toString())).getBoolean("verified")
         }
 
+    internal suspend fun pushToken(token: String?) = runSafeCall("Cannot update push notifications.") {
+        authenticatedRequest("profile/push",org.json.JSONObject().put("token",token ?: org.json.JSONObject.NULL).toString())
+    }
+
     internal suspend fun circleActivity(action: String, fields: Map<String,String> = emptyMap()) =
         runSafeCall("Couldn’t update My Circle.") {
             val body = org.json.JSONObject(fields).put("action",action)
@@ -615,7 +619,7 @@ class AwsGatewayClient(
     }
 
     internal suspend fun socialMessages(id: String) = runSafeCall("Couldn’t load messages.") {
-        json.decodeFromString<SocialHistory>(authenticatedRequest("social/${android.net.Uri.encode(id)}")).messages
+        json.decodeFromString<SocialHistory>(authenticatedRequest("social/${android.net.Uri.encode(id)}"))
     }
 
     internal suspend fun socialAction(id: String, action: SocialAction): Result<SocialMessage?> = runSafeCall("Couldn’t save this change.") {

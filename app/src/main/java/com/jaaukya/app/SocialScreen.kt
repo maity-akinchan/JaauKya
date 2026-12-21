@@ -126,6 +126,17 @@ internal fun SocialScreen(
     var refresh by remember { mutableIntStateOf(0) }
     val room = rooms?.find { it.id == selected }
     var messages by remember(selected) { mutableStateOf(emptyList<SocialMessage>()) }
+    val prefs = remember(self) { context.getSharedPreferences("chat-$self", Context.MODE_PRIVATE) }
+    val themes = listOf("Mint", "Apricot", "Lavender", "Sky")
+    val tones = listOf(JaauKyaColors.PastelMint, Color(0xFFFFE2CC), Color(0xFFE6DFFF), Color(0xFFD6EDFF))
+    var theme by remember(selected) { mutableIntStateOf(prefs.getInt("tone-$selected", 0)) }
+    var signals by remember(selected) { mutableStateOf(prefs.getBoolean("signals-$selected", true)) }
+    var menu by remember(selected) { mutableStateOf(false) }
+    var confirmBlock by remember(selected) { mutableStateOf(false) }
+    var typingRevision by remember(selected) { mutableIntStateOf(0) }
+    var typing by remember(selected) { mutableStateOf("") }
+    var seen by remember(selected) { mutableStateOf("") }
+    var lastPulse by remember(selected) { mutableLongStateOf(0L) }
     var draft by remember(selected) { mutableStateOf("") }
     var recorder by remember(room?.id) { mutableStateOf<MediaRecorder?>(null) }
     var recordingFile by remember(room?.id) { mutableStateOf<File?>(null) }
@@ -319,8 +330,9 @@ internal fun SocialScreen(
 
     LaunchedEffect(focused, selected, selectedTripChat, creating, refresh, busy) {
         if (!focused || selectedTripChat != null || creating || busy) return@LaunchedEffect
+        var rounds = 0
         while (true) {
-            val inbox = aws.socialRooms().getOrElse {
+            val inbox = if (selected != null && rounds++ % 5 != 0) rooms.orEmpty() else aws.socialRooms().getOrElse {
                 error = onFailure(it)
                 return@LaunchedEffect
             }
@@ -332,13 +344,17 @@ internal fun SocialScreen(
                 return@LaunchedEffect
             }
             if (active?.canChat == true) {
-                messages = aws.socialMessages(active.id).getOrElse {
-                    if ((it as? ConsumerApiException)?.statusCode in listOf(403, 404)) messages = emptyList()
+                val history = aws.socialMessages(active.id).getOrElse {
+                    if ((it as? ConsumerApiException)?.statusCode in listOf(403, 404)) { messages = emptyList(); selected = null }
                     error = onFailure(it)
                     return@LaunchedEffect
                 }
+                messages = history.messages
+                typingRevision++
+                typing = history.typing.joinToString()
+                seen = history.seen.joinToString()
             }
-            delay(if (active == null) 15000L else 6000L)
+            delay(if (active == null) 15000L else 3000L)
         }
     }
 
@@ -413,6 +429,37 @@ internal fun SocialScreen(
                     onClick = { creating = true; error = "" },
                 )
             } else {
+                if (room?.canChat == true) Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.Tune, "Chat settings") }
+                    DropdownMenu(menu, { menu = false }) {
+                        themes.forEachIndexed { index, label ->
+                            DropdownMenuItem(text = { Text(if (theme == index) "✓ $label" else label) }, onClick = {
+                                theme = index
+                                prefs.edit().putInt("tone-$selected", index).apply()
+                                menu = false
+                            })
+                        }
+                        DropdownMenuItem(text = { Text(if (signals) "✓ Share typing & receipts" else "Share typing & receipts") }, onClick = {
+                            signals = !signals
+                            prefs.edit().putBoolean("signals-$selected", signals).apply()
+                        })
+                        if (room.peer != null) DropdownMenuItem(text = { Text("Block person") }, onClick = { menu = false; confirmBlock = true })
+                    }
+                    if (confirmBlock && room.peer != null) AlertDialog(onDismissRequest = { confirmBlock = false },
+                        title = { Text("Block ${room.title}?") },
+                        text = { Text("Removes you from each other’s Circle and stops direct messages. Shared groups and trips remain.") },
+                        confirmButton = { TextButton(onClick = {
+                            confirmBlock = false
+                            scope.launch {
+                                aws.circleActivity("block", mapOf("peer" to room.peer)).onSuccess {
+                                    selected = null
+                                    refresh++
+                                    onOpenCircle()
+                                }.onFailure { error = "Couldn’t block this account." }
+                            }
+                        }) { Text("Block") } },
+                        dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text("Cancel") } })
+                }
                 CircleIconButton(Icons.Rounded.Refresh, "Refresh", {
                     error = ""
                     refresh++
@@ -911,13 +958,24 @@ internal fun SocialScreen(
                         messages.flatMap { it.tags.ifEmpty { extractChatTags(it.text) } }.distinctBy { it.lowercase() }
                     }
                     val dmTip = rememberRotatingChatTip("social_${room.id}")
+                    val chatScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val latest = messages.lastOrNull()
+                    val atBottom = chatScroll.firstVisibleItemIndex == 0
+                    LaunchedEffect(focused, signals, latest?.id, atBottom) {
+                        if (focused && signals && atBottom && latest != null && latest.authorSub != self) {
+                            delay(400)
+                            aws.socialAction(room.id, SocialAction("seen", messageId = latest.id))
+                        }
+                    }
+                    LaunchedEffect(typingRevision) { delay(6500); typing = "" }
                     Text(dmTip, fontSize = 11.sp, color = JaauKyaColors.Muted, maxLines = 2)
                     LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
+                        Modifier.weight(1f).fillMaxWidth(), state = chatScroll, reverseLayout = true,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(messages.asReversed(), key = { it.id }) { message ->
                             SocialMessageBubble(
+                                tone = tones[theme],
                                 message = message,
                                 mine = message.authorSub == self,
                                 selfSub = self,
@@ -939,6 +997,8 @@ internal fun SocialScreen(
                             )
                         }
                     }
+                    if (typing.isNotBlank()) Text("$typing typing…", style = MaterialTheme.typography.labelSmall)
+                    else if (seen.isNotBlank() && latest?.authorSub == self) Text("Seen by $seen", style = MaterialTheme.typography.labelSmall)
                     if (room.status == "owner" && room.requests.isNotEmpty()) {
                         Text("Join requests (${room.requests.size})", style = MaterialTheme.typography.titleMedium)
                         LazyColumn(Modifier.heightIn(max = 150.dp)) {
@@ -981,7 +1041,14 @@ internal fun SocialScreen(
                             enabled = !busy,
                         ) { Icon(Icons.Rounded.Videocam, "Send a video") }
                         OutlinedTextField(
-                            draft, { if (it.length <= 1000) draft = it }, Modifier.weight(1f),
+                            draft, {
+                                if (it.length <= 1000) draft = it
+                                val now = System.currentTimeMillis()
+                                if (signals && (it.isBlank() || now - lastPulse > 3000)) {
+                                    lastPulse = now
+                                    scope.launch { aws.socialAction(room.id, SocialAction("typing", active = it.isNotBlank())) }
+                                }
+                            }, Modifier.weight(1f),
                             enabled = !busy && !isRecording,
                             placeholder = { Text(if (isRecording) "Recording voice message…" else "Message… type # for tags") },
                             maxLines = 4,
@@ -1058,6 +1125,7 @@ private fun readBoundedSocialMedia(input: java.io.InputStream): ByteArray {
 
 @Composable
 private fun SocialMessageBubble(
+    tone: Color,
     message: SocialMessage,
     mine: Boolean,
     selfSub: String,
@@ -1073,7 +1141,7 @@ private fun SocialMessageBubble(
     ) {
         Panel(
             modifier = Modifier.fillMaxWidth(.88f),
-            containerColor = if (mine) JaauKyaColors.PastelMint else JaauKyaColors.SurfaceWhite,
+            containerColor = if (mine) tone else JaauKyaColors.SurfaceWhite,
             cornerRadius = 20.dp,
             padding = 12.dp,
         ) {

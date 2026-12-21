@@ -160,8 +160,13 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     }
   });
 
-  it("provisions all 11 ARM64 Node 22 Lambda functions with matching env vars", () => {
-    template.resourceCountIs("AWS::Lambda::Function", 12);
+  it("provisions the core functions and the optional push worker", () => {
+    const push = !!process.env.JAAUKYA_PUSH_APPLICATION_ARN?.trim();
+    template.resourceCountIs("AWS::Lambda::Function", push ? 13 : 12);
+    if(push) {
+      template.hasResourceProperties("AWS::DynamoDB::Table",{StreamSpecification:{StreamViewType:"NEW_IMAGE"}});
+      template.hasResourceProperties("AWS::Lambda::EventSourceMapping",{StartingPosition:"LATEST",MaximumRetryAttempts:2});
+    }
 
     template.hasResourceProperties("AWS::Lambda::Function", {
       Runtime: "nodejs22.x",

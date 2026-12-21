@@ -1,3 +1,4 @@
+import { galleryAccess } from "../services/gallery.js";
 import { social } from "../handlers/social.js";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
@@ -52,6 +53,9 @@ it.skipIf(!port)("isolates room messages and prevents oversubscribed invitations
         phoneHash:digit.repeat(64),mobileVerified:true}),verifiedEmail:email};
       await repo.putProfile(profile);
     }
+    await repo.putCircleConnection({ownerSub:"legacy",contactSub:"alice",connectionId:"conn-"+randomUUID(),
+      email:"alice@example.org",displayName:"Alice",role:"traveler",relation:"friend",status:"active",createdAt:"today"});
+    expect((await repo.listCircleConnections("legacy"))[0]).toMatchObject({status:"invited",contactSub:undefined});
     const list = (sub:string) => store.run(sub,{action:"list"},repo);
     await store.run("alice",{action:"claim",handle:"alice"},repo);
     await expect(store.run("bob",{action:"claim",handle:"alice"},repo)).rejects.toMatchObject({statusCode:409});
@@ -79,6 +83,31 @@ it.skipIf(!port)("isolates room messages and prevents oversubscribed invitations
     expect((await list("bob")).alerts).toHaveLength(1);
     await store.run("bob",{action:"dismiss",id:notice.id},repo);
     expect((await list("bob")).alerts).toHaveLength(0);
+    await store.run("alice",{action:"claim",handle:"alice2"},repo);
+    expect(await store.run("bob",{action:"find",handle:"alice"},repo)).toEqual({matches:[]});
+    const {room:privateChat}=await call("alice",undefined,{kind:"direct",memberSubs:["bob"]});
+    await call("alice",privateChat.id,{action:"typing",active:true});
+    expect((await call("bob",privateChat.id)).typing).toEqual(["alice"]);
+    const sent=await call("alice",privateChat.id,{action:"message",text:"hello"});
+    expect((await call("bob",privateChat.id)).typing).toEqual([]);
+    expect((await call("alice",privateChat.id)).seen).toEqual([]);
+    await call("bob",privateChat.id,{action:"seen",messageId:sent.message.id});
+    expect((await call("alice",privateChat.id)).seen).toEqual(["bob"]);
+    await call("alice",privateChat.id,{action:"message",text:"another"});
+    expect((await call("alice",privateChat.id)).seen).toEqual([]);
+    await store.run("alice",{action:"block",peer:"bob"},repo);
+    expect(await repo.listCircleConnections("bob")).toHaveLength(0);
+    expect(await repo.listCircleConnections("alice")).toHaveLength(0);
+    expect(await repo.canReadSocialRoom(privateChat.id,"bob")).toBe(false);
+    const publicPost={authorSub:"alice",visibility:"public"} as Parameters<ReturnType<typeof galleryAccess>["canRead"]>[0];
+    expect(await galleryAccess(repo,"bob").canRead(publicPost)).toBe(false);
+    expect(await galleryAccess(repo,"one").canRead(publicPost)).toBe(true);
+    expect((await call("bob")).rooms).toEqual([]);
+    await expect(call("bob",privateChat.id,{action:"message",text:"blocked"})).rejects.toMatchObject({statusCode:403});
+    await expect(store.run("bob",{action:"send",target:"alice",lookup:"alice2"},repo)).rejects.toMatchObject({statusCode:409});
+    await store.run("alice",{action:"unblock",peer:"bob"},repo);
+    expect((await list("alice")).blocked).toEqual([]);
+    expect(await repo.listCircleConnections("alice")).toHaveLength(0);
     const direct = {kind:"direct",memberSubs:["one"]};
     const {room} = await call("owner",undefined,direct);
     expect((await call("owner",undefined,direct)).room.id).toBe(room.id);

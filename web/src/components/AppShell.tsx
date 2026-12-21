@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { MessagesSquare, Compass, Home, LogOut, MapPin, Images, ShieldCheck, User } from "lucide-react";
+import { Bell, MessagesSquare, Compass, Home, LogOut, MapPin, Images, ShieldCheck, User } from "lucide-react";
 import type { UserProfile } from "@jaaukya/shared";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 
@@ -73,8 +73,9 @@ export function AppShell({ location, session, profile, onSignOut, children }: Ap
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            <a aria-label="Notifications" href="/profile#updates" className="rounded-full bg-white p-2"><Bell size={17}/></a>
             <span
-              className={`rounded-full px-3 py-1 text-xs font-bold ${
+              className={`hidden sm:inline rounded-full px-3 py-1 text-xs font-bold ${
                 isAdmin ? "bg-[#141923] text-white" : "bg-[#EAF4F4] text-[#141923]"
               }`}
             >

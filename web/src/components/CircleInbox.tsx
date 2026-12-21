@@ -7,6 +7,7 @@ import type { AuthSession } from "@/lib/auth";
 type Match = { userSub: string; displayName: string };
 type Activity = {
   handle?: string;
+  blocked?: { name: string; peer: string }[];
   requests: { id: string; peer: string; name: string; incoming: boolean }[];
   alerts: { id: string; text: string; createdAt: number }[];
 };
@@ -33,10 +34,20 @@ export function CircleInbox({
   const [data, setData] = useState<Activity>();
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState(false);
   const [username, setUsername] = useState("");
   const [match, setMatch] = useState<Match & { lookup: string }>();
   const [notice, setNotice] = useState("");
   useEffect(() => {
+    const openUpdates = () => {
+      const details = document.querySelector<HTMLDetailsElement>("#updates");
+      if (details && location.hash === "#updates") {
+        details.open = true;
+        details.scrollIntoView();
+      }
+    };
+    openUpdates();
+    window.addEventListener("hashchange", openUpdates);
     let active = true;
     const reload = () =>
       activity(session, { action: "list" })
@@ -49,11 +60,17 @@ export function CircleInbox({
     void reload();
     window.addEventListener("focus", reload);
     return () => {
+      window.removeEventListener("hashchange", openUpdates);
       active = false;
       window.removeEventListener("focus", reload);
     };
   }, [session]);
   async function run(action: string, fields: Record<string, string> = {}) {
+    if (
+      action === "block" &&
+      !window.confirm("Block requests and DMs? Shared groups and trips remain.")
+    )
+      return;
     setBusy(true);
     setNotice("");
     try {
@@ -90,6 +107,7 @@ export function CircleInbox({
         setQuery("");
         setNotice("Request sent");
       }
+      if (action === "claim") setEditing(false);
       if (action === "accept") onConnected(await fetchCircle(session));
       setData(
         action === "list"
@@ -109,8 +127,15 @@ export function CircleInbox({
   return (
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {data &&
-        (data.handle ? (
-          <strong>@{data.handle}</strong>
+        (data.handle && !editing ? (
+          <button
+            onClick={() => {
+              setUsername(data.handle!);
+              setEditing(true);
+            }}
+          >
+            @{data.handle} · Edit username
+          </button>
         ) : (
           <form
             className="flex flex-wrap gap-2"
@@ -120,16 +145,16 @@ export function CircleInbox({
             }}
           >
             <input
-              aria-label="Permanent username"
+              aria-label="Username"
               className={field}
               required
               pattern="[a-z][a-z0-9_]{3,23}"
               title="4–24 letters, digits or underscores. Start with a letter."
-              placeholder="Permanent username"
+              placeholder="Username"
               value={username}
               onChange={(e) => setUsername(e.target.value.toLowerCase())}
             />
-            <button className={button}>Claim username</button>
+            <button className={button}>Save username</button>
           </form>
         ))}
       <form
@@ -183,17 +208,18 @@ export function CircleInbox({
                     className="flex flex-wrap items-center gap-2 py-2"
                   >
                     <span className="flex-1 break-all">{name}</span>
-                    {(incoming ? ["accept", "decline"] : ["cancel"]).map(
-                      (action) => (
-                        <button
-                          key={action}
-                          className={button + " capitalize"}
-                          onClick={() => void run(action, { id, peer })}
-                        >
-                          {action}
-                        </button>
-                      ),
-                    )}
+                    {(incoming
+                      ? ["accept", "decline", "block"]
+                      : ["cancel"]
+                    ).map((action) => (
+                      <button
+                        key={action}
+                        className={button + " capitalize"}
+                        onClick={() => void run(action, { id, peer })}
+                      >
+                        {action}
+                      </button>
+                    ))}
                   </div>
                 ))}
               </div>
@@ -206,7 +232,16 @@ export function CircleInbox({
       >
         Refresh
       </button>
-      <details>
+      {data?.blocked?.map((b) => (
+        <button
+          key={b.peer}
+          className="block text-sm font-bold"
+          onClick={() => void run("unblock", { peer: b.peer })}
+        >
+          Unblock {b.name}
+        </button>
+      ))}
+      <details id="updates" className="scroll-mt-24">
         <summary className="cursor-pointer font-bold">
           Updates ({data?.alerts.length ?? 0})
         </summary>

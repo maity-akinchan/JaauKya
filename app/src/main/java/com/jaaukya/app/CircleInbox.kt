@@ -14,7 +14,9 @@ import kotlinx.serialization.Serializable
 @Serializable internal data class CircleRequest(val id: String, val peer: String, val name: String, val incoming: Boolean)
 @Serializable internal data class CircleNotice(val id: String, val text: String)
 @Serializable internal data class CircleMatch(val userSub: String, val displayName: String)
+@Serializable internal data class BlockedAccount(val peer: String, val name: String)
 @Serializable internal data class CircleActivity(
+    val blocked: List<BlockedAccount> = emptyList(),
     val handle: String? = null,
     val requests: List<CircleRequest> = emptyList(),
     val alerts: List<CircleNotice> = emptyList(),
@@ -25,10 +27,12 @@ import kotlinx.serialization.Serializable
 internal fun CircleInbox(aws: AwsGatewayClient, onConnected: () -> Unit) {
     var data by remember { mutableStateOf(CircleActivity()) }
     var query by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
     var handle by remember { mutableStateOf("") }
     var match by remember { mutableStateOf<CircleMatch?>(null) }
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var blockRequest by remember { mutableStateOf<CircleRequest?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -50,7 +54,8 @@ internal fun CircleInbox(aws: AwsGatewayClient, onConnected: () -> Unit) {
                             match = it.matches.firstOrNull()
                             if (match == null) notice = "No matching account."
                         }
-                        "accept" -> onConnected()
+                        "claim" -> editing = false
+                        "accept", "block" -> onConnected()
                         "send" -> { match = null; query = ""; notice = "Request sent" }
                     }
                     if (action != "find") reload()
@@ -58,12 +63,21 @@ internal fun CircleInbox(aws: AwsGatewayClient, onConnected: () -> Unit) {
             } finally { busy = false }
         }
     }
-    if (loaded && data.handle == null) {
+    blockRequest?.let { req ->
+        AlertDialog(onDismissRequest = { blockRequest = null }, title = { Text("Block ${req.name}?") },
+            text = { Text("Stops requests and DMs. Shared groups and trips remain.") },
+            confirmButton = { TextButton(onClick = { blockRequest = null; act("block","peer" to req.peer) }) { Text("Block") } },
+            dismissButton = { TextButton(onClick = { blockRequest = null }) { Text("Cancel") } })
+    }
+    if (loaded && (editing || data.handle == null)) {
         OutlinedTextField(handle, { handle = it.lowercase().take(24) }, Modifier.fillMaxWidth(),
-            label = { Text("Choose a permanent username") }, singleLine = true)
+            label = { Text("Username · 4–24 characters") }, singleLine = true)
         TextButton(onClick = { act("claim", "handle" to handle) },
-            enabled = !busy && handle.matches(Regex("[a-z][a-z0-9_]{3,23}"))) { Text("Claim username") }
-    } else data.handle?.let { Text("@$it") }
+            enabled = !busy && handle.matches(Regex("[a-z][a-z0-9_]{3,23}"))) { Text("Save username") }
+    } else data.handle?.let { TextButton(onClick = { handle = it; editing = true }) { Text("@$it · Edit username") } }
+    data.blocked.forEach { blocked ->
+        TextButton(enabled = !busy, onClick = { act("unblock","peer" to blocked.peer) }) { Text("Unblock ${blocked.name}") }
+    }
     OutlinedTextField(query, { query = it.take(32); match = null; notice = "" }, Modifier.fillMaxWidth(),
         enabled = !busy, label = { Text("Mobile number or @username") }, singleLine = true)
     val phone = normalizeIndianPhone(query)
@@ -89,6 +103,7 @@ internal fun CircleInbox(aws: AwsGatewayClient, onConnected: () -> Unit) {
     data.requests.sortedByDescending { it.incoming }.forEach { req ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(req.name + if (req.incoming) " · Received" else " · Sent", Modifier.weight(1f))
+            if (req.incoming) TextButton(enabled = !busy,onClick = { blockRequest = req }) { Text("Block") }
             val actions = if (req.incoming) listOf("accept","decline") else listOf("cancel")
             actions.forEach { action ->
                 TextButton(enabled = !busy, onClick = { act(action,"id" to req.id,"peer" to req.peer) }) {

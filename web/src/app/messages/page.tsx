@@ -60,6 +60,7 @@ import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 type Kind = "direct" | "group" | "invite";
 type FilterTab = "all" | "direct" | "group" | "trips";
 type Room = {
+  peer?: string;
   unread?: boolean;
   id: string;
   title: string;
@@ -188,6 +189,13 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
   const [kind, setKind] = useState<Kind>("direct");
   const [people, setPeople] = useState<string[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [typing,setTyping] = useState("");
+  const [seen,setSeen] = useState("");
+  const [signals,setSignals] = useState(true);
+  const [tone,setTone] = useState("Mint");
+  const colors:Record<string,string>={Mint:"#123f42",Apricot:"#924727",Lavender:"#564485",Sky:"#155586"};
+  const key = "jk-chat-"+session.sub+"-"+selected;
+  const lastPulse = useRef(0);
   const [dmDraft, setDmDraft] = useState("");
   const [dmUploading, setDmUploading] = useState(false);
   const [dmViewOnce, setDmViewOnce] = useState(false);
@@ -236,6 +244,44 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
   const showingList = !selected;
 
   const end = useRef<HTMLDivElement>(null);
+  const latest = messages.at(-1);
+  useEffect(()=>{
+    setSeen("");setTyping("");lastPulse.current=0;
+    try {
+      setTone(localStorage.getItem(key+"-tone")||"Mint");
+      setSignals(localStorage.getItem(key+"-signals")!=="off");
+    } catch {setTone("Mint");setSignals(false)}
+  },[key]);
+  useEffect(()=>{
+    if(!joined || !latest || !signals || latest.authorSub===session.sub || !end.current) return;
+    let sent=false;
+    const marker=end.current;
+    function acknowledge(){
+      if(sent || document.hidden || !document.hasFocus())return;
+      const rect=marker.getBoundingClientRect();
+      const box=marker.parentElement?.getBoundingClientRect();
+      if(!box || rect.top>Math.min(box.bottom+1,window.innerHeight) || rect.top<Math.max(0,box.top))return;
+      sent=true;
+      void apiFetch(session,"/v1/social/"+selected,{method:"POST",body:JSON.stringify({action:"seen",messageId:latest?.id})}).catch(()=>{sent=false});
+    }
+    const observer=new IntersectionObserver(acknowledge);
+    observer.observe(marker);
+    window.addEventListener("focus",acknowledge);
+    return ()=>{observer.disconnect();window.removeEventListener("focus",acknowledge)};
+  },[selected,latest?.id,joined,signals,session]);
+  function typeMessage(value:string){
+    setDmDraft(value.slice(0,1000));
+    if(!signals || !joined || (value.trim() && Date.now()-lastPulse.current<3000)) return;
+    lastPulse.current=Date.now();
+    void apiFetch(session,"/v1/social/"+selected,{method:"POST",body:JSON.stringify({action:"typing",active:!!value.trim()})}).catch(()=>{});
+  }
+  async function blockPerson(peer:string){
+    if(!window.confirm("Block this person? This removes both Circle entries and stops DMs. Shared groups and trips remain."))return;
+    try {
+      await apiFetch(session,"/v1/circle/activity",{method:"POST",body:JSON.stringify({action:"block",peer})});
+      open("");setRooms(list=>list.filter(r=>r.peer!==peer));setRefresh(n=>n+1);
+    }catch{setError("Couldn’t block this person.")}
+  }
   const lastId = isGuide ? guideTurns.at(-1)?.id : messages.at(-1)?.id;
 
   useEffect(() => {
@@ -300,18 +346,33 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
     }
     let active = true;
     let running = false;
+    let lastRooms = 0;
+    let current: Room | undefined;
+    let typingTimeout: number | undefined;
     async function load() {
       if (running || document.hidden || isGuide || isTripChat) return;
       running = true;
       try {
-        const data: { rooms: Room[] } = await (await apiFetch(session, "/v1/social")).json();
-        if (!active) return;
-        setRooms(data.rooms);
-        setLoaded(true);
-        const current = data.rooms.find((r) => r.id === selected);
+        if (!current || Date.now() - lastRooms >= 15000) {
+          const data: { rooms: Room[] } = await (await apiFetch(session, "/v1/social")).json();
+          if (!active) return;
+          setRooms(data.rooms);
+          setLoaded(true);
+          current = data.rooms.find((r) => r.id === selected);
+          lastRooms = Date.now();
+          if(selected && selected !== "new" && !isRequests && !current) {
+            setMessages([]); select(""); setError("This chat is unavailable."); return;
+          }
+        }
         if (current && ["joined", "owner"].includes(current.status)) {
           const history = await (await apiFetch(session, "/v1/social/" + current.id)).json();
-          if (active) setMessages(history.messages);
+          if (active) {
+            setMessages(history.messages);
+            setTyping(history.typing?.join(", ")||"");
+            window.clearTimeout(typingTimeout);
+            typingTimeout = window.setTimeout(()=>setTyping(""),6500);
+            setSeen(history.seen?.join(", ")||"");
+          }
         } else if (selected === "new") {
           const contacts = await fetchCircle(session);
           if (!active) return;
@@ -328,9 +389,10 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
       }
     }
     void load();
-    const timer = window.setInterval(load, selected === "new" ? 60000 : 15000);
+    const timer = window.setInterval(load, selected === "new" ? 60000 : selected && !isRequests ? 3000 : 15000);
     return () => {
       active = false;
+      window.clearTimeout(typingTimeout);
       clearInterval(timer);
     };
   }, [session, selected, refresh, isTraveler, isGuide, isTripChat]);
@@ -374,6 +436,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
       });
       const data = await result.json();
       if (data.message) {
+        setSeen("");
         setMessages(prev => [...prev.filter(m => m.id !== data.message.id), data.message]);
       }
       if (body.action === "message" && body.text) setDmDraft(current => current.trim() === body.text ? "" : current);
@@ -1156,6 +1219,18 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
           )}
           {joined && (
             <>
+              <details className="rounded-2xl bg-white px-4 py-2 text-sm">
+                <summary className="cursor-pointer font-bold">Chat settings · {tone}</summary>
+                <div className="my-3 flex flex-wrap gap-2">
+                  {Object.entries(colors).map(([name,color])=><button key={name} aria-pressed={tone===name}
+                    className="rounded-full px-3 py-2 text-xs text-white aria-pressed:ring-2 ring-offset-2" style={{background:color}}
+                    onClick={()=>{setTone(name);try{localStorage.setItem(key+"-tone",name)}catch{}}}>{name}</button>)}
+                </div>
+                <label><input type="checkbox" checked={signals} onChange={e=>{
+                  setSignals(e.target.checked);try{localStorage.setItem(key+"-signals",e.target.checked?"on":"off")}catch{}
+                }}/> Share typing and read receipts</label>
+                {room?.peer && <button className="block py-2 font-bold text-red-700" onClick={()=>void blockPerson(room.peer!)}>Block person</button>}
+              </details>
               <p className="px-2 text-center text-[11px] text-[#6B7280]">{chatTip}</p>
               <div className="max-h-[50dvh] space-y-2.5 overflow-y-auto" aria-live="polite">
                 {messages.map((m) => {
@@ -1167,6 +1242,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                         <ChatAvatar label={m.authorName} seed={m.authorSub} kind="direct" size="sm" />
                       )}
                       <div
+                        style={mine?{backgroundColor:colors[tone]}:undefined}
                         className={
                           "w-fit max-w-[82%] rounded-2xl px-4 py-2.5 text-sm " +
                           (mine
@@ -1232,6 +1308,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
               </div>
 
               <div className="space-y-2">
+                <p className="text-xs text-[#526066]" role="status">{typing ? typing+" typing…" : seen && latest?.authorSub===session.sub ? "Seen by "+seen : ""}</p>
                 <TagAutocompleteStrip draft={dmDraft} existingTags={dmExistingTags} onPickTag={setDmDraft} />
                 <input
                   ref={dmFileInputRef}
@@ -1369,7 +1446,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                   <input
                     className={field + " min-w-0 flex-1 rounded-full px-4"}
                     value={dmDraft}
-                    onChange={(e) => setDmDraft(e.target.value.slice(0, 1000))}
+                    onChange={(e) => typeMessage(e.target.value)}
                     placeholder="Message… type # for tags"
                     disabled={busy || dmUploading}
                   />

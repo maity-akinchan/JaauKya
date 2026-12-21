@@ -1,4 +1,4 @@
-import { alertItem } from "../services/circle.js";
+import { alertItem, noBlockChecks } from "../services/circle.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -19,6 +19,8 @@ const create = z.object({
   slots: z.number().int().min(1).max(20).optional(),
 });
 const action = z.discriminatedUnion("action", [
+  z.object({action:z.literal("typing"),active:z.boolean()}),
+  z.object({action:z.literal("seen"),messageId:z.string().uuid()}),
   z.object({
     action: z.literal("message"),
     text: z.string().trim().max(1000).optional(),
@@ -51,7 +53,7 @@ type Person = { sub: string; name: string; status: "owner" | "joined" | "pending
 type Room = { id: string; title: string; kind: "direct" | "group" | "invite"; people: Person[];
   tripId?: string; slots: number; revision: number };
 type Repo = TripRepositoryPort &
-  Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
+  Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> &
   Partial<Pick<MediaRepositoryPort, "getMediaRecord">>;
 const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const denied = () => new HttpError(403, "ACCESS_DENIED", "This conversation isn't available.");
@@ -70,13 +72,16 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
     const room = res.Item?.room as Room | undefined;
     const me = room?.people.find(p => p.sub === sub);
     if (!room || !me || me.status === "declined") return;
+    const peer=room.people.find(p=>p.sub!==sub);
+    if(room.kind==="direct" && peer && await repo.circleStore?.blocked(sub,peer.sub)) return;
     if (room.tripId && !await repo.getMemberGrant(room.tripId,
       me.status === "joined" ? sub : room.people[0].sub)) return;
-    return { room, me, unreadId: res.Item?.unread?.[sub] as string | undefined };
+    return { room, me, state:res.Item!, unreadId: res.Item?.unread?.[sub] as string | undefined };
   };
   const view = (room: Room, me: Person) => ({
     id: room.id, kind: room.kind, slots: room.slots, status: me.status,
     title: room.kind === "direct" ? room.people.find(p => p.sub !== sub)?.name : room.title,
+    peer:room.kind==="direct"?room.people.find(p=>p.sub!==sub)?.sub:undefined,
     ownerSub: room.people[0].sub, ownerName: room.people[0].name,
     tripId: me.status === "owner" || me.status === "joined" ? room.tripId : undefined,
     requests: me.status === "owner" ? room.people.filter(p => p.status === "pending")
@@ -99,6 +104,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
   if (!read) await enforceUserQuota(repo, sub, "social");
   const circle = () => repo.listCircleConnections?.(sub);
   async function friend(target: string, contacts: Awaited<ReturnType<typeof circle>>) {
+    if(await repo.circleStore?.blocked(sub,target)) throw denied();
     const linked = contacts?.find(c =>
       c.contactSub === target && c.relation === "friend" && c.status === "active");
     const profile = linked && await repo.getProfile?.(target);
@@ -128,9 +134,10 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       PK: "USER#" + p.sub, SK: "INBOX#" + stamp + "#" + room.id, roomId: room.id,
     }))];
     try {
-      await db.send(new TransactWriteCommand({ TransactItems: items.map(Item => ({
-        Put: { TableName, Item, ConditionExpression: "attribute_not_exists(PK)" },
-      })) }));
+      await db.send(new TransactWriteCommand({ TransactItems: [
+        ...targets.flatMap(target=>noBlockChecks(TableName,sub,target)),
+        ...items.map(Item => ({ Put: { TableName, Item, ConditionExpression: "attribute_not_exists(PK)" } }))
+      ] }));
     } catch (error) {
       if (body.kind !== "direct" || (error as Error).name !== "TransactionCanceledException") throw error;
       const existing = await load(roomId);
@@ -158,9 +165,23 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
         ExpressionAttributeValues: { ":seen": current.unreadId },
       })).catch(() => { /* Retry on the next history refresh. */ });
     }
-    return jsonResponse(200, { messages });
+    const others=room.people.filter(p=>p.sub!==sub && ["owner","joined"].includes(p.status));
+    const typing=others.filter(p=>current.state["typing#"+p.sub]>Date.now()).map(p=>p.name);
+    const seen=others.filter(p=>current.state["seen#"+p.sub]===messages.at(-1)?.id && messages.length).map(p=>p.name);
+    return jsonResponse(200, { messages, typing, seen });
   }
   const input = parseJsonBody(event, action);
+  if(input.action==="typing" || input.action==="seen"){
+    if(!joined) throw denied();
+    const typing=input.action==="typing";
+    if(!typing && current.state.latestId!==input.messageId) return jsonResponse(200,{ok:false});
+    await db.send(new UpdateCommand({TableName,Key:key(id),
+      UpdateExpression:"SET #signal = :value", ConditionExpression:typing?"attribute_exists(PK)":"latestId = :value",
+      ExpressionAttributeNames:{"#signal":input.action+"#"+sub},
+      ExpressionAttributeValues:{":value":typing?(input.active?Date.now()+6500:0):input.messageId}
+    }));
+    return jsonResponse(200,{ok:true});
+  }
   if (input.action === "message") {
     if (!joined) throw denied();
     if (input.mediaId) {
@@ -186,12 +207,13 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       const recipients = room.people.filter(p => p.sub !== item.authorSub && ["joined", "owner"].includes(p.status));
       const unread = Object.fromEntries(recipients.map(p => [p.sub, item.id]));
       await db.send(new TransactWriteCommand({ TransactItems: [
+        ...(room.kind==="direct"?noBlockChecks(TableName,room.people[0].sub,room.people[1].sub):[]),
         ...recipients.map(p=>({Put:{TableName,Item:{...alertItem(p.sub,"New message in Chats"),SK:"NOTICE#"+room.id,id:room.id}}})),
         { Put: { TableName, Item: { PK: key(room.id).PK, SK: "MSG#" + item.createdAt + "#" + item.id, message: item } } },
-        { Update: { TableName, Key: key(room.id), UpdateExpression: "SET #u = :unread",
+        { Update: { TableName, Key: key(room.id), UpdateExpression: "SET #u = :unread, latestId = :latest REMOVE #typing",
           ConditionExpression: "#room.#rev = :rev",
-          ExpressionAttributeNames: { "#u": "unread", "#room": "room", "#rev": "revision" },
-          ExpressionAttributeValues: { ":unread": unread, ":rev": room.revision } } },
+          ExpressionAttributeNames: { "#typing":"typing#"+item.authorSub, "#u": "unread", "#room": "room", "#rev": "revision" },
+          ExpressionAttributeValues: { ":latest":item.id, ":unread": unread, ":rev": room.revision } } },
       ] }));
     }
     await deliver(message);

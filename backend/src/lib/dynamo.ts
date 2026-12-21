@@ -1,4 +1,4 @@
-import { CircleStore, alertItem } from "../services/circle.js";
+import { CircleStore, alertItem, noBlockChecks } from "../services/circle.js";
 import { withoutPlanCosts } from "@jaaukya/shared";
 import crypto from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -550,12 +550,14 @@ export class DynamoTripRepository implements FullRepositoryPort {
       ConsistentRead: true,
     }));
     const room = result.Item?.room as {
-      people?: Array<{ sub: string; status: string }>;
+      kind?:string; people?: Array<{ sub: string; status: string }>;
       tripId?: string;
     } | undefined;
     if (!room) return false;
     const member = room?.people?.find((person) => person.sub === userSub);
     if (!member || (member.status !== "owner" && member.status !== "joined")) return false;
+    const peer=room.people?.find(p=>p.sub!==userSub);
+    if(room.kind==="direct" && peer && await this.circleStore.blocked(userSub,peer.sub)) return false;
     return !room.tripId || Boolean(await this.getMemberGrant(room.tripId, userSub));
   }
 
@@ -1109,6 +1111,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
         { Delete: { TableName: this.tableName, Key: { PK: "INVITE#" + digest, SK: "CIRCLE" },
           ConditionExpression: "ownerSub = :owner AND expiresAt > :now",
           ExpressionAttributeValues: { ":owner": invite.ownerSub, ":now": Math.floor(Date.now() / 1000) } } },
+        ...noBlockChecks(this.tableName,connection.ownerSub,reciprocal.ownerSub),
         { Put: { TableName:this.tableName, Item:alertItem(connection.ownerSub,connection.displayName+" accepted your invitation") } },
         ...[connection, reciprocal].map((c) => ({ Update: {
           TableName: this.tableName, Key: { PK: "USER#" + c.ownerSub, SK: "CIRCLE#" + c.connectionId },
@@ -1136,7 +1139,15 @@ export class DynamoTripRepository implements FullRepositoryPort {
         },
       })
     );
-    return (res.Items ?? []).map((i) => i.connection as CircleConnection);
+    // Legacy email matches used random UUIDs. Only explicit requests and invite
+    // redemptions use stable peer IDs. Preserve the address book without auto-linking.
+    return (res.Items ?? []).map((i) => {
+      const c=i.connection as CircleConnection;
+      if (c.contactSub && /^conn-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(c.connectionId)) {
+        return {...c,contactSub:undefined,status:"invited" as const,closeFriend:false};
+      }
+      return c;
+    });
   }
 
   async putCircleConnection(connection: CircleConnection): Promise<CircleConnection> {

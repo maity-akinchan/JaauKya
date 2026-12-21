@@ -454,7 +454,7 @@ private fun CircleStep(
             color = JaauKyaColors.Charcoal,
         )
         Text(
-            text = "Optional — add family or friends now, or later.",
+            text = "Save contacts now. Connect later in My Circle.",
             fontSize = 14.sp,
             color = JaauKyaColors.Muted,
         )

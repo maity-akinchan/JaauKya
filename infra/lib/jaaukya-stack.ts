@@ -189,7 +189,9 @@ export class JaauKyaStack extends cdk.Stack {
     });
 
     // 2. Single-Table DynamoDB with PITR and GSI1 for user/parent inbox, email & item lookups
+    const pushArn = process.env.JAAUKYA_PUSH_APPLICATION_ARN?.trim();
     const table = new dynamodb.Table(this, "JaauKyaTable", {
+      ...(pushArn ? {stream:dynamodb.StreamViewType.NEW_IMAGE} : {}),
       tableName: "JaauKyaTable",
       partitionKey: { name: "PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "SK", type: dynamodb.AttributeType.STRING },
@@ -406,6 +408,21 @@ export class JaauKyaStack extends cdk.Stack {
       },
     });
     table.grantReadWriteData(profileFn);
+    if(pushArn){
+      if(!/^arn:aws:sns:[a-z0-9-]+:\d{12}:app\/GCM\/[a-zA-Z0-9_-]+$/.test(pushArn)) throw new Error("Invalid SNS Android application ARN");
+      const endpoints=pushArn.replace(":app/",":endpoint/")+"/*";
+      profileFn.addEnvironment("PUSH_APPLICATION_ARN",pushArn);
+      profileFn.addToRolePolicy(new iam.PolicyStatement({actions:["sns:CreatePlatformEndpoint","sns:SetEndpointAttributes"],resources:[pushArn,endpoints]}));
+      const pushFn=new nodejs.NodejsFunction(this,"PushFn",{
+        ...commonLambdaProps("PushFn","push.ts"),environment:{TABLE_NAME:table.tableName},timeout:cdk.Duration.seconds(30)
+      });
+      table.grantReadData(pushFn);
+      pushFn.addToRolePolicy(new iam.PolicyStatement({actions:["sns:Publish"],resources:[endpoints]}));
+      pushFn.addEventSource(new eventsources.DynamoEventSource(table,{
+        startingPosition:lambda.StartingPosition.LATEST,batchSize:10,retryAttempts:2,bisectBatchOnError:true,
+        filters:[lambda.FilterCriteria.filter({dynamodb:{NewImage:{SK:{S:[{prefix:"NOTICE#"},{prefix:"REQUEST#"}]}}}})]
+      }));
+    }
     profileFn.addToRolePolicy(
       new iam.PolicyStatement({
         sid: "SyncUserProfileRoleGroup",
@@ -714,7 +731,7 @@ export class JaauKyaStack extends cdk.Stack {
       integration: updatesIntegration,
     });
 
-    for (const path of ["/v1/circle/activity", "/v1/circle/invites", "/v1/circle/invites/redeem", "/v1/circle/contacts/match", "/v1/profile/mobile"]) {
+    for (const path of ["/v1/profile/push", "/v1/circle/activity", "/v1/circle/invites", "/v1/circle/invites/redeem", "/v1/circle/contacts/match", "/v1/profile/mobile"]) {
       httpApi.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: profileIntegration });
     }
 

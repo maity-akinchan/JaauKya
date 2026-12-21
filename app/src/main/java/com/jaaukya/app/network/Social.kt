@@ -16,6 +16,7 @@ internal data class SocialRoom(
     val slots: Int = 0,
     val tripId: String? = null,
     val unread: Boolean = false,
+    val peer: String? = null,
     val requests: List<JoinRequest> = emptyList(),
 ) {
     val canChat get() = status == "joined" || status == "owner"
@@ -57,6 +58,7 @@ internal data class NewRoom(
 @Serializable
 internal data class SocialAction(
     val action: String,
+    val active: Boolean? = null,
     val text: String? = null,
     val tags: List<String>? = null,
     val mediaId: String? = null,
@@ -74,7 +76,7 @@ internal data class SocialInbox(val rooms: List<SocialRoom>)
 internal data class CreatedRoom(val room: SocialRoom)
 
 @Serializable
-internal data class SocialHistory(val messages: List<SocialMessage>)
+internal data class SocialHistory(val messages: List<SocialMessage>, val typing: List<String> = emptyList(), val seen: List<String> = emptyList())
 
 @Serializable
 internal data class SocialActionResponse(val ok: Boolean = true, val message: SocialMessage? = null)

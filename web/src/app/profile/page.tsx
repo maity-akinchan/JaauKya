@@ -182,8 +182,17 @@ function ProfilePageContent({
     } finally { setSavingContact(false); }
   }
 
+  const [circleVersion,setCircleVersion]=useState(0);
+  async function block(peer:string) {
+    if(!window.confirm("Remove each other from Circle and block DMs? Shared groups and trips remain."))return;
+    try {
+      await apiFetch(session,"/v1/circle/activity",{method:"POST", body:JSON.stringify({action:"block",peer})});
+      setCircle(prev=>prev.filter(c=>c.contactSub!==peer));
+      setCircleVersion(v=>v+1);
+    }catch(err){setCircleError(toConsumerErrorMessage(err,CONSUMER_MESSAGES.saveFailed))}
+  }
   async function handleRemoveContact(connectionId: string) {
-    if (!window.confirm("Remove from your Circle? Existing trip and family access must be managed separately.")) return;
+    if (!window.confirm("Remove each other from Circle? Existing trip and family access must be managed separately.")) return;
     setCircleError("");
     try {
       await removeCircleContact(session, connectionId);
@@ -371,7 +380,7 @@ function ProfilePageContent({
           </p>
 
           <div className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
-            <CircleInbox session={session} onConnected={setCircle}/>
+            <CircleInbox key={circleVersion} session={session} onConnected={setCircle}/>
             <button type="button" disabled={savingContact} onClick={() => void shareInvite()}
               className="inline-flex items-center gap-2 rounded-full bg-[#141923] px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">
               <Share2 size={15} /> Share an invitation
@@ -416,6 +425,7 @@ function ProfilePageContent({
                         {conn.status === "active" ? conn.role : "Unlinked"}
                       </span>
                     </div>
+                    {conn.contactSub && <button className="text-xs font-bold text-red-700" onClick={()=>void block(conn.contactSub!)}>Block</button>}
                     {conn.email && (
                       <p className="mt-0.5 truncate text-xs text-[#6B7280]">{conn.email}</p>
                     )}

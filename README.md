@@ -15,6 +15,12 @@ The product is for adult travelers who choose to share trip information. It does
 - **Explore India together:** browse illustrated destinations across all 28 states and 8 union territories, share photos and travel notes, and discover community recommendations.
 - **Choose when to share updates:** send trip milestones and optional location check-ins to people you have chosen. Location sharing is not presented as continuous protection.
 
+## My Circle and chats
+
+Open **My Circle** from Profile or Chats to manage friends, family, usernames and incoming requests. Saving a contact alone does not create a connection. Blocking stops direct messaging and removes the relationship on both sides. Review existing shared trips and family access separately.
+
+In social DMs and groups, open **Chat settings** to choose a colour theme or turn off typing and read receipts for that conversation on this device. The bell opens updates. Android push is optional and uses DynamoDB Streams, Lambda, SNS and Firebase Cloud Messaging. [Push setup](docs/aws-deployment.md#optional-android-push)
+
 ## How it is put together
 
 The app is split across a native Android client and a responsive web client, backed by shared TypeScript schemas and server-side authorization. The architecture keeps family proposals as immutable versions, uses optimistic revisions to reject stale trip edits, and checks access against trip membership and family grants before returning private data. Checklist answers and plan dependencies are evaluated deterministically; AI output does not itself authorize a plan write.

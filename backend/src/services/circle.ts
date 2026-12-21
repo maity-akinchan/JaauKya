@@ -21,6 +21,8 @@ const handle = z
 export const circleAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("claim"), handle }),
+  z.object({ action: z.literal("block"), peer: z.string().min(1).max(128) }),
+  z.object({ action: z.literal("unblock"), peer: z.string().min(1).max(128) }),
   z.object({
     action: z.literal("send"),
     lookup: z.union([z.string().regex(/^[a-f0-9]{64}$/), handle]),
@@ -76,11 +78,75 @@ export function alertItem(sub: string, text: string) {
     expiresAt: now() + 30 * day,
   };
 }
+export function noBlockChecks(TableName: string, a: string, b: string) {
+  return [key(a, "BLOCK#" + b), key(b, "BLOCK#" + a)].map((Key) => ({
+    ConditionCheck: {
+      TableName,
+      Key,
+      ConditionExpression: "attribute_not_exists(PK)",
+    },
+  }));
+}
 export class CircleStore {
   constructor(
     private db: Pick<DynamoDBDocumentClient, "send">,
     private table: string,
   ) {}
+  async blocked(a: string, b: string) {
+    const rows = await Promise.all(
+      [key(a, "BLOCK#" + b), key(b, "BLOCK#" + a)].map((Key) =>
+        this.db.send(
+          new GetCommand({ TableName: this.table, Key, ConsistentRead: true }),
+        ),
+      ),
+    );
+    return rows.some((row) => !!row.Item);
+  }
+
+  async disconnect(
+    repo: ProfileRepositoryPort,
+    sub: string,
+    peer: string,
+    block = false,
+  ) {
+    const TableName = this.table;
+    const [mine, theirs] = await Promise.all([
+      repo.listCircleConnections(sub),
+      repo.listCircleConnections(peer),
+    ]);
+    const contacts = [
+      ...mine.filter((c) => c.contactSub === peer),
+      ...theirs.filter((c) => c.contactSub === sub),
+    ];
+    const keys = [
+      key(sub, "REQUEST#" + peer),
+      key(peer, "REQUEST#" + sub),
+      ...contacts.map((c) => key(c.ownerSub, "CIRCLE#" + c.connectionId)),
+    ];
+    const profile = block ? await repo.getProfile(peer) : null;
+    await this.db.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          ...keys.map((Key) => ({ Delete: { TableName, Key } })),
+          ...(block
+            ? [
+                {
+                  Put: {
+                    TableName,
+                    Item: {
+                      ...key(sub, "BLOCK#" + peer),
+                      peer,
+                      name: profile?.displayName ?? "Blocked account",
+                    },
+                  },
+                },
+              ]
+            : []),
+        ],
+      }),
+    );
+  }
+
   async notify(sub: string, text: string) {
     await this.db.send(
       new PutCommand({ TableName: this.table, Item: alertItem(sub, text) }),
@@ -112,16 +178,20 @@ export class CircleStore {
           },
         }),
       );
-      return (result.Items ?? []).filter((r) => r.expiresAt > now());
+      return (result.Items ?? []).filter(
+        (r) => !r.expiresAt || r.expiresAt > now(),
+      );
     };
     if (input.action === "list") {
-      const [mine, pending, alerts] = await Promise.all([
+      const [mine, pending, alerts, blocked] = await Promise.all([
         get(handleKey),
         rows("REQUEST#"),
         rows("NOTICE#"),
+        rows("BLOCK#"),
       ]);
       return {
         handle: mine?.handle,
+        blocked: blocked.map(({ peer, name }) => ({ peer, name })),
         requests: pending.map(({ id, peer, name, incoming }) => ({
           id,
           peer,
@@ -144,7 +214,53 @@ export class CircleStore {
     if (!isVerifiedContact(me, me?.email) || !me.mobileVerified)
       throw new HttpError(403, "VERIFY", "Verify your profile.");
     try {
+      if (input.action === "block" || input.action === "unblock") {
+        if (input.peer === sub) throw conflict();
+        if (input.action === "block")
+          await this.disconnect(repo, sub, input.peer, true);
+        else
+          await this.db.send(
+            new DeleteCommand({
+              TableName,
+              Key: key(sub, "BLOCK#" + input.peer),
+            }),
+          );
+        return {};
+      }
       if (input.action === "claim") {
+        const previous = await get(handleKey);
+        if (previous?.handle === input.handle) return {};
+        if (previous) {
+          await this.db.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName,
+                    Key: directory(previous.handle),
+                    ConditionExpression: "#s = :s",
+                    ExpressionAttributeNames: { "#s": "sub" },
+                    ExpressionAttributeValues: { ":s": sub },
+                  },
+                },
+                {
+                  Put: {
+                    TableName,
+                    Item: { ...directory(input.handle), sub },
+                    ConditionExpression: "attribute_not_exists(PK)",
+                  },
+                },
+                {
+                  Put: {
+                    TableName,
+                    Item: { ...handleKey, handle: input.handle },
+                  },
+                },
+              ],
+            }),
+          );
+          return {};
+        }
         await this.db.send(
           new TransactWriteCommand({
             TransactItems: [
@@ -164,7 +280,9 @@ export class CircleStore {
       if (input.action === "find") {
         const owner = await get(directory(input.handle));
         const profile =
-          owner && owner.sub !== sub ? await repo.getProfile(owner.sub) : null;
+          owner && owner.sub !== sub && !(await this.blocked(sub, owner.sub))
+            ? await repo.getProfile(owner.sub)
+            : null;
         return {
           matches:
             isVerifiedContact(profile, profile?.email) && profile.mobileVerified
@@ -173,7 +291,7 @@ export class CircleStore {
         };
       }
       const peer = input.action === "send" ? input.target : input.peer;
-      if (peer === sub) throw conflict();
+      if (peer === sub || (await this.blocked(sub, peer))) throw conflict();
       const mine = key(sub, "REQUEST#" + peer),
         theirs = key(peer, "REQUEST#" + sub);
       if (input.action === "send") {
@@ -196,29 +314,32 @@ export class CircleStore {
         await this.db.send(
           new TransactWriteCommand({
             TransactItems: [
-              {
-                ...mine,
-                ...request,
-                peer,
-                name: other.displayName,
-                incoming: false,
-              },
-              {
-                ...theirs,
-                ...request,
-                peer: sub,
-                name: me.displayName,
-                incoming: true,
-              },
-            ].map((Item) => ({
-              Put: {
-                TableName,
-                Item,
-                ConditionExpression:
-                  "attribute_not_exists(PK) OR expiresAt <= :now",
-                ExpressionAttributeValues: { ":now": now() },
-              },
-            })),
+              ...noBlockChecks(TableName, sub, peer),
+              ...[
+                {
+                  ...mine,
+                  ...request,
+                  peer,
+                  name: other.displayName,
+                  incoming: false,
+                },
+                {
+                  ...theirs,
+                  ...request,
+                  peer: sub,
+                  name: me.displayName,
+                  incoming: true,
+                },
+              ].map((Item) => ({
+                Put: {
+                  TableName,
+                  Item,
+                  ConditionExpression:
+                    "attribute_not_exists(PK) OR expiresAt <= :now",
+                  ExpressionAttributeValues: { ":now": now() },
+                },
+              })),
+            ],
           }),
         );
         return {};
@@ -251,6 +372,7 @@ export class CircleStore {
         new TransactWriteCommand({
           TransactItems: [
             ...deletes,
+            ...noBlockChecks(TableName, sub, peer),
             ...[connection(me, other), connection(other, me)].map((c) => ({
               Update: {
                 TableName,

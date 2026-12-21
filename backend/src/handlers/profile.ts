@@ -1,3 +1,4 @@
+import { registerPush, pushRequest } from "./push.js";
 import { circleAction, connection } from "../services/circle.js";
 import crypto from "node:crypto";
 import { z } from "zod";
@@ -111,10 +112,16 @@ export function createProfileHandler(
       const path = event.rawPath;
       const connectionId = event.pathParameters?.connectionId;
 
+      if (method === "POST" && path === "/v1/profile/push") {
+        const {token}=parseJsonBody(event,pushRequest);
+        await enforceUserQuota(repo,auth.sub,"circle_invite");
+        await registerPush(auth.sub,token);
+        return jsonResponse(200,{ok:true});
+      }
       if (method === "POST" && path === "/v1/circle/activity") {
         if (!repo.circleStore) throw new HttpError(503,"UNAVAILABLE","Circle unavailable.");
         const input = parseJsonBody(event, circleAction);
-        if (input.action === "find" || input.action === "send" || input.action === "claim")
+        if (input.action === "find" || input.action === "send" || input.action === "claim" || input.action === "block")
           await enforceUserQuota(repo,auth.sub,input.action === "find" ? "phone_lookup" : "circle_invite");
         return jsonResponse(200,await repo.circleStore.run(auth.sub,input,repo));
       }
@@ -262,7 +269,8 @@ export function createProfileHandler(
           throw new HttpError(403, "ACCESS_DENIED", "Verify your mobile to find people.");
         await enforceUserQuota(repo, auth.sub, "phone_lookup");
         const rawMatches = await (repo as { getProfilesByPhoneHashes?: (h: string[]) => Promise<Array<{ userSub: string; displayName: string; avatarUrl?: string; phoneHash: string }>> }).getProfilesByPhoneHashes?.(body.hashes) ?? [];
-        const matches = rawMatches.filter((m) => m.userSub !== auth.sub);
+        const matches = [];
+        for(const m of rawMatches) if(m.userSub!==auth.sub && !await repo.circleStore?.blocked(auth.sub,m.userSub)) matches.push(m);
         return jsonResponse(200, { matches });
       }
 
@@ -285,6 +293,7 @@ export function createProfileHandler(
         const invite = await repo.getCircleInvite(digest);
         const invalid = () => new HttpError(400, "INVALID_INVITE", "Invite unavailable.", undefined, "This invite is expired, already used or invalid.");
         if (!invite || invite.expiresAt <= Date.now() / 1000 || invite.ownerSub === auth.sub) throw invalid();
+        if(await repo.circleStore?.blocked(auth.sub,invite.ownerSub)) throw invalid();
         const [owner, recipient] = await Promise.all([repo.getProfile(invite.ownerSub), repo.getProfile(auth.sub)]);
         if (!isVerifiedContact(owner, owner?.email) || !isVerifiedContact(recipient, verifiedIdentityEmail(event))) throw invalid();
         const contact = connection(recipient, owner);
@@ -310,21 +319,16 @@ export function createProfileHandler(
       if (method === "POST" && path === "/v1/circle") {
         const body = parseJsonBody(event, CreateCircleConnectionRequestSchema);
         const normalizedEmail = body.email?.trim().toLowerCase();
-        // The email index can lag behind profile changes. Confirm the canonical record too.
-        const indexed = normalizedEmail ? await repo.getProfileByEmail(normalizedEmail) : null;
-        const current = indexed ? await repo.getProfile(indexed.userSub) : null;
-        const matchedProfile = isVerifiedContact(current, normalizedEmail)
-          && current.userSub === indexed?.userSub && current.userSub !== auth.sub ? current : null;
+        // Saving a contact cannot grant access. Only a redeemed link or accepted request connects accounts.
         const connection: CircleConnection = {
           connectionId: `conn-${crypto.randomUUID()}`,
           ownerSub: auth.sub,
           displayName: body.displayName,
           email: normalizedEmail,
           phone: body.phone?.trim() || undefined,
-          contactSub: matchedProfile?.userSub,
           relation: body.relation,
           role: body.role,
-          status: matchedProfile ? "active" : "invited",
+          status: "invited",
           createdAt: new Date().toISOString(),
         };
         const saved = await repo.putCircleConnection(connection);
@@ -349,6 +353,11 @@ export function createProfileHandler(
 
       // DELETE /v1/circle/{connectionId}
       if (method === "DELETE" && connectionId) {
+        const existing=(await repo.listCircleConnections(auth.sub)).find(c=>c.connectionId===connectionId);
+        if(existing?.contactSub && repo.circleStore){
+          await repo.circleStore.disconnect(repo,auth.sub,existing.contactSub);
+          return jsonResponse(200,{deleted:true,connectionId});
+        }
         const deleted = await repo.deleteCircleConnection(auth.sub, connectionId);
         if (!deleted) {
           throw new HttpError(

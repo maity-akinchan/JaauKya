@@ -1,5 +1,6 @@
 package com.jaaukya.app
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -50,11 +51,30 @@ fun ProfileScreen(
     var theme by rememberSaveable(profile.userSub, profile.theme) { mutableStateOf(profile.theme) }
     var showRegionMenu by remember { mutableStateOf(false) }
 
+    val blockScope = rememberCoroutineScope()
+    var blockVersion by remember { mutableIntStateOf(0) }
+    var blocking by remember { mutableStateOf<String?>(null) }
+    var blockError by remember { mutableStateOf(false) }
+    blocking?.let { peer ->
+        AlertDialog(onDismissRequest = { blocking = null }, title = { Text("Block person?") },
+            text = { Text("Removes both Circle entries and stops DMs. Shared groups and trips remain.") },
+            confirmButton = { TextButton(onClick = {
+                blocking = null
+                blockScope.launch {
+                    aws.circleActivity("block", mapOf("peer" to peer)).onSuccess {
+                        blockError = false
+                        blockVersion++
+                        onConnected()
+                    }.onFailure { blockError = true }
+                }
+            }) { Text("Block") } },
+            dismissButton = { TextButton(onClick = { blocking = null }) { Text("Cancel") } })
+    }
     var removing by remember { mutableStateOf<CircleContact?>(null) }
     removing?.let { contact ->
         AlertDialog(onDismissRequest = { removing = null },
             title = { Text("Remove ${contact.displayName}?") },
-            text = { Text("This removes them from your Circle. Manage trip and family access separately.") },
+            text = { Text("This removes both Circle entries. Manage trip and family access separately.") },
             confirmButton = { TextButton(onClick = { removing = null; onRemoveCircleContact(contact.connectionId) }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
@@ -205,7 +225,9 @@ fun ProfileScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            if (profile.mobileVerified) CircleInbox(aws,onConnected)
+            PushControl(aws,session.sub)
+            if (blockError) Text("Couldn’t block this account.")
+            if (profile.mobileVerified) key(blockVersion) { CircleInbox(aws,onConnected) }
             if (onInvite != null && onRedeem != null) {
                 CoralPillButton("Share invitation", onInvite, Modifier.fillMaxWidth())
                 OutlinedTextField(
@@ -275,6 +297,10 @@ fun ProfileScreen(
                                     Text(if (contact.closeFriend) "★ Close friend ▾" else contact.relation.replaceFirstChar { it.uppercase() } + " ▾")
                                 }
                                 DropdownMenu(expanded, { expanded = false }) {
+                                    if (contact.contactSub != null) DropdownMenuItem(text = { Text("Block person") }, onClick = {
+                                        expanded = false
+                                        blocking = contact.contactSub
+                                    })
                                     (circleRelations + "close friend").forEach { label ->
                                         DropdownMenuItem(text = { Text(label.replaceFirstChar { it.uppercase() }) }, onClick = {
                                             expanded = false

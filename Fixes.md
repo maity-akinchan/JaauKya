@@ -123,15 +123,24 @@ The repository has substantial feature code and the JS/TS baseline is healthy: a
 
 - The Circle refreshes when returning to Profile. Updates now stores acceptance notices. Background device delivery remains pending.
 - Social messages and the room unread marker are written together. Only joined members and owners receive markers. Fetching the matching history clears the current account's marker across devices. This measures retrieval, not whether the person read it. Separate trip planner chat has no such marker.
-- Android and web refresh open chat inboxes. Background push for chats is still outstanding. The SNS family topic and local Android check-in notifications do not guarantee a specific recipient saw the event.
-- Legacy contact creation can resolve verified email without reciprocal acceptance. Removing a Circle entry is one-sided. A future mutual connection model needs migration of existing email links and a review of chat and access revocation.
+- Android and web refresh open chat inboxes. Android push is opt-in and needs an SNS platform application and Firebase configuration. The SNS family topic and local Android check-in notifications do not guarantee a specific recipient saw the event.
+- Saving an email contact leaves it unlinked. Linked contacts are removed from both Circles. Removing a contact does not revoke existing trips, reviews or chat rooms.
 - Deploy the API and infrastructure before releasing clients. Existing contacts without a closeFriend field default to unselected. Verify invitation acceptance, separate labels, story access and family revocation using two real accounts.
 
 ## My Circle follow-up
 
 - Profile and Chats open My Circle. Filters include All, Friends, Close friends and Family. Parent, guardian and sibling labels count as Family.
-- Verified users can claim one permanent username (4–24 lowercase letters, digits or underscores, beginning with a letter). Direct requests use an exact username or verified mobile match. A different user cannot accept the request. Generic invitation links remain transferable.
+- Verified users can claim or change a unique username (4–24 lowercase letters, digits or underscores, beginning with a letter). Direct requests use an exact username or verified mobile match. A different user cannot accept the request. Generic invitation links remain transferable.
 - Requests expire after seven days. Both copies are updated transactionally. A request ID prevents an older action from approving a newer request. Acceptance creates both contacts without replacing existing labels.
 - Updates shows up to 30 notices with a 30-day lifetime. New social messages replace the previous message notice for that room. Dismissing a notice does not mark the chat read. Refresh on focus or manually. The stored notices are separate from push delivery.
 - Shared SNS notifications omit names, message bodies and checkpoint names. Trip chat notices go only to members. Check-ins include eligible reviewers with active grants. Live coordinates do not generate an inbox item per sample.
-- Test two deployed accounts after releasing the activity route. Verify mobile and username lookup, cancel and retry, accept, dismiss, filter and family access revocation. Existing one-sided contact removal and the legacy email flow remain separate migration work.
+- Test two deployed accounts after releasing the activity route. Verify mobile and username lookup, cancel and retry, accept, dismiss, filter and family access revocation.
+
+## Chat controls and privacy
+
+- Social DMs, groups and joined invitation rooms support Mint, Apricot, Lavender and Sky. Theme and outgoing typing/receipt preferences are per account and room on this installation. The separate planner chat and Safar Saathi conversation do not use these controls.
+- Typing transmits a boolean. Signals expire after 6.5 seconds on the server. Open chats poll every three seconds. The latest message can show who had it on screen. Receipt acknowledgements are separate from history retrieval and unread badges. Turning sharing off prevents new signals on this installation.
+- Blocking removes Circle links and requests, denies direct chat and attachment access, filters Stories and prevents reconnection. Existing shared groups, trip memberships, family proposals and previously downloaded files remain. Revoke family versions and trip access separately. Existing media URLs can remain valid until expiry.
+- Unblocking restores access to the old DM room without restoring Circle membership. Removing a contact alone does not block DMs.
+- Legacy random-UUID email matches are returned as unlinked without rewriting the database. Reconnect using a direct request or invitation. Username changes release the old name.
+- Before rollout, test two phones, switching accounts, stalled networks, revoked access, reduced screen widths and push on a locked phone. Automated tests cover authorization and the data-only payload, not live delivery.

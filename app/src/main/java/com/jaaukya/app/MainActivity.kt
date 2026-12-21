@@ -12,7 +12,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val shortcut = intent?.getStringExtra(AndroidIntegrations.EXTRA_SHORTCUT)
-        val initialHomeTab = when (shortcut) {
+        val initialHomeTab = if (intent?.getBooleanExtra("updates",false)==true) 4 else when (shortcut) {
             AndroidIntegrations.SHORTCUT_EXPLORE -> 1
             AndroidIntegrations.SHORTCUT_COMMUNITY -> 2
             else -> 0

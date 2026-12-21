@@ -33,7 +33,7 @@ const PresignInputPrecheckSchema = z.object({
 
 export type MediaHandlerRepo = MediaRepositoryPort &
   Partial<Pick<CommunityRepositoryPort, "getThread">> &
-  Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
+  Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> &
   Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant" | "canReadSocialRoom">>;
 
 export function createMediaHandler(

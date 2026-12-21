@@ -220,6 +220,15 @@ The share handler reads the fragment in the browser. It can open Home, a region,
 
 ### My Circle and Updates
 
-Deploy the updated CDK stack before the clients. The authenticated POST route `/v1/circle/activity` uses the profile Lambda and existing DynamoDB table. Existing TTL on `expiresAt` handles request and notice cleanup. No backfill is required. Username claims are permanent in this release.
+Deploy the updated CDK stack before the clients. The authenticated POST route `/v1/circle/activity` uses the profile Lambda and existing DynamoDB table. Existing TTL on `expiresAt` handles request and notice cleanup. No backfill is required. Changing a username atomically releases the old handle.
 
-The in-app inbox uses DynamoDB. The shared SNS topic is for generic notifications only. Device registration, Firebase credentials and targeted background push are not configured by this release.
+The in-app inbox uses DynamoDB. The shared SNS topic is for generic notifications only. Device push is configured separately.
+
+### Optional Android push
+
+1. Register Android package `com.jaaukya.app` in Firebase. Create an Amazon SNS platform application for FCM HTTP v1 in the same AWS account and region as the stack. Configure its service account through SNS. Keep that private credential out of Android builds and Git.
+2. Set `JAAUKYA_PUSH_APPLICATION_ARN` in the CDK environment to the SNS application ARN, for example `arn:aws:sns:ap-south-1:123456789012:app/GCM/JaauKya`. Keep it set for subsequent deployments. Without the setting the optional stream and delivery Lambda are omitted. Inspect the CDK diff before deployment.
+3. Supply the Firebase Android client values via local.properties or build environment. Use `FIREBASE_APP_ID` for the mobile SDK app ID, `FIREBASE_API_KEY` for the restricted client key, `FIREBASE_SENDER_ID` for the project number and `FIREBASE_PROJECT_ID` for the project ID. Rebuild Android. The push toggle appears only with Firebase configured.
+4. Sign in on a device with Google Play services. Enable push in the notifications panel and grant Android notification permission. From a second account send a request, accept it and send a DM. Check delivery, logout suppression, opt-out and the in-app inbox independently.
+
+The authenticated POST endpoint `/v1/profile/push` registers a token or clears the binding with a null token. The latest registered Android device receives notifications for the account. A new authenticated app launch refreshes the 30-day binding. Stream filters match notices and requests. The worker skips outgoing requests, looks up the recipient endpoint and sends a data-only event with an account hash and event ID. Sensitive chat content and location details stay out of the payload. Delivery can be delayed, duplicated or dropped. The in-app inbox remains available without Firebase.

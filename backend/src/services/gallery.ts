@@ -4,11 +4,16 @@ import type { ProfileRepositoryPort } from "../lib/dynamo.js";
 import { HttpError } from "../lib/http.js";
 import { isVerifiedContact } from "../lib/identity.js";
 
-type Directory = Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">>;
+type Directory = Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">>;
 
 // Keep the original recipients on a post and recheck access on every request.
 // A new connection cannot see old photos, and a removed connection loses access.
 export function galleryAccess(repo: Directory, viewer: string) {
+  const exclusions = new Map<string,Promise<boolean>>();
+  function blocked(author:string) {
+    if(!exclusions.has(author)) exclusions.set(author,repo.circleStore?.blocked(viewer,author)??Promise.resolve(false));
+    return exclusions.get(author)!;
+  }
   const profiles = new Map<string, Promise<UserProfile | null>>();
   function profile(sub: string) {
     if (!profiles.has(sub)) profiles.set(sub, repo.getProfile?.(sub) ?? Promise.resolve(null));
@@ -22,13 +27,15 @@ export function galleryAccess(repo: Directory, viewer: string) {
       c.contactSub === viewer && current?.userSub === viewer && isVerifiedContact(current, c.email)) ?? false;
   }
   async function canRead(thread: CommunityThread) {
-    if (thread.authorSub === viewer || (thread.visibility ?? "public") === "public") return true;
+    if (thread.authorSub === viewer) return true;
+    if (await blocked(thread.authorSub)) return false;
+    if ((thread.visibility ?? "public") === "public") return true;
     if (!["friends", "close_friends"].includes(thread.visibility!) ||
         !thread.audienceSubs?.includes(viewer)) return false;
     if (!connections.has(thread.authorSub)) connections.set(thread.authorSub, linked(thread.authorSub));
     return connections.get(thread.authorSub)!;
   }
-  return { canRead, profile };
+  return { canRead, profile, blocked };
 }
 
 export function presentThread(thread: CommunityThread) {

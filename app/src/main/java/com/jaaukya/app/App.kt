@@ -430,6 +430,31 @@ fun JaauKya(
 
             // Verified & Onboarded Workspace (Role-Aware)
             else -> {
+                RefreshPush(aws,activeSession.sub)
+                var showNotices by remember(activeSession.sub) { mutableStateOf(false) }
+                if (showNotices) AlertDialog(onDismissRequest = { showNotices = false },
+                    title = { Text("Notifications") },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PushControl(aws,activeSession.sub)
+                            var activity by remember { mutableStateOf<CircleActivity?>(null) }
+                            var failed by remember { mutableStateOf(false) }
+                            LaunchedEffect(Unit) {
+                                aws.circleActivity("list").onSuccess { activity = it }.onFailure { failed = true }
+                            }
+                            val alerts = activity
+                            if (failed) Text("Couldn’t load updates.")
+                            else if (alerts == null) LinearProgressIndicator()
+                            else {
+                                val incoming = alerts.requests.count { it.incoming }
+                                if (incoming > 0) Text("$incoming pending requests")
+                                if (incoming == 0 && alerts.alerts.isEmpty()) Text("You’re caught up")
+                                alerts.alerts.forEach { Text(it.text,Modifier.padding(vertical=8.dp)); HorizontalDivider() }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showNotices=false; homeTab=if(activeSession.isAdmin) 5 else 4 }) { Text("My Circle") } },
+                    dismissButton = { TextButton(onClick = { showNotices=false }) { Text("Close") } })
                 val isAdmin = activeSession.isAdmin
                 val isParentOnly = activeProfile.isParent && !isAdmin
                 val maxHomeTab = if (isAdmin) 5 else 4
@@ -462,6 +487,7 @@ fun JaauKya(
                             )
                             currentRegion != null -> {}
                             else -> HomeBottomBar(
+                                onNotices = { showNotices = true },
                                 selectedTab = safeHomeTab,
                                 isParentOnly = isParentOnly,
                                 isAdmin = isAdmin,
@@ -938,6 +964,7 @@ private fun ParentInboxScreen(
 
 @Composable
 private fun HomeBottomBar(
+    onNotices: () -> Unit,
     selectedTab: Int,
     isParentOnly: Boolean,
     isAdmin: Boolean,
@@ -966,13 +993,14 @@ private fun HomeBottomBar(
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            IconButton(onClick=onNotices) { Icon(Icons.Rounded.Notifications, "Notifications") }
             entries.forEachIndexed { idx, (label, icon) ->
                 BottomTabItem(
                     icon = icon,
                     label = label,
                     selected = selectedTab == idx,
                     onClick = { onSelectTab(idx) },
-                    compact = isAdmin,
+                    compact = true,
                 )
             }
         }

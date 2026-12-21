@@ -285,7 +285,8 @@ export function createCommunityHandler(
           ),
           present(thread),
         ]);
-        return jsonResponse(200, { thread: hydratedThread, comments });
+        const visibleComments=await Promise.all(comments.map(async c=>await access.blocked(c.authorSub)?null:c));
+        return jsonResponse(200, { thread: hydratedThread, comments:visibleComments.filter(Boolean) });
       }
 
       // POST /v1/threads/{threadId}/comments

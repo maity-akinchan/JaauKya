@@ -212,11 +212,11 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     await save("Friend@example.com", "true");
     expect((await repo.getProfile("friend"))?.email).toBe("friend@example.com");
     expect((await connect("unrelated@example.com")).contactSub).toBeUndefined();
-    expect((await connect("friend@example.com")).contactSub).toBe("friend");
+    expect((await connect("friend@example.com")).contactSub).toBeUndefined();
+    await repo.putCircleConnection({ownerSub:"organiser",contactSub:"friend",connectionId:"legacy",displayName:"Friend",
+      email:"friend@example.com",relation:"friend",role:"traveler",status:"active",createdAt:"today"});
 
-    const previous = await repo.getProfile("friend");
     await save("new@example.com", true);
-    vi.spyOn(repo, "getProfileByEmail").mockResolvedValueOnce(previous);
     expect((await connect("friend@example.com")).contactSub).toBeUndefined();
     const contacts = await profile(mockEvent({
       method: "GET", path: "/v1/circle", sub: "organiser",
@@ -230,7 +230,7 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect((await connect("new@example.com")).contactSub).toBeUndefined();
   });
 
-  it("supports profile role fallback on v1 routes, Cognito group sync, and circle email resolution", async () => {
+  it("supports profile role fallback on v1 routes, Cognito group sync, and unlinked email contacts", async () => {
     const repo = new InMemoryJaauKyaRepository();
     const synced: Array<{ username: string; role: string }> = [];
     const groupSync: CognitoGroupSyncPort = {
@@ -318,8 +318,8 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     )) as APIGatewayProxyStructuredResultV2;
     expect(addMatchedRes.statusCode).toBe(201);
     const matchedConn = JSON.parse(addMatchedRes.body!).connection;
-    expect(matchedConn.contactSub).toBe("parent-sub-99");
-    expect(matchedConn.status).toBe("active");
+    expect(matchedConn.contactSub).toBeUndefined();
+    expect(matchedConn.status).toBe("invited");
 
     const addInvitedRes = (await profileHandler(
       mockEvent({
