@@ -75,22 +75,22 @@ const fakeMediaStorage: MediaStoragePort = {
 };
 
 describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters & Enrichment", () => {
-  it("falls back automatically from Bedrock to Gemini 4 Hydrogen and opens circuit breaker after 3 failures", async () => {
+  it("falls back automatically from Bedrock to Gemini and opens circuit breaker after 3 failures", async () => {
     const bedrockSend = vi.fn().mockRejectedValue(new Error("ValidationException: Operation not allowed"));
     const geminiCreate = vi.fn().mockResolvedValue({
-      output_text: JSON.stringify({
+      text: JSON.stringify({
         groundingStatus: "RECORDED",
         answerSummary: "The group shortlisted Old Manali Pine Guesthouse and a backup stay.",
         citations: [],
         followUpPrompts: ["What is the backup stay?"],
       }),
     });
-    const fakeGemini: GeminiClientLike = { interactions: { create: geminiCreate } };
+    const fakeGemini: GeminiClientLike = { models: { generateContent: geminiCreate } };
 
     const llm = new ResilientLlmService({
       bedrockClient: { send: bedrockSend as never },
       geminiClient: fakeGemini,
-      geminiModelId: "gemini-4-hydrogen",
+      geminiModelId: "gemini-2.5-flash",
       circuitFailureThreshold: 3,
       circuitCooldownMs: 60_000,
     });
@@ -112,15 +112,15 @@ describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters &
     expect(bedrockSend).toHaveBeenCalledTimes(3);
     expect(geminiCreate).toHaveBeenCalledTimes(4);
     expect(geminiCreate.mock.calls[0][0]).toMatchObject({
-      model: "gemini-4-hydrogen",
-      store: false,
+      model: "gemini-2.5-flash",
+      config: { responseMimeType: "application/json", responseJsonSchema: { type: "object" } },
     });
   });
 
   it("supports AI_ENABLED=false kill switch cleanly", async () => {
     const llm = new ResilientLlmService({
       bedrockClient: { send: vi.fn() as never },
-      geminiClient: { interactions: { create: vi.fn() } },
+      geminiClient: { models: { generateContent: vi.fn() } },
       enabled: false,
     });
     const res = await llm.generateText({ systemInstruction: "s", userPrompt: "u" });
@@ -139,7 +139,7 @@ describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters &
     });
 
     const geminiCreate = vi.fn().mockResolvedValue({
-      output_text: JSON.stringify({
+      text: JSON.stringify({
         groundingStatus: "UNCONFIRMED",
         answerSummary: "Heating is still open on the checklist. Shall I ask the group to confirm?",
         citations: [],
@@ -149,7 +149,7 @@ describe("Jaau Kya? v3.1 Resilient Gemini Fallback, Chat Polls, Region Posters &
     });
     const llm = new ResilientLlmService({
       bedrockClient: { send: vi.fn().mockRejectedValue(new Error("Operation not allowed")) as never },
-      geminiClient: { interactions: { create: geminiCreate } },
+      geminiClient: { models: { generateContent: geminiCreate } },
     });
     const handler = createAssistantHandler(
       repo,

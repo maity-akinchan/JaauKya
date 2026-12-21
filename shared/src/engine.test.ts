@@ -170,7 +170,11 @@ describe("Jaau Kya? Shared Dependency Engine (parity with Kotlin Model.kt)", () 
     expect(timingReq.suggestedChangePreview?.requestedValue).toBe("সন্ধ্যা পাঁচটার মধ্যে হোটেলে ফিরে এসো");
     expect(matchConcernLocally(original, "Please return by 4:30 pm").suggestedChangePreview?.requestedValue)
       .toBe("Please return by 4:30 pm");
+    const plan = original.options[original.selected];
+    plan.itinerary[0].cost = 12500;
     const hidden = projectFamilyVersion(original, { costs: false }).version.trip;
+    expect(hidden.options[0].itinerary[0].cost).toBeUndefined();
+    expect(plan.itinerary[0].cost).toBe(12500);
     expect(matchConcernLocally(hidden, "Is heating available?")).toMatchObject({
       groundingStatus: "UNCONFIRMED", citations: [],
     });

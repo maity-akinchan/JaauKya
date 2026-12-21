@@ -4,7 +4,15 @@
 **Scope:** Android app, Next.js web client, shared contracts, Lambda handlers, DynamoDB/S3/CDK wiring, and repository checks.  
 **Status:** Findings below are static-code verified unless explicitly marked runtime-dependent. The checklist persistence finding was fixed and regression-tested on 2026-12-21. Other entries remain prioritized work; no AWS deployment was performed.
 
-## Summary
+## Follow-up audit — changes awaiting deployment
+
+- **Gallery** — A successful S3 PUT only confirms storage. Inspect the thread creation response for moderation status. The feed now includes pending posts for the signed-in author only, with a review label on both clients. DynamoDB reads use strong consistency to include recent writes. Existing pending posts still require moderation. In Admin → Moderation, retry a pending thread and verify visibility with a second account after approval.
+- **Chat** — Added missing Comprehend permission to TripsFn. Android separates pending messages from delivered messages. Web retains the caption after failed attachment sends. Direct messages still use polling and room ordering remains unchanged.
+- **Assistant** — Bedrock is primary by default. Gemini fallback uses the SDK generateContent API with JSON schema validation. Check configured model overrides, region access and provider error logs after deploying. Test a Bedrock outage with a known valid Gemini key and inspect modelSource. The separate Gemini audio session still requires a supported Live model. Parent Talk uses hands-free speech with the trip question API.
+- **Family** — Updated the voice panel, preserved structured dates on trip edits and used stay itinerary entries when the stay field is empty. Proposals with costs disabled strip stop and place amounts at publication and on DynamoDB reads. Free-form notes still require review.
+- **Still open** — Validate authenticated device-to-browser journeys, especially non-English moderation, live microphone interruption, slow uploads, signed URL renewal, offline retries and small screens. Confirm the deployed API and both clients use matching revisions. No production deployment or model invocation was performed.
+
+## Original audit
 
 The repository has substantial feature code and the JS/TS baseline is healthy: all existing shared/backend/infra/web tests pass, and the complete production build passes. The reported failures are consistent with several real integration defects that tests do not cover. The highest priority is persistence: the trip update API deliberately discards submitted checklist changes. Media also has an object-integrity flaw because the record and GET URL are created before the browser PUT succeeds. The app currently has no single shared UI implementation; the web client is a separate Next.js product surface with a compact desktop-first shell, unlike native Android Compose, so visual parity requires an explicit design-system/feature-scope effort.
 
@@ -28,7 +36,7 @@ The repository has substantial feature code and the JS/TS baseline is healthy: a
 
 **Fix:** Verify deployed `AI_PRIMARY_PROVIDER`, model ID/region/access, Lambda role policy and provider secrets from the actual AWS environment. Add a health/diagnostics endpoint and structured provider status/latency/fallback metrics. Make degraded answers visibly labeled and avoid generic follow-up loops. Pass authorized trip/room context and bounded conversation history into all Safar Saathi entry points; do not answer with an empty trip for group mentions. Add tests that assert the configured provider was called and fallback is observable.
 
-### 4. Direct chat can permanently lose a message because message and room records are stored separately
+### 4. New messages do not move their conversation up the inbox
 
 **Evidence:** `backend/src/handlers/social.ts` message action writes only the message row under `ROOM#...`; inbox room list reads `USER#.../INBOX#...` indexes with a fixed timestamp created when the room was created. There is no persisted last-message timestamp/preview or updated inbox ordering when a new message arrives, and the room list is sorted by immutable SK. New DMs can stay at the bottom or be hard to find; there is also no realtime service, so clients must refresh/poll. A group SafarSaathi response is written as a second row but omitted from the POST response (only the user message is returned), so it appears only on a later refresh.
 

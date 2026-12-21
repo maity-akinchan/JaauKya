@@ -194,7 +194,8 @@ fun GalleryScreen(
                         itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
                             Box(Modifier.aspectRatio(.8f).clickable { selectedPage = index }) {
                                 GalleryPhoto(post.photoUrls.first(), post.title, Modifier.fillMaxSize(), thumbnail = true)
-                                if (post.photoUrls.size > 1 || post.visibility != "public") {
+                                if (post.moderationStatus == "pending") Text("In review", Modifier.background(Color.Black).padding(6.dp), color = Color.White)
+                                else if (post.photoUrls.size > 1 || post.visibility != "public") {
                                     Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
                                         .background(Color.Black.copy(.55f), CircleShape).padding(5.dp)) {
                                         if (post.visibility != "public") Icon(Icons.Rounded.Lock,
@@ -302,6 +303,7 @@ private fun GallerySlide(
                         maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (post.moderationStatus == "pending") Text("In review · Only you can see this") else Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onLike) {
                         Icon(if (post.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             if (post.liked) "Unlike" else "Like", tint = if (post.liked) JaauKyaColors.Coral else Color.White)
@@ -309,6 +311,7 @@ private fun GallerySlide(
                     Text(post.likeCount.toString())
                     IconButton(onComments) { Icon(Icons.Rounded.ChatBubbleOutline, "Comments") }
                     Text(post.commentCount.toString())
+                    }
                     Spacer(Modifier.weight(1f))
                     if (post.tripSummary != null) CoralPillButton("View plan", onPlan, soft = true, leadingIcon = Icons.Rounded.Route)
                 }

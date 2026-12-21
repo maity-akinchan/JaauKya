@@ -1543,6 +1543,14 @@ describe("Travel photo feed", () => {
     return { call, repo, post, mediaId };
   };
 
+  it("shows pending uploads only to their author even with a public audience", async () => {
+    const { call, repo, post } = await setup();
+    const { thread } = await call("author", "/v1/regions/IN-HP/threads", { ...post, visibility: "public" });
+    await repo.putThread({ ...thread, moderationStatus: "pending" });
+    expect((await call("author", "/v1/feed")).threads[0].moderationStatus).toBe("pending");
+    expect((await call("friend", "/v1/feed", undefined, { authorSub: "author" })).threads).toEqual([]);
+  });
+
   it("checks the post, verified circle and selected audience before signing media, liking or commenting", async () => {
     const { call, repo, post, mediaId } = await setup();
     const path = "/v1/regions/IN-HP/threads";

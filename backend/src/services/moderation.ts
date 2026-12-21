@@ -149,7 +149,7 @@ export class AwsModerationService implements ModerationPort {
       logStructured("WARN", "moderation_language_coverage_gap", { context: input.context });
     }
 
-    // Resilient LLM semantic moderation (Bedrock -> Gemini 4 Hydrogen -> pending review on outage)
+    // Resilient LLM semantic moderation (Bedrock -> Gemini -> pending review on outage)
     const llmDecision = await this.llm.generateJson({
       systemInstruction: [
         "You are the Jaau Kya? community safety & quality moderator for Indian family/friends travel.",

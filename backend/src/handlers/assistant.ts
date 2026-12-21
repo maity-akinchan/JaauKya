@@ -405,7 +405,7 @@ export function createAssistantHandler(
           "Use the selected language: " + body.language + ". Adapt to the speaker’s language.",
           context ? fenceUntrustedData("authorized_plan_snapshot", JSON.stringify(context)) : "No trip is selected. Give general travel planning guidance; ask the user to select a trip for plan-specific answers.",
         ].join("\n");
-        const model = process.env.GEMINI_LIVE_MODEL_ID || "gemini-live-1";
+        const model = process.env.GEMINI_LIVE_MODEL_ID || "gemini-2.5-flash-native-audio-preview-12-2025";
         const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
         const token = await fetch("https://generativelanguage.googleapis.com/v1alpha/auth_tokens", {
           method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
@@ -547,11 +547,11 @@ export function createAssistantHandler(
           analysis = {
             ...fallback,
             backupOptionHighlight: backupHighlight,
-            followUpPrompts: [
-              "What is the backup plan?",
-              "How much is the per-person cost?",
-              "What time will everyone return?",
-            ],
+            followUpPrompts: authorizedTrip.tasks
+              .filter(task => task.visible && evaluateTaskStatus(authorizedTrip!, task) !== "Answered")
+              .map(task => task.question)
+              .filter(question => question !== body.question)
+              .slice(0, 2),
           };
         }
 

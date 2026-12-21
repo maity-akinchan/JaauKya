@@ -185,6 +185,7 @@ export function TripRoom({
         );
       }
       if (!opts?.toolPayload && !opts?.mediaId) setDraft("");
+      return Boolean(message);
     } catch {
       setNotice("Couldn’t send. Your draft is still here.");
     } finally {
@@ -199,14 +200,16 @@ export function TripRoom({
     setActiveTool("");
     try {
       const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "trip", id);
-      await send({
+      const sent = await send({
         overrideText: draft.trim(),
         mediaId: uploaded.mediaId,
         mediaType: uploaded.mediaType,
         viewOnce: viewOnceNext || undefined,
       });
-      setDraft("");
-      setViewOnceNext(false);
+      if (sent) {
+        setDraft("");
+        setViewOnceNext(false);
+      }
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Couldn’t upload attachment.");
     } finally {

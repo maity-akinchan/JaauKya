@@ -58,6 +58,7 @@ data class TripChatMessage(
     val topic: String,
     val text: String,
     val sentAt: String,
+    val moderationStatus: String = "active",
     val toolPayload: ChatToolPayload? = null,
     val tags: List<String> = emptyList(),
     val mediaId: String? = null,

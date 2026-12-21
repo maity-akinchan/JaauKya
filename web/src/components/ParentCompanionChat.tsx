@@ -142,6 +142,15 @@ export function ParentCompanionChat({
 
   return (
     <section className="[overflow-wrap:anywhere]">
+      <div className="relative isolate mb-2 flex min-h-44 flex-col items-center justify-center gap-2 overflow-hidden rounded-[26px] bg-[#141923] p-4 text-white">
+        <div aria-hidden className={`absolute -bottom-16 -z-10 h-32 w-full rounded-[50%] bg-gradient-to-r from-[#EE7A44] via-[#FFA980] to-[#57B9AC] blur-2xl ${busy || voice.isSpeaking || voice.listening ? "motion-safe:animate-pulse" : "opacity-60"}`} />
+        <span className="text-xs font-semibold text-[#FFA980]">Safar Saathi</span>
+        <strong className="max-w-full truncate text-lg">{tripTitle}</strong>
+        <button type="button" onClick={voice.toggleHandsFree} className="inline-flex min-h-12 items-center gap-2 rounded-full bg-white px-6 text-sm font-bold text-[#141923]">
+          {handsFree ? <PhoneOff size={18}/> : <PhoneCall size={18}/>}
+          {handsFree ? "End call" : "Talk about this trip"}
+        </button>
+      </div>
       <details className="mb-3 rounded-xl bg-[#FAF8F5] px-3 py-2">
         <summary className="cursor-pointer text-sm font-bold">Voice and language</summary>
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -164,18 +173,6 @@ export function ParentCompanionChat({
             {voice.voiceEnabled ? "Voice on" : "Muted"}
           </button>
           {active && <LiveVoice session={session} language={language} tripId={tripId} versionNumber={versionNumber} onStart={() => { if (voice.handsFree) voice.toggleHandsFree(); else voice.interruptNow(false); }} />}
-          <button
-            type="button"
-            onClick={voice.toggleHandsFree}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
-              voice.handsFree
-                ? "bg-[#EE7A44] text-white shadow-xs"
-                : "bg-[#141923] text-white hover:opacity-90"
-            }`}
-          >
-            {voice.handsFree ? <PhoneOff className="h-3.5 w-3.5" /> : <PhoneCall className="h-3.5 w-3.5" />}
-            {voice.handsFree ? "End hands-free" : "Hands-free"}
-          </button>
         </div>
       </details>
 
@@ -229,6 +226,7 @@ export function ParentCompanionChat({
             >
               <p className="whitespace-pre-wrap">{turn.text}</p>
 
+              {turn.analysis?.modelSource === "deterministic-fallback" && <small>Using saved trip details</small>}
               {!!turn.analysis?.citations.length && (
                 <details className="mt-2 text-xs">
                   <summary className="cursor-pointer font-bold">Checklist sources</summary>

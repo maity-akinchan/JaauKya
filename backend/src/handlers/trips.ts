@@ -315,6 +315,8 @@ export function createTripsHandler(
           origin: trip.origin,
           destination: trip.destination,
           dates: trip.dates,
+          startDate: trip.startDate ?? (trip.dates === current.dates ? current.startDate : undefined),
+          endDate: trip.endDate ?? (trip.dates === current.dates ? current.endDate : undefined),
           budget: trip.budget,
           reason: trip.reason,
           art: trip.art,
@@ -332,7 +334,7 @@ export function createTripsHandler(
           // Checklist edits are part of the organizer's trip draft. Keeping
           // the server's old list here made add/edit actions appear to work
           // until refresh, when the old checklist was loaded again.
-          tasks: trip.tasks,
+          tasks: trip.tasks.map(({ frozenStatus, ...task }) => task),
           checkIns: current.checkIns,
         }, activePlan(trip));
         const saved = await repo.saveTripOptimistic(normalized, expectedRevision);

@@ -129,6 +129,12 @@ internal fun TripChatScreen(
         }
     }
 
+    fun showSent(sent: List<TripChatMessage>) {
+        if (sent.any { it.moderationStatus == "pending" }) notice = "In review · Your message is not visible to others yet."
+        val visible = sent.filter { it.moderationStatus == "active" }
+        room?.let { room = it.copy(messages = (it.messages + visible).distinctBy { m -> m.id }.takeLast(120)) }
+    }
+
     fun send(
         toolPayload: ChatToolPayload? = null,
         customText: String? = null,
@@ -153,7 +159,7 @@ internal fun TripChatScreen(
                 )
                     .onSuccess { sent ->
                         if (toolPayload == null && mediaId == null) draft = ""
-                        room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(120)) }
+                        showSent(sent)
                     }
                     .onFailure { if (!denied(it)) notice = "Check the latest messages before trying again." }
             } finally {
@@ -179,7 +185,7 @@ internal fun TripChatScreen(
             mediaType = kind,
         ).getOrThrow()
         draft = ""
-        room?.let { room = it.copy(messages = (it.messages + sent).distinctBy { m -> m.id }.takeLast(120)) }
+        showSent(sent)
     }
 
     fun uploadUri(uri: Uri) {

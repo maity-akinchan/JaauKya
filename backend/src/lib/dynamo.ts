@@ -1,3 +1,4 @@
+import { withoutPlanCosts } from "@jaaukya/shared";
 import crypto from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
@@ -224,7 +225,7 @@ export interface CommunityRepositoryPort {
   getOrCreateAlbumId?(tripId: string): Promise<string>;
   hasThreadLike?(threadId: string, userSub: string): Promise<boolean>;
   listPhotoThreads?(region: string, before: string | undefined, author: string | undefined,
-    canRead: (thread: CommunityThread) => Promise<boolean>, limit: number): Promise<CommunityThread[]>;
+    canRead: (thread: CommunityThread) => Promise<boolean>, limit: number, viewer?: string): Promise<CommunityThread[]>;
   listRegionThreads(regionCode: string): Promise<CommunityThread[]>;
   getThread(threadId: string): Promise<CommunityThread | null>;
   putThread(thread: CommunityThread): Promise<CommunityThread>;
@@ -316,6 +317,11 @@ export function findSeededSpot(spotId: string): Spot | undefined {
 
 export function findSeededThread(threadId: string): CommunityThread | undefined {
   return SEEDED_COMMUNITY_THREADS.find((t) => t.id === threadId);
+}
+
+function readVersion(version: Version): Version {
+  if (version.costs !== false) return version;
+  return { ...version, trip: { ...version.trip, budget: 0, options: version.trip.options.map(withoutPlanCosts) } };
 }
 
 export class DynamoTripRepository implements FullRepositoryPort {
@@ -843,7 +849,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
         ConsistentRead: true,
       })
     );
-    return (res.Item?.version as Version | undefined) ?? null;
+    return res.Item?.version ? readVersion(res.Item.version as Version) : null;
   }
 
   async listFamilyVersions(tripId: string): Promise<Version[]> {
@@ -857,7 +863,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
         ConsistentRead: true,
         ExclusiveStartKey: cursor,
       }));
-      versions.push(...(page.Items ?? []).map((item) => item.version as Version));
+      versions.push(...(page.Items ?? []).map((item) => readVersion(item.version as Version)));
       cursor = page.LastEvaluatedKey;
     } while (cursor);
     return versions;
@@ -1534,20 +1540,22 @@ export class DynamoTripRepository implements FullRepositoryPort {
 
   async listPhotoThreads(
     region: string, before: string | undefined, author: string | undefined,
-    canRead: (thread: CommunityThread) => Promise<boolean>, limit: number
+    canRead: (thread: CommunityThread) => Promise<boolean>, limit: number, viewer?: string
   ): Promise<CommunityThread[]> {
     const threads: CommunityThread[] = [];
     let start: Record<string, unknown> | undefined;
     do {
       const page = await this.doc.send(new QueryCommand({
         TableName: this.tableName,
+        ConsistentRead: true,
         KeyConditionExpression: "PK = :region AND SK BETWEEN :prefix AND :until",
         ExpressionAttributeValues: {
           ":region": `REGION#${region}`, ":prefix": "THREAD#", ":until": `THREAD#${before ?? "~"}`,
-          ":zero": 0, ":active": "active", ...(author ? { ":author": author } : {}),
+          ":zero": 0, ":active": "active", ...(viewer ? { ":pending": "pending", ":viewer": viewer } : {}), ...(author ? { ":author": author } : {}),
         },
         ExpressionAttributeNames: { "#t": "thread" },
-        FilterExpression: "size(#t.mediaIds) > :zero AND (attribute_not_exists(#t.moderationStatus) OR #t.moderationStatus = :active)" +
+        FilterExpression: "size(#t.mediaIds) > :zero AND (attribute_not_exists(#t.moderationStatus) OR #t.moderationStatus = :active" +
+          (viewer ? " OR (#t.moderationStatus = :pending AND #t.authorSub = :viewer)" : "") + ")" +
           (author ? " AND #t.authorSub = :author" : ""),
         ScanIndexForward: false,
         ExclusiveStartKey: start,

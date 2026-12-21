@@ -99,8 +99,8 @@ class ProviderCircuitBreaker {
 }
 
 export interface GeminiClientLike {
-  interactions: {
-    create(params: Record<string, unknown>): Promise<{ output_text?: string | null }>;
+  models: {
+    generateContent(params: import("@google/genai").GenerateContentParameters): Promise<{ text?: string }>;
   };
 }
 
@@ -151,12 +151,12 @@ export class ResilientLlmService implements LlmProviderPort {
     this.bedrockModelId = opts.bedrockModelId ?? process.env.BEDROCK_MODEL_ID ?? "qwen.qwen3-32b-v1:0";
     this.bedrock = opts.bedrockClient !== undefined ? opts.bedrockClient : new BedrockRuntimeClient({});
 
-    this.geminiModelId = opts.geminiModelId ?? process.env.GEMINI_MODEL_ID ?? "gemini-4-hydrogen";
+    this.geminiModelId = opts.geminiModelId ?? process.env.GEMINI_MODEL_ID ?? "gemini-2.5-flash";
     const apiKey = (opts.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
     if (opts.geminiClient !== undefined) {
       this.gemini = opts.geminiClient;
     } else if (apiKey) {
-      this.gemini = new GoogleGenAI({ apiKey }) as unknown as GeminiClientLike;
+      this.gemini = new GoogleGenAI({ apiKey });
     } else {
       this.gemini = null;
     }
@@ -292,43 +292,29 @@ export class ResilientLlmService implements LlmProviderPort {
     throw new Error("bedrock_missing_structured_output");
   }
 
-  private async callGeminiText(req: LlmTextRequest, timeoutMs: number): Promise<string> {
+  private async geminiResponse(req: LlmTextRequest, timeoutMs: number, schema?: Record<string, unknown>) {
     if (!this.gemini) throw new Error("gemini_unconfigured");
-    const interaction = await withTimeout(
-      this.gemini.interactions.create({
-        model: this.geminiModelId,
-        store: false,
-        system_instruction: req.systemInstruction,
-        input: req.userPrompt,
-        generation_config: { thinking_level: "low" },
-      }),
-      timeoutMs,
-      "gemini_text"
-    );
-    return interaction.output_text ?? "";
+    const response = await withTimeout(this.gemini.models.generateContent({
+      model: this.geminiModelId,
+      contents: req.userPrompt,
+      config: {
+        systemInstruction: req.systemInstruction,
+        maxOutputTokens: req.maxTokens ?? 1024,
+        // Keep short moderation verdicts within their 200-token output budget.
+        ...(this.geminiModelId === "gemini-2.5-flash" ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        ...(schema ? { responseMimeType: "application/json", responseJsonSchema: schema } : {}),
+      },
+    }), timeoutMs, "gemini");
+    return response.text?.trim() ?? "";
+  }
+
+  private callGeminiText(req: LlmTextRequest, timeoutMs: number) {
+    return this.geminiResponse(req, timeoutMs);
   }
 
   private async callGeminiJson<T>(req: LlmJsonRequest<T>, timeoutMs: number): Promise<unknown> {
-    if (!this.gemini) throw new Error("gemini_unconfigured");
-    const interaction = await withTimeout(
-      this.gemini.interactions.create({
-        model: this.geminiModelId,
-        store: false,
-        system_instruction: req.systemInstruction,
-        input: req.userPrompt,
-        generation_config: { thinking_level: "low" },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: req.jsonSchema,
-        },
-      }),
-      timeoutMs,
-      "gemini_json"
-    );
-    const rawText = (interaction.output_text ?? "").trim();
-    if (!rawText) throw new Error("gemini_empty_json");
-    return JSON.parse(rawText);
+    return JSON.parse(await this.geminiResponse(req, timeoutMs, req.jsonSchema));
   }
 }
 

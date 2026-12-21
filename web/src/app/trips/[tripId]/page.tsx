@@ -382,10 +382,10 @@ function TripDetailContent({
               <p className="text-xs font-bold uppercase text-[#EE7A44]">Itinerary & backup</p>
               <div className="flex flex-wrap gap-2 text-xs font-semibold">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF4EA] px-3 py-1.5">
-                  <Hotel className="h-3.5 w-3.5 text-[#EE7A44]" aria-hidden="true" /> {plan.stay || "Stay TBD"}
+                  <Hotel className="h-3.5 w-3.5 text-[#EE7A44]" aria-hidden="true" /> {plan.stay || plan.itinerary.find(stop => stop.category === "stay")?.title || "Stay undecided"}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF4F4] px-3 py-1.5">
-                  <Bus className="h-3.5 w-3.5 text-[#141923]" aria-hidden="true" /> {plan.bus} · {plan.departure}
+                  <Bus className="h-3.5 w-3.5 text-[#141923]" aria-hidden="true" /> {[plan.bus, plan.departure].filter(Boolean).join(" · ") || "Return undecided"}
                 </span>
               </div>
               <ul className="space-y-2 pt-1 text-sm">

@@ -12,6 +12,7 @@ export type GalleryAuthor = { sub: string; name: string; avatarUrl?: string };
 
 export function PhotoGridCard({ post, regionName, onOpen }: { post: CommunityThread; regionName: string; onOpen: () => void }) {
   return <button type="button" onClick={onOpen} className="group relative isolate aspect-[4/5] overflow-hidden rounded-[22px] bg-[#153C33] text-left text-white outline-offset-4">
+    {post.moderationStatus === "pending" && <span className="absolute top-3 left-3 rounded-full bg-black/80 px-3 py-1 text-xs text-white">In review</span>}
     <img src={post.photoUrls[0]} alt="" loading="lazy" className="absolute inset-0 -z-20 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none" />
     <div className="absolute inset-0 -z-10 bg-gradient-to-t from-black/90 via-black/25 to-black/10" />
     {(post.photoUrls.length > 1 || post.tripHighlight) && <div className="absolute right-2.5 top-2.5 flex gap-1.5">
@@ -69,8 +70,9 @@ export function PhotoPost({ post, region, likedPending, onLike, onComments, onAu
       <h2 className="mt-1 line-clamp-1 text-lg font-extrabold">{post.title}</h2>
       <p className="line-clamp-1 text-sm text-white/90">{post.body}</p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <button type="button" disabled={likedPending} onClick={onLike} aria-label={`${post.liked ? "Unlike" : "Like"} photo, ${post.likeCount} likes`} aria-pressed={Boolean(post.liked)} className={action}><Heart size={17} className={post.liked ? "fill-[#FFA980] text-[#FFA980]" : ""} aria-hidden="true" />{post.likeCount}</button>
-        <button type="button" onClick={onComments} aria-label={`Comments, ${post.commentCount} comments`} className={action}><MessageCircle size={17} aria-hidden="true" />{post.commentCount}</button>
+        {post.moderationStatus === "pending" && <span className="text-xs">In review · Only you</span>}
+        <button type="button" disabled={likedPending || post.moderationStatus === "pending"} onClick={onLike} aria-label={`${post.liked ? "Unlike" : "Like"} photo, ${post.likeCount} likes`} aria-pressed={Boolean(post.liked)} className={action}><Heart size={17} className={post.liked ? "fill-[#FFA980] text-[#FFA980]" : ""} aria-hidden="true" />{post.likeCount}</button>
+        <button type="button" disabled={post.moderationStatus === "pending"} onClick={onComments} aria-label={`Comments, ${post.commentCount} comments`} className={action}><MessageCircle size={17} aria-hidden="true" />{post.commentCount}</button>
         <button type="button" onClick={() => details?.showModal()} className={action}>{post.tripSummary ? "Trip details" : "Read caption"}</button>
         {albumId && <button type="button" onClick={() => onAlbum({ id: albumId, destination: post.tripSummary?.destination })} className={action}>Open shared album</button>}
       </div>

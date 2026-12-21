@@ -24,7 +24,7 @@ export interface JaauKyaStackProps extends cdk.StackProps {
   bedrockModelId?: string;
   /** Optional Google Gemini API key for automatic fallback when Bedrock is unavailable. */
   geminiApiKey?: string;
-  /** Google Gemini model ID (default: gemini-4-hydrogen). */
+  /** Google Gemini model ID (default: gemini-2.5-flash). */
   geminiModelId?: string;
   /** Primary AI provider ("bedrock" | "gemini"). Defaults to "bedrock". */
   aiPrimaryProvider?: string;
@@ -47,7 +47,7 @@ export class JaauKyaStack extends cdk.Stack {
 
     const bedrockModelId = props.bedrockModelId ?? "qwen.qwen3-32b-v1:0";
     const geminiApiKey = props.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "";
-    const geminiModelId = props.geminiModelId ?? process.env.GEMINI_MODEL_ID ?? "gemini-4-hydrogen";
+    const geminiModelId = props.geminiModelId ?? process.env.GEMINI_MODEL_ID ?? "gemini-2.5-flash";
     const aiPrimaryProvider = props.aiPrimaryProvider ?? process.env.AI_PRIMARY_PROVIDER ?? "bedrock";
     const allowedOrigins = props.allowedOrigins ?? ["http://localhost:3000"];
     const searchApiKey = props.searchApiKey ?? process.env.SEARCH_API_KEY ?? "";
@@ -63,7 +63,7 @@ export class JaauKyaStack extends cdk.Stack {
       BEDROCK_MODEL_ID: bedrockModelId,
       GEMINI_API_KEY: geminiApiKey,
       GEMINI_MODEL_ID: geminiModelId,
-      GEMINI_LIVE_MODEL_ID: process.env.GEMINI_LIVE_MODEL_ID ?? "gemini-live-1",
+      GEMINI_LIVE_MODEL_ID: process.env.GEMINI_LIVE_MODEL_ID ?? "gemini-2.5-flash-native-audio-preview-12-2025",
       AI_PRIMARY_PROVIDER: aiPrimaryProvider,
       AI_ENABLED: "true",
     };
@@ -297,6 +297,9 @@ export class JaauKyaStack extends cdk.Stack {
     });
     tripsFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ["bedrock:InvokeModel"], resources: [bedrockFoundationModelArn],
+    }));
+    tripsFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ["comprehend:DetectPiiEntities"], resources: ["*"],
     }));
     table.grantReadWriteData(tripsFn);
     tripDeletionQueue.grantSendMessages(tripsFn);

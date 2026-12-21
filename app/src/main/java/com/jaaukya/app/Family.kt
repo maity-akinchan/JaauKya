@@ -629,8 +629,8 @@ internal fun FamilySwipeDeckDialog(
                         2 -> {
                             StatusPill("Plan & backup", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
                             Spacer(Modifier.height(12.dp))
-                            Text(plan.stay.ifBlank { "Stay TBD" }, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                            Text("${plan.bus} · ${plan.departure}", fontSize = 13.sp, color = JaauKyaColors.Muted)
+                            Text(plan.stay.ifBlank { plan.itinerary.firstOrNull { it.category == "stay" }?.title ?: "Stay undecided" }, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                            Text(listOf(plan.bus, plan.departure).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Return undecided" }, fontSize = 13.sp, color = JaauKyaColors.Muted)
                             Spacer(Modifier.height(14.dp))
                             plan.itinerary.forEach { stop ->
                                 Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

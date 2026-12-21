@@ -409,6 +409,15 @@ export function computeDiff(oldTrip: Trip, newTrip: Trip, today: Date = new Date
  * Privacy-boundary projection: only 1 active option, consented friend names,
  * visible checklist summaries, and no private links or internal notes cross to parents.
  */
+export function withoutPlanCosts(plan: Plan): Plan {
+  return {
+    ...plan,
+    prices: [],
+    itinerary: plan.itinerary.map(({ cost, ...stop }) => stop),
+    places: plan.places?.map(place => ({ ...place, quotedAmountPaise: null })),
+  };
+}
+
 export function projectFamilyVersion(
   trip: Trip,
   opts: {
@@ -480,7 +489,7 @@ export function projectFamilyVersion(
     ...trip,
     members: group,
     tasks: summaries,
-    options: [{ ...currentPlan, prices: safePrices }],
+    options: [costs ? { ...currentPlan, prices: safePrices } : withoutPlanCosts(currentPlan)],
     budget: costs ? trip.budget : 0,
     selected: 0,
     versions: [],

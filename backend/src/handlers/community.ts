@@ -102,12 +102,13 @@ export function createCommunityHandler(
           (!albumId || thread.albumId === albumId) && access.canRead(thread);
         const pages = await Promise.all(regions.map(async region => {
           if (repo.listPhotoThreads) {
-            return repo.listPhotoThreads(region.code, before, authorSub, matches, pageSize + 1);
+            return repo.listPhotoThreads(region.code, before, authorSub, matches, pageSize + 1, auth.sub);
           }
           const rows = await repo.listRegionThreads(region.code);
           const visible = [];
           for (const t of rows) {
-            if (t.mediaIds.length && (t.moderationStatus ?? "active") === "active" &&
+            if (t.mediaIds.length && ((t.moderationStatus ?? "active") === "active" ||
+                (t.moderationStatus === "pending" && t.authorSub === auth.sub)) &&
                 (!authorSub || authorSub === t.authorSub) && (!before || key(t) < before) &&
                 await matches(t)) visible.push(t);
           }

@@ -198,7 +198,7 @@ Deploy the API, database permissions and functions together before updating clie
 
 ## Live voice and Android invitation links
 
-- Set `GEMINI_API_KEY` when deploying the API. Optional `GEMINI_LIVE_MODEL_ID` defaults to `gemini-live-1`; use a Live API audio model enabled for your project. This is independent of the text model/provider. Voice is a short-lived, read-only conversation; if unavailable the original hands-free/text controls remain available.
+- Set `GEMINI_API_KEY` when deploying the API. Optional `GEMINI_LIVE_MODEL_ID` defaults to `gemini-2.5-flash-native-audio-preview-12-2025`; use a Live API audio model enabled for your project. This is independent of the text model/provider. Voice is a short-lived, read-only conversation; if unavailable the original hands-free/text controls remain available.
 - Test on HTTPS and a real Android device with microphone permission. Speak while the assistant is responding, switch language, leave the screen, background the app and deny permission. Check that audio ends. Test a redacted family snapshot and revoked proposal.
 - Build a configured APK with `JAAUKYA_WEB_APP_URL=https://your-amplify-domain` in local.properties or the build environment, alongside the API and Cognito configuration. Sign the release APK with your own signing key; do not distribute the unconfigured debug build.
 - Upload that signed APK to a dedicated public download object or static hosting asset, then set `NEXT_PUBLIC_ANDROID_APK_URL` to its HTTPS URL in Amplify and rebuild the web app. The download button appears before login. Do not make the private media bucket public.

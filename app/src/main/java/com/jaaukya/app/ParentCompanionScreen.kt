@@ -120,6 +120,7 @@ fun ParentCompanionChat(
                 }
                 result.onSuccess { analysis ->
                     messages.add(CompanionBubble(isParent = false, text = analysis.answerSummary, analysis = analysis))
+                    if (analysis.modelSource == "deterministic-fallback") notice = "Using saved trip details"
                     voice.speak(analysis.answerSummary, language)
                 }.onFailure { err ->
                     // A failed access check must not be answered from a cached proposal.
@@ -137,7 +138,29 @@ fun ParentCompanionChat(
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        TextButton(onClick = { voiceSettings = !voiceSettings }) { Text("Voice and language") }
+        val engaged = handsFree || listening || isSpeaking || busy
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(JaauKyaColors.Charcoal, Color(0xFF213839),
+                        if (engaged) JaauKyaColors.Coral else Color(0xFF824931))))
+                .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Safar Saathi", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(trip.title, color = Color.White, fontSize = 12.sp, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { voice.toggleHandsFree() },
+                    colors = ButtonDefaults.buttonColors(containerColor = JaauKyaColors.Charcoal)) {
+                    Icon(if (handsFree) Icons.Rounded.CallEnd else Icons.Rounded.Call, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (handsFree) "End call" else "Talk")
+                }
+                IconButton(onClick = { voiceSettings = !voiceSettings }) {
+                    Icon(Icons.Rounded.Tune, "Voice and language", tint = Color.White)
+                }
+            }
+        }
         if (voiceSettings) Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,30 +194,6 @@ fun ParentCompanionChat(
                 }
             }
             LiveVoiceButton(aws, language, trip.id, versionNumber) { if (handsFree) voice.toggleHandsFree() else voice.interruptNow(false) }
-            Surface(
-                onClick = { voice.toggleHandsFree() },
-                shape = CircleShape,
-                color = if (handsFree) JaauKyaColors.Coral else JaauKyaColors.Charcoal,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        if (handsFree) Icons.Rounded.CallEnd else Icons.Rounded.Call,
-                        contentDescription = if (handsFree) "End live voice" else "Start live voice",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        if (handsFree) "End hands-free" else "Hands-free",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                    )
-                }
-            }
         }
 
         if (handsFree || listening || isSpeaking || busy) {
@@ -209,11 +208,12 @@ fun ParentCompanionChat(
             ) {
                 Text(
                     when {
-                        busy -> "SafarSaathi is checking the plan…"
+                        busy -> "Checking the plan…"
                         isSpeaking -> "Speaking… tap Interrupt to talk"
                         listening -> "Listening… speak naturally"
                         else -> "Live voice active"
                     },
+                    modifier = Modifier.weight(1f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (listening) JaauKyaColors.StatusGreen else JaauKyaColors.CoralDeep,
@@ -236,7 +236,7 @@ fun ParentCompanionChat(
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 220.dp, max = 380.dp),
+                .heightIn(min = 104.dp, max = 380.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(messages, key = { it.id }) { msg ->
