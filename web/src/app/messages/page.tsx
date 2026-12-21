@@ -1238,7 +1238,7 @@ function Inbox({ session, isTraveler }: { session: AuthSession; isTraveler: bool
                       setError(err instanceof Error ? err.message : "Couldn’t upload attachment.");
                     } finally {
                       setDmUploading(false);
-                      if (dmOnceInputRef.current) dmFileInputRef.current.value = "";
+                      if (dmOnceInputRef.current) dmOnceInputRef.current.value = "";
                     }
                   }}
                 />
