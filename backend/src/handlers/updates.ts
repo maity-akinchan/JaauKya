@@ -1,3 +1,4 @@
+import { notifyTrip } from "../services/notices.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { CreateScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
@@ -76,7 +77,7 @@ class AwsSnsNotifier implements UpdatesNotifierPort {
 }
 
 export function createUpdatesHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile">> = defaultRepo(),
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile">> = defaultRepo(),
   scheduler: SchedulerPort = new AwsSchedulerPort(),
   notifier: UpdatesNotifierPort = new AwsSnsNotifier()
 ) {
@@ -124,13 +125,9 @@ export function createUpdatesHandler(
         };
         await repo.putQuickUpdate(update);
 
-        const subject = body.checkpointName
-          ? `Jaau Kya? · Reached ${body.checkpointName}`
-          : body.kind === "live_location"
-            ? "Jaau Kya? · Location check-in"
-            : "Jaau Kya? · Trip update";
+        if (body.kind !== "live_location") await notifyTrip(repo,tripId,auth.sub,"update");
         try {
-          await notifier.publishUpdate(subject, `${auth.name}: ${body.message.slice(0, 140)}`);
+          await notifier.publishUpdate("Jaau Kya? · Trip update", "Open Jaau Kya? to check for updates.");
         } catch {
           logStructured("WARN", "update_notification_failed", {});
         }

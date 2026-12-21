@@ -698,6 +698,7 @@ fun JaauKya(
                                         aws = aws,
                                     )
                                     3 -> SocialScreen(
+                                        onOpenCircle = { homeTab = profileTabIndex },
                                         onConversation = { inConversation = it },
                                         aws = aws,
                                         self = activeSession.sub,
@@ -741,16 +742,9 @@ fun JaauKya(
                                             session = activeSession,
                                             statusNotice = syncNotice,
                                             onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
-                                            onFindMobile = { number, result ->
-                                                scope.launch {
-                                                    aws.matchContacts(listOf(hashIndianPhone(number)))
-                                                        .onSuccess { matches ->
-                                                            result(matches.firstOrNull()?.let {
-                                                                "Found ${it.displayName}. Send them an invitation to connect."
-                                                            } ?: "No verified profile found.")
-                                                        }
-                                                        .onFailure { result(it.message ?: "Couldn’t find this person.") }
-                                                }
+                                            aws = aws,
+                                            onConnected = {
+                                                scope.launch { aws.fetchCircle().onSuccess { circle = it } }
                                             },
                                             onInvite = {
                                                 scope.launch {

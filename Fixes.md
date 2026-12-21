@@ -111,7 +111,7 @@ The repository has substantial feature code and the JS/TS baseline is healthy: a
 
 | Action | Who gets access |
 | --- | --- |
-| Profile → Family & Friends → Share invitation | The first eligible account to redeem the link within seven days. Send privately. A mobile lookup finds a profile but does not bind the link to that person. Both accounts get a Circle entry. |
+| Profile → My Circle → Share invitation | The first eligible account to redeem the link within seven days. Send privately. A mobile lookup finds a profile but does not bind the link to that person. Both accounts get a Circle entry. |
 | Change a relationship in Profile | Updates only your labels. Parent, guardian, sibling and other are outside the Friends story audience. Account mode remains separate. |
 | Stories → Friends | Linked friends selected at publication, including close friends. A verified active friend connection is checked again on read. |
 | Stories → Close friends | Saved close friends are preselected. Review and adjust the recipients on each post. Changing this default leaves historical recipient lists intact. |
@@ -121,8 +121,17 @@ The repository has substantial feature code and the JS/TS baseline is healthy: a
 
 ### Updates and open risks
 
-- The Circle refreshes when returning to Profile. There is no durable invite acceptance inbox or per-device notification for every connection change.
+- The Circle refreshes when returning to Profile. Updates now stores acceptance notices. Background device delivery remains pending.
 - Social messages and the room unread marker are written together. Only joined members and owners receive markers. Fetching the matching history clears the current account's marker across devices. This measures retrieval, not whether the person read it. Separate trip planner chat has no such marker.
 - Android and web refresh open chat inboxes. Background push for chats is still outstanding. The SNS family topic and local Android check-in notifications do not guarantee a specific recipient saw the event.
 - Legacy contact creation can resolve verified email without reciprocal acceptance. Removing a Circle entry is one-sided. A future mutual connection model needs migration of existing email links and a review of chat and access revocation.
 - Deploy the API and infrastructure before releasing clients. Existing contacts without a closeFriend field default to unselected. Verify invitation acceptance, separate labels, story access and family revocation using two real accounts.
+
+## My Circle follow-up
+
+- Profile and Chats open My Circle. Filters include All, Friends, Close friends and Family. Parent, guardian and sibling labels count as Family.
+- Verified users can claim one permanent username (4–24 lowercase letters, digits or underscores, beginning with a letter). Direct requests use an exact username or verified mobile match. A different user cannot accept the request. Generic invitation links remain transferable.
+- Requests expire after seven days. Both copies are updated transactionally. A request ID prevents an older action from approving a newer request. Acceptance creates both contacts without replacing existing labels.
+- Updates shows up to 30 notices with a 30-day lifetime. New social messages replace the previous message notice for that room. Dismissing a notice does not mark the chat read. Refresh on focus or manually. The stored notices are separate from push delivery.
+- Shared SNS notifications omit names, message bodies and checkpoint names. Trip chat notices go only to members. Check-ins include eligible reviewers with active grants. Live coordinates do not generate an inbox item per sample.
+- Test two deployed accounts after releasing the activity route. Verify mobile and username lookup, cancel and retry, accept, dismiss, filter and family access revocation. Existing one-sided contact removal and the legacy email flow remain separate migration work.

@@ -1,3 +1,4 @@
+import { notifyAccount, notifyTrip } from "../services/notices.js";
 import { isVerifiedContact } from "../lib/identity.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
@@ -72,7 +73,7 @@ class SnsNotificationPort implements NotificationPort {
 }
 
 export function createFamilyHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> = defaultRepo(),
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> = defaultRepo(),
   notifier: NotificationPort = new SnsNotificationPort(process.env.SNS_TOPIC_ARN)
 ) {
   async function notify(subject: string, message: string) {
@@ -177,6 +178,7 @@ export function createFamilyHandler(
         };
 
         await repo.putFamilyVersion(tripId, version, parentGrant);
+        await notifyAccount(repo,body.recipientSub,"A new family review is ready");
         await notify("Jaau Kya? · Proposal shared", "A family proposal was published. Open Jaau Kya? to review.");
         logStructured("INFO", "family_version_published", {
           tripId,
@@ -272,6 +274,7 @@ export function createFamilyHandler(
           authorName: auth.name,
         };
         await repo.appendFeedback(tripId, versionNumber, feedback);
+        await notifyTrip(repo,tripId,auth.sub,"feedback");
         await notify("Jaau Kya? · New feedback", "A proposal has new feedback. Open Jaau Kya? to review.");
         return jsonResponse(201, { feedback });
       }

@@ -577,6 +577,12 @@ class AwsGatewayClient(
             org.json.JSONObject(authenticatedRequest("profile/mobile", body.toString())).getBoolean("verified")
         }
 
+    internal suspend fun circleActivity(action: String, fields: Map<String,String> = emptyMap()) =
+        runSafeCall("Couldn’t update My Circle.") {
+            val body = org.json.JSONObject(fields).put("action",action)
+            json.decodeFromString<com.jaaukya.app.CircleActivity>(authenticatedRequest("circle/activity",body.toString()))
+        }
+
     internal suspend fun matchContacts(hashes: List<String>): Result<List<MatchedContact>> =
         runSafeCall("Couldn’t match contacts.") {
             if (hashes.isEmpty()) return@runSafeCall emptyList()

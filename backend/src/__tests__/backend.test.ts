@@ -572,7 +572,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     const updatesHandler = createUpdatesHandler(
       repo,
       { scheduleCheckInReminder: async ({ scheduleName }) => { scheduled.push(scheduleName); } },
-      { publishUpdate: async (subject) => { notifications.push(subject); } }
+      { publishUpdate: async (subject, body) => { notifications.push(subject + " " + body); } }
     );
     const dispatcher = createReminderDispatcher(repo, {
       publishUpdate: async (subject) => { notifications.push(subject); },
@@ -596,6 +596,7 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     expect(postRes.statusCode).toBe(201);
     const { update, reminderId } = JSON.parse(postRes.body!);
     expect(scheduled).toHaveLength(1);
+    expect(notifications[0]).toBe("Jaau Kya? · Trip update Open Jaau Kya? to check for updates.");
 
     // If no newer check-in arrived, reminder dispatches calmly
     const dispatched = await dispatcher({

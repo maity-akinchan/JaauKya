@@ -217,3 +217,9 @@ The profile service links a number only after Cognito confirms verification for 
 Use the HTTPS origin of the deployed Next.js app for Android's `JAAUKYA_WEB_APP_URL`. The web app defaults to the browser's current origin. Set `NEXT_PUBLIC_WEB_APP_URL` at web build time to point preview builds to a canonical host. Serve the Next.js `/share` page directly and keep it out of custom rewrites to the home page.
 
 The share handler reads the fragment in the browser. It can open Home, a region, an authorized family proposal or the Circle invitation form. Circle codes expire after seven days and require explicit acceptance. Sharing a Circle link does not grant trip membership. Each link includes an anonymous referral ID stored only in the recipient's browser session. No referral rewards or identity tracking are enabled. Check-ins keep location data in the message body and do not depend on a network request for the link.
+
+### My Circle and Updates
+
+Deploy the updated CDK stack before the clients. The authenticated POST route `/v1/circle/activity` uses the profile Lambda and existing DynamoDB table. Existing TTL on `expiresAt` handles request and notice cleanup. No backfill is required. Username claims are permanent in this release.
+
+The in-app inbox uses DynamoDB. The shared SNS topic is for generic notifications only. Device registration, Firebase credentials and targeted background push are not configured by this release.

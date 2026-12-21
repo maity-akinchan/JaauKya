@@ -1,3 +1,4 @@
+import { CircleStore, alertItem } from "../services/circle.js";
 import { withoutPlanCosts } from "@jaaukya/shared";
 import crypto from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -193,6 +194,7 @@ export interface TripRepositoryPort {
 
 export type CircleInvite = { ownerSub: string; expiresAt: number };
 export interface ProfileRepositoryPort {
+  circleStore?: CircleStore;
   createCircleInvite?(digest: string, invite: CircleInvite): Promise<void>;
   getCircleInvite?(digest: string): Promise<CircleInvite | null>;
   redeemCircleInvite?(digest: string, invite: CircleInvite, connection: CircleConnection, reciprocal: CircleConnection): Promise<boolean>;
@@ -326,6 +328,7 @@ function readVersion(version: Version): Version {
 }
 
 export class DynamoTripRepository implements FullRepositoryPort {
+  get circleStore() { return new CircleStore(this.doc,this.tableName); }
   private readonly doc: Pick<DynamoDBDocumentClient, "send">;
 
   constructor(
@@ -1106,6 +1109,7 @@ export class DynamoTripRepository implements FullRepositoryPort {
         { Delete: { TableName: this.tableName, Key: { PK: "INVITE#" + digest, SK: "CIRCLE" },
           ConditionExpression: "ownerSub = :owner AND expiresAt > :now",
           ExpressionAttributeValues: { ":owner": invite.ownerSub, ":now": Math.floor(Date.now() / 1000) } } },
+        { Put: { TableName:this.tableName, Item:alertItem(connection.ownerSub,connection.displayName+" accepted your invitation") } },
         ...[connection, reciprocal].map((c) => ({ Update: {
           TableName: this.tableName, Key: { PK: "USER#" + c.ownerSub, SK: "CIRCLE#" + c.connectionId },
           UpdateExpression: "SET entityType = :type, #c = if_not_exists(#c, :contact)",

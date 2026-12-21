@@ -1,3 +1,4 @@
+import { notifyAccount } from "../services/notices.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import {
@@ -47,7 +48,7 @@ import { enforceUserQuota } from "../lib/quota.js";
 export type CommunityHandlerRepo = CommunityRepositoryPort &
   Partial<Pick<TripRepositoryPort, "consumeUserQuota" | "getMemberGrant" | "getTrip">> &
   MediaRepositoryPort &
-  Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> &
+  Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> &
   Partial<Pick<AdminRepositoryPort, "putContentReport">>;
 
 export function createCommunityHandler(
@@ -145,6 +146,8 @@ export function createCommunityHandler(
             userSub: auth.sub,
             fallbackThread,
           });
+          if (result.helpful && !fallbackThread && result.thread.authorSub !== auth.sub)
+            await notifyAccount(repo,result.thread.authorSub,"Someone liked your story");
           return jsonResponse(200, { thread: await present(result.thread, result.helpful), helpful: result.helpful });
         } catch (err) {
           if (err instanceof Error && err.message === "THREAD_NOT_FOUND") {
@@ -316,6 +319,8 @@ export function createCommunityHandler(
         };
 
         const result = await repo.addThreadComment(comment, existingThread);
+        if (moderationStatus === "active" && existingThread.authorSub !== auth.sub && !existingThread.isCuratedStarter)
+          await notifyAccount(repo,existingThread.authorSub,"New comment on your story");
         const hydratedThread = await present(result.thread);
         logStructured("INFO", "community_comment_created", {
           threadId: existingThread.id,

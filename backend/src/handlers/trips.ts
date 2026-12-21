@@ -1,3 +1,4 @@
+import { notifyTrip } from "../services/notices.js";
 import { social } from "./social.js";
 import { isVerifiedContact } from "../lib/identity.js";
 import { AwsBedrockClient, type BedrockClientPort } from "./assistant.js";
@@ -92,7 +93,7 @@ const AddMemberBodySchema = z.object({
 });
 
 export function createTripsHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "getProfile" | "listCircleConnections">> = defaultRepo(),
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> = defaultRepo(),
   guide: BedrockClientPort = new AwsBedrockClient(),
   moderation: ModerationPort = new AwsModerationService(),
   enqueueDeletion: (tripId: string) => Promise<void> = async tripId => {
@@ -296,9 +297,11 @@ export function createTripsHandler(
           const answer = { id: crypto.randomUUID(), sentAt: new Date().toISOString(),
             topic: "Assistant", author: "SafarSaathi", text: summary.slice(0, 1600) };
           await repo.postMessage(tripId, message, auth.sub, answer);
+          await notifyTrip(repo,tripId,auth.sub,"chat");
           return jsonResponse(201, { message, answer });
         }
         await repo.postMessage(tripId, message, auth.sub);
+        if (moderationStatus !== "pending") await notifyTrip(repo,tripId,auth.sub,"chat");
         return jsonResponse(201, { message });
       }
 

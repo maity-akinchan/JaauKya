@@ -59,6 +59,7 @@ import java.io.IOException
 
 @Composable
 internal fun SocialScreen(
+    onOpenCircle: () -> Unit = {},
     onConversation: (Boolean) -> Unit = {},
     aws: AwsGatewayClient,
     self: String,
@@ -372,6 +373,7 @@ internal fun SocialScreen(
                 fontWeight = FontWeight.ExtraBold,
             )
             if (showingInbox) {
+                IconButton(onClick = onOpenCircle) { Icon(Icons.Rounded.People, "My Circle") }
                 Surface(
                     onClick = { requestsOpen = true; error = "" },
                     shape = CircleShape,

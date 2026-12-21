@@ -1,3 +1,4 @@
+import { circleAction, connection } from "../services/circle.js";
 import crypto from "node:crypto";
 import { z } from "zod";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
@@ -109,6 +110,14 @@ export function createProfileHandler(
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const connectionId = event.pathParameters?.connectionId;
+
+      if (method === "POST" && path === "/v1/circle/activity") {
+        if (!repo.circleStore) throw new HttpError(503,"UNAVAILABLE","Circle unavailable.");
+        const input = parseJsonBody(event, circleAction);
+        if (input.action === "find" || input.action === "send" || input.action === "claim")
+          await enforceUserQuota(repo,auth.sub,input.action === "find" ? "phone_lookup" : "circle_invite");
+        return jsonResponse(200,await repo.circleStore.run(auth.sub,input,repo));
+      }
 
       // GET /v1/profile
       if (method === "GET" && path === "/v1/profile") {
@@ -278,15 +287,9 @@ export function createProfileHandler(
         if (!invite || invite.expiresAt <= Date.now() / 1000 || invite.ownerSub === auth.sub) throw invalid();
         const [owner, recipient] = await Promise.all([repo.getProfile(invite.ownerSub), repo.getProfile(auth.sub)]);
         if (!isVerifiedContact(owner, owner?.email) || !isVerifiedContact(recipient, verifiedIdentityEmail(event))) throw invalid();
-        const make = (from: UserProfile, to: UserProfile): CircleConnection => ({
-          connectionId: "conn-" + crypto.createHash("sha256").update(to.userSub).digest("hex").slice(0, 32),
-          ownerSub: from.userSub, contactSub: to.userSub, displayName: to.displayName, email: to.email,
-          relation: to.role === "parent" ? "guardian" : "friend", role: to.role === "parent" ? "parent" : "traveler",
-          status: "active", createdAt: new Date().toISOString(),
-        });
-        const connection = make(recipient, owner);
-        if (!await repo.redeemCircleInvite(digest, invite, make(owner, recipient), connection)) throw invalid();
-        return jsonResponse(200, { connection });
+        const contact = connection(recipient, owner);
+        if (!await repo.redeemCircleInvite(digest, invite, connection(owner, recipient), contact)) throw invalid();
+        return jsonResponse(200, { connection: contact });
       }
 
       // GET /v1/circle

@@ -34,7 +34,8 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onOpenPhotos: () -> Unit,
     modifier: Modifier = Modifier,
-    onFindMobile: ((String, (String) -> Unit) -> Unit)? = null,
+    aws: com.jaaukya.app.network.AwsGatewayClient,
+    onConnected: () -> Unit,
     onInvite: (() -> Unit)? = null,
     onRedeem: ((String) -> Unit)? = null,
 ) {
@@ -49,9 +50,6 @@ fun ProfileScreen(
     var theme by rememberSaveable(profile.userSub, profile.theme) { mutableStateOf(profile.theme) }
     var showRegionMenu by remember { mutableStateOf(false) }
 
-    var lookupPhone by rememberSaveable { mutableStateOf("") }
-    var lookupNotice by remember { mutableStateOf("") }
-    var lookupBusy by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<CircleContact?>(null) }
     removing?.let { contact ->
         AlertDialog(onDismissRequest = { removing = null },
@@ -195,7 +193,7 @@ fun ProfileScreen(
         Panel(containerColor = JaauKyaColors.PastelCream) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Family & Friends", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    Text("My Circle", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
                     Text("${circle.size} in your circle", fontSize = 12.sp, color = JaauKyaColors.Muted)
                 }
                 if (onInvite == null) CircleIconButton(
@@ -207,21 +205,7 @@ fun ProfileScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            if (onFindMobile != null && profile.mobileVerified) {
-                OutlinedTextField(lookupPhone, { lookupPhone = it.take(30) }, Modifier.fillMaxWidth(),
-                    label = { Text("Find by mobile number") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone))
-                TextButton(enabled = !lookupBusy && lookupPhone.isNotBlank(), onClick = {
-                    val number = normalizeIndianPhone(lookupPhone)
-                    if (number == null) lookupNotice = "Enter a valid Indian mobile number."
-                    else {
-                        lookupBusy = true
-                        onFindMobile(number) { notice -> lookupNotice = notice; lookupBusy = false }
-                    }
-                }) { Text(if (lookupBusy) "Searching…" else "Find person") }
-                if (lookupNotice.isNotBlank()) Text(lookupNotice, style = MaterialTheme.typography.bodySmall)
-            }
+            if (profile.mobileVerified) CircleInbox(aws,onConnected)
             if (onInvite != null && onRedeem != null) {
                 CoralPillButton("Share invitation", onInvite, Modifier.fillMaxWidth())
                 OutlinedTextField(
@@ -238,7 +222,20 @@ fun ProfileScreen(
                 Text("Share an invitation to connect.", fontSize = 13.sp, color = JaauKyaColors.Muted)
             } else {
                 Text("Friends see Friends posts. Close friends are preselected for new posts. Share family reviews separately from each trip.", style = MaterialTheme.typography.bodySmall)
-                circle.forEach { contact ->
+                var category by remember { mutableStateOf("All") }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("All","Friends","Close friends","Family").forEach { label ->
+                        FilterChip(category == label, { category = label }, label = { Text(label) })
+                    }
+                }
+                val visible = circle.filter { when (category) {
+                    "Friends" -> it.relation == "friend"
+                    "Close friends" -> it.closeFriend
+                    "Family" -> it.relation in listOf("guardian","parent","sibling")
+                    else -> true
+                } }
+                if (visible.isEmpty()) Text("No contacts in this group yet.")
+                visible.forEach { contact ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

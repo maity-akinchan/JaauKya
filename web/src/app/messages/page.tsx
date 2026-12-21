@@ -625,6 +625,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                 : room?.title || (selected === "new" ? "New chat" : "Chats")}
         </h1>
 
+        {showingList && <a className="text-xs font-bold" href="/profile#circle">My Circle</a>}
         {showingList && isTraveler && (
           <>
             <button
@@ -633,7 +634,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
               className="relative inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-[#141923] shadow-xs hover:bg-[#FCE0CE]"
             >
               <InboxIcon size={15} className="text-[#EE7A44]" />
-              <span>Requests</span>
+              <span>Invites</span>
               {pendingCount > 0 && (
                 <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#EE7A44] px-1.5 text-[10px] font-extrabold text-white">
                   {pendingCount}

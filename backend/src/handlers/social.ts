@@ -1,3 +1,4 @@
+import { alertItem } from "../services/circle.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -123,7 +124,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
     const room: Room = { id: roomId, people, kind: body.kind, title: body.title,
       slots: invite ? body.slots! : 0, tripId: invite ? body.tripId : undefined, revision: 1 };
     const stamp = new Date().toISOString();
-    const items = [{ ...key(room.id), room }, ...people.map(p => ({
+    const items = [{ ...key(room.id), room }, ...people.slice(1).map(p=>alertItem(p.sub, invite ? "New trip invitation" : "New chat in Messages")), ...people.map(p => ({
       PK: "USER#" + p.sub, SK: "INBOX#" + stamp + "#" + room.id, roomId: room.id,
     }))];
     try {
@@ -185,6 +186,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       const recipients = room.people.filter(p => p.sub !== item.authorSub && ["joined", "owner"].includes(p.status));
       const unread = Object.fromEntries(recipients.map(p => [p.sub, item.id]));
       await db.send(new TransactWriteCommand({ TransactItems: [
+        ...recipients.map(p=>({Put:{TableName,Item:{...alertItem(p.sub,"New message in Chats"),SK:"NOTICE#"+room.id,id:room.id}}})),
         { Put: { TableName, Item: { PK: key(room.id).PK, SK: "MSG#" + item.createdAt + "#" + item.id, message: item } } },
         { Update: { TableName, Key: key(room.id), UpdateExpression: "SET #u = :unread",
           ConditionExpression: "#room.#rev = :rev",
@@ -243,10 +245,13 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
   if (input.action === "request") {
     if (me.status !== "invited" || !room.slots || await repo.getMemberGrant(room.tripId, sub)) throw conflict();
     me.status = "pending";
+    writes.push({ Put: { TableName, Item: alertItem(room.people[0].sub, "New trip join request") } });
   } else {
     const target = room.people.find(p => p.sub === input.sub && p.status === "pending");
     if (me.status !== "owner" || !target) throw denied();
     target.status = input.action === "accept" ? "joined" : "declined";
+    writes.push({ Put: { TableName, Item: alertItem(target.sub,
+      input.action === "accept" ? "Trip join request accepted" : "Trip join request declined") } });
     if (input.action === "accept") {
       if (!room.slots) throw conflict();
       const name = await friend(target.sub, await circle());
