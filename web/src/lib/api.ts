@@ -253,6 +253,8 @@ export async function createCustomTrip(
     regionCode?: string;
     category?: string;
     reason?: string;
+    budget?: number;
+    destinationCoords?: Trip["destinationCoords"];
   }
 ): Promise<Trip> {
   const candidate: Trip = {
@@ -261,7 +263,8 @@ export async function createCustomTrip(
     origin: input.origin.trim(),
     destination: input.destination.trim(),
     dates: input.dates.trim(),
-    budget: 0,
+    budget: input.budget ?? 0,
+    destinationCoords: input.destinationCoords,
     reason: input.reason?.trim() ?? "",
     art: 0,
     category: input.category ?? "Winter",
@@ -286,7 +289,15 @@ export async function createCustomTrip(
       },
     ],
     selected: 0,
-    tasks: [],
+    tasks: [
+      ["Stay", "Where will we stay and what are the check-in rules?"],
+      ["Return", "How will we get home and when do we leave?"],
+      ["Budget", "Which costs still need a quote?"],
+      ["Personal", "When will we check in with family?"],
+    ].map(([item, question]) => ({
+      id: "starter-" + item.toLowerCase(), item, question, owner: "", due: "",
+      required: true, visible: true, answers: [],
+    })),
     versions: [],
     checkIns: [],
     revision: 1,
@@ -423,6 +434,8 @@ export async function saveProfile(
     homeCity: string;
     homeRegionCode?: string;
     preferredLanguage: PreferredLanguage;
+    bio?: string;
+    theme?: UserProfile["theme"];
     onboardingCompleted: boolean;
     avatarUrl?: string;
   }
@@ -614,11 +627,12 @@ export async function fetchRegionThreads(
 
 export async function fetchPhotoFeed(
   session: AuthSession,
-  filters: { regionCode?: string; authorSub?: string; albumId?: string; cursor?: string }
+  filters: { regionCode?: string; authorSub?: string; albumId?: string; cursor?: string; q?: string }
 ): Promise<{ threads: CommunityThread[]; nextCursor?: string }> {
   const query = new URLSearchParams();
   if (filters.regionCode) query.set("regionCode", filters.regionCode);
   if (filters.authorSub) query.set("authorSub", filters.authorSub);
+  if (filters.q) query.set("q", filters.q);
   if (filters.albumId) query.set("albumId", filters.albumId);
   if (filters.cursor) query.set("cursor", filters.cursor);
   const res = await apiFetch(session, `/v1/feed${query.size ? `?${query}` : ""}`);

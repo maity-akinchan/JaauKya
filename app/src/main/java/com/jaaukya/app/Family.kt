@@ -38,10 +38,10 @@ import java.time.temporal.ChronoUnit
 
 private fun Context.tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-private fun Context.shareNote(text: String) {
+private fun Context.shareNote(text: String, version: Version? = null) {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
+        putExtra(Intent.EXTRA_TEXT, AndroidIntegrations.withReferral(text, version = version))
     }
     try {
         startActivity(Intent.createChooser(send, "Share with family"))
@@ -498,7 +498,7 @@ internal fun FamilySwipeDeckDialog(
                 CircleIconButton(
                     icon = Icons.Rounded.Share,
                     contentDescription = "Share deck",
-                    onClick = { context.shareNote(version.summaryText(draft)) },
+                    onClick = { context.shareNote(version.summaryText(draft), version.takeUnless { draft }) },
                     iconTint = JaauKyaColors.Coral,
                 )
             }

@@ -1,4 +1,5 @@
 "use client";
+import { circleReferral } from "@/lib/share";
 
 import { useEffect, useState } from "react";
 import {
@@ -47,12 +48,14 @@ function ProfilePageContent({
   const [circle, setCircle] = useState<CircleConnection[]>([]);
 
   // Editable profile fields
+  const [bio, setBio] = useState(initialProfile.bio ?? "");
+  const [theme, setTheme] = useState(initialProfile.theme ?? "sunset");
   const [displayName, setDisplayName] = useState(initialProfile.displayName);
   const [role, setRole] = useState<SelfAssignableRole>(
     initialProfile.role === "parent" ? "parent" : "traveler"
   );
   const [homeCity, setHomeCity] = useState(initialProfile.homeCity);
-  const [homeRegionCode, setHomeRegionCode] = useState(initialProfile.homeRegionCode ?? "IN-DL");
+  const [homeRegionCode, setHomeRegionCode] = useState(initialProfile.homeRegionCode ?? "");
   const [preferredLanguage, setPreferredLanguage] = useState<PreferredLanguage>(
     initialProfile.preferredLanguage
   );
@@ -86,7 +89,7 @@ function ProfilePageContent({
   const [circleNotice, setCircleNotice] = useState("");
   useEffect(() => {
     const code = new URLSearchParams(window.location.hash.slice(1)).get("invite");
-    if (code) { setInviteCode(code); window.history.replaceState(null, "", window.location.pathname + window.location.search); }
+    if (code) { document.querySelector<HTMLInputElement>('[aria-label="Invitation link or code"]')?.focus(); setInviteCode(code); window.history.replaceState(null, "", window.location.pathname + window.location.search); }
   }, []);
 
   useEffect(() => {
@@ -94,9 +97,11 @@ function ProfilePageContent({
       .then(([remoteProfile, remoteCircle]) => {
         setProfile(remoteProfile);
         setDisplayName(remoteProfile.displayName);
+        setBio(remoteProfile.bio ?? "");
+        setTheme(remoteProfile.theme ?? "sunset");
         setRole(remoteProfile.role === "parent" ? "parent" : "traveler");
         setHomeCity(remoteProfile.homeCity);
-        setHomeRegionCode(remoteProfile.homeRegionCode ?? "IN-DL");
+        setHomeRegionCode(remoteProfile.homeRegionCode ?? "");
         setPreferredLanguage(remoteProfile.preferredLanguage);
         setCircle(remoteCircle);
       })
@@ -117,7 +122,9 @@ function ProfilePageContent({
         email: session.email,
         role,
         homeCity: homeCity.trim(),
-        homeRegionCode,
+        homeRegionCode: homeRegionCode || undefined,
+        bio: bio.trim(),
+        theme,
         preferredLanguage,
         onboardingCompleted: true,
       });
@@ -134,9 +141,7 @@ function ProfilePageContent({
   async function shareInvite() {
     setSavingContact(true); setCircleError(""); setCircleNotice("");
     try {
-      const response = await apiFetch(session, "/v1/circle/invites", { method: "POST" });
-      const { code } = await response.json() as { code: string };
-      const url = window.location.origin + "/profile/#invite=" + encodeURIComponent(code);
+      const url = await circleReferral(session);
       setShareLink(url);
       if (navigator.share) {
         try { await navigator.share({ title: "Join my circle on Jaau Kya?", text: "Join my travel circle on Jaau Kya?", url }); } catch { /* link remains visible */ }
@@ -150,7 +155,7 @@ function ProfilePageContent({
   async function redeemInvite(e: React.FormEvent) {
     e.preventDefault(); setSavingContact(true); setCircleError(""); setCircleNotice("");
     try {
-      const code = inviteCode.trim().split("#invite=").pop() ?? "";
+      const code = inviteCode.trim().split("#invite=").pop()?.split("&")[0] ?? "";
       await apiFetch(session, "/v1/circle/invites/redeem", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
       });
@@ -182,6 +187,7 @@ function ProfilePageContent({
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
               {profile.displayName || "Your Profile"}
             </h1>
+            {profile.bio && <p className="mt-2 max-w-prose whitespace-pre-line text-sm [overflow-wrap:anywhere]">{profile.bio}</p>}
             <p className="mt-1 text-sm text-[#6B7280]">Signed in as {session.email}</p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -214,7 +220,7 @@ function ProfilePageContent({
         <section className="rounded-[28px] bg-white p-5 shadow-xs sm:p-6">
           <h2 className="text-lg font-extrabold text-[#141923]">Personal Details</h2>
           <p className="mt-1 text-xs text-[#6B7280]">
-            Update your name, home city, and preferred language. Switch between Traveller and Guardian Mode from the home screen.
+            Switch between Traveller and Guardian on Home.
           </p>
 
           <form onSubmit={handleSaveProfile} className="mt-4 space-y-4">
@@ -226,6 +232,7 @@ function ProfilePageContent({
               <input
                 id="prof-name"
                 type="text"
+                maxLength={80}
                 autoComplete="name"
                 required
                 value={displayName}
@@ -234,6 +241,25 @@ function ProfilePageContent({
               />
             </div>
 
+            <label className="block text-xs font-bold text-[#6B7280]">
+              Travel bio
+              <span className="float-right">{bio.length}/160</span>
+              <textarea rows={2} maxLength={160} value={bio} onChange={event => setBio(event.target.value)}
+                placeholder="Weekend hikes and old bookstores"
+                className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-4 py-2.5 text-base font-normal text-[#141923]" />
+            </label>
+            <fieldset>
+              <legend className="text-xs font-bold text-[#6B7280]">Colour theme</legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {([["sunset", "#EE7A44"], ["forest", "#14634D"], ["ocean", "#225C95"]] as const).map(([value, color]) => (
+                  <label key={value} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-gray-200 px-3 text-sm capitalize has-checked:border-current has-checked:font-bold">
+                    <input type="radio" name="theme" value={value} checked={theme === value}
+                      onChange={() => setTheme(value)} style={{ accentColor: color }} />
+                    <span className="size-3 rounded-full" style={{ backgroundColor: color }} />{value}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="prof-city" className="block text-xs font-bold text-[#6B7280]">
@@ -241,6 +267,8 @@ function ProfilePageContent({
                 </label>
                 <input
                   id="prof-city"
+                  autoComplete="address-level2"
+                  maxLength={80}
                   type="text"
                   value={homeCity}
                   onChange={(e) => setHomeCity(e.target.value)}
@@ -259,6 +287,7 @@ function ProfilePageContent({
                   onChange={(e) => setHomeRegionCode(e.target.value)}
                   className="mt-1 w-full rounded-2xl bg-[#F1F3F5] px-3.5 py-2.5 text-base outline-none"
                 >
+                  <option value="">Choose a region</option>
                   {INDIA_REGIONS.map((reg) => (
                     <option key={reg.code} value={reg.code}>
                       {reg.name}

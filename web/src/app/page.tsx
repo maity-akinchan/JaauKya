@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import {
   getRegionByCode,
   INDIA_REGIONS,
+  SEEDED_SPOTS, haversineKm, estimateRouteLeg, type GeoPoint,
   PREDEFINED_TRIP_TEMPLATES,
   SEEDED_COMMUNITY_THREADS,
   type CircleConnection,
@@ -32,6 +33,7 @@ import {
   createCustomTrip,
   createTripFromRegion,
   loadDashboardData,
+  estimateLocationRoute,
   saveProfile,
   type InboxProposal,
 } from "@/lib/api";
@@ -144,7 +146,41 @@ function HomePageContent({
     }
   }
 
-  const featuredRegions = INDIA_REGIONS.slice(0, 6);
+  const [here, setHere] = useState<GeoPoint | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  function locate() {
+    setLocationError("");
+    setHere(null);
+    if (!navigator.geolocation) return setLocationError("Location unavailable");
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(({coords}) => {
+      setHere({lat: coords.latitude, lng: coords.longitude});
+      setLocating(false);
+    }, () => {
+      setLocationError("Location unavailable. Check browser permissions.");
+      setLocating(false);
+    }, {timeout: 15000, maximumAge: 60000});
+  }
+  useEffect(() => {
+    let active = true;
+    navigator.permissions?.query({name: "geolocation"}).then(permission => {
+      if (active && permission.state === "granted") locate();
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const featuredRegions = (here ? [...INDIA_REGIONS].sort((a,b) =>
+    haversineKm(here, a.centroid) - haversineKm(here, b.centroid)) : INDIA_REGIONS).slice(0, 6);
+  const spots = here ? SEEDED_SPOTS.flatMap(spot => {
+    const region = getRegionByCode(spot.regionCode);
+    return region && spot.coordinates ? [{ title: spot.name, city: spot.city, point: spot.coordinates,
+      href: "/regions/" + region.slug, km: haversineKm(here, spot.coordinates) }] : [];
+  }).sort((a,b) => a.km - b.km) : [];
+  const nearby = here ? [...spots, ...trips.flatMap(t => t.destinationCoords ? [{
+    title: t.title, city: "", point: t.destinationCoords, href: "/trips/" + encodeURIComponent(t.id),
+    km: haversineKm(here, t.destinationCoords),
+  }] : [])].filter(item => item.km <= 250).sort((a,b) => a.km - b.km).slice(0,3) : [];
+  const currentLabel = here ? (spots[0]?.km <= 25 && spots[0].city ? "Near " + spots[0].city : "Current location") : undefined;
   const spotlightThreads = SEEDED_COMMUNITY_THREADS.slice(0, 3);
   const isAdmin = isAdminSession(session);
   const isParent = profile.role === "parent";
@@ -183,7 +219,7 @@ function HomePageContent({
   }
 
   return (
-    <AppShell session={session} profile={profile} onSignOut={signOut}>
+    <AppShell location={currentLabel} session={session} profile={profile} onSignOut={signOut}>
       {switchingMode && <ModeSwitchOverlay mode={switchingMode} />}
 
       {/* Trip planning and family review entry points */}
@@ -224,6 +260,18 @@ function HomePageContent({
         </div>
       </section>
 
+      <section className="mt-4">
+        <button type="button" disabled={locating} onClick={locate} className="flex min-h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-bold text-[#123f42]">
+          <MapPin size={16}/>{locating ? "Locating…" : here ? "Refresh nearby trips" : "Find trips near me"}
+        </button>
+        {locationError && <p role="status" className="text-sm">{locationError}</p>}
+        {here && !nearby.length && <p className="text-sm">No mapped trips within 250 km.</p>}
+        {here && <div className="mt-2 grid gap-2 sm:grid-cols-3">{nearby.map(item =>
+          <Link key={item.href + item.title} href={item.href} className="min-w-0 rounded-2xl bg-[#EAF4F4] p-4">
+            <strong className="block truncate text-sm">{item.title}</strong>
+            <DriveEstimate session={session} from={here} to={item.point}/>
+          </Link>)}</div>}
+      </section>
       {error && (
         <div
           role="alert"
@@ -541,4 +589,17 @@ export default function HomePage() {
       )}
     </AuthGate>
   );
+}
+
+function DriveEstimate({ session, from, to }: {session: AuthSession; from: GeoPoint; to: GeoPoint}) {
+  const [label, setLabel] = useState("");
+  useEffect(() => {
+    let active = true;
+    setLabel("");
+    estimateLocationRoute(session, from, to, "car").catch(() => estimateRouteLeg(from, to, "car")).then(route => {
+      if (active) setLabel(route.distanceKm + " km · " + route.etaLabel + (route.basis === "location_route" ? " drive" : " approx."));
+    });
+    return () => { active = false; };
+  }, [session, from, to]);
+  return <span className="text-xs">{label || "Estimating drive…"}</span>;
 }

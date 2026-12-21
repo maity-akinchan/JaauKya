@@ -644,6 +644,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
             </button>
           </>
         )}
+        <span hidden data-conversation={Boolean(joined || isGuide || isTripChat)} />
         {!showingList && (
           <button
             type="button"
@@ -1153,6 +1154,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
           )}
           {joined && (
             <>
+              <p className="px-2 text-center text-[11px] text-[#6B7280]">{chatTip}</p>
               <div className="max-h-[50dvh] space-y-2.5 overflow-y-auto" aria-live="polite">
                 {messages.map((m) => {
                   const mine = m.authorSub === session.sub;
@@ -1377,7 +1379,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                     <Send size={16} />
                   </button>
                 </form>
-                <p className="px-2 text-center text-[11px] text-[#6B7280]">{chatTip}</p>
+
               </div>
             </>
           )}

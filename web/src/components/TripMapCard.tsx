@@ -1,5 +1,7 @@
 "use client";
 
+import { NearbyPins } from "./NearbyPins";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   activePlan,
@@ -9,7 +11,6 @@ import {
   type Trip,
 } from "@jaaukya/shared";
 import {
-  CheckCircle2,
   Compass,
   ExternalLink,
   Loader2,
@@ -18,7 +19,6 @@ import {
   Plus,
   Radio,
   Search,
-  Send,
 } from "lucide-react";
 import type { AuthSession } from "@/lib/auth";
 import {
@@ -111,19 +111,33 @@ export function TripMapCard({
   const watchIdRef = useRef<number | null>(null);
   const autoSentIdsRef = useRef<Set<string>>(new Set());
 
-  const activeWaypoint = waypoints.find((w) => w.id === selectedId) ?? waypoints[0] ?? null;
-  const focusPoint = liveCoords ?? activeWaypoint?.point ?? { lat: 28.6139, lng: 77.209 };
+  const activeWaypoint = waypoints.find((w) => w.id === selectedId) ?? waypoints.find(w => w.kind === "destination") ?? waypoints[0] ?? null;
+
 
   useEffect(() => {
-    fetchTripUpdates(session, trip.id)
-      .then(setUpdates)
-      .catch(() => {});
-  }, [session, trip.id]);
+    if (canEdit) return;
+    let closed = false;
+    async function refresh() {
+      if (document.hidden) return;
+      try {
+        const records = await fetchTripUpdates(session, trip.id);
+        if (!closed) setUpdates(records);
+      } catch {
+        if (!closed) setUpdates([]);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { closed = true; window.clearInterval(timer); };
+  }, [session, trip.id, canEdit]);
 
   const latestSharedFix = useMemo(
     () => updates.find((u) => u.latitude !== undefined && u.longitude !== undefined) ?? null,
     [updates]
   );
+
+  const focusPoint = selectedId && selectedId !== "here" ? activeWaypoint?.point :
+    liveCoords ?? (!canEdit && latestSharedFix ? { lat: latestSharedFix.latitude!, lng: latestSharedFix.longitude! } : activeWaypoint?.point);
 
   const sendCheckIn = useCallback(
     async (opts: {
@@ -160,6 +174,8 @@ export function TripMapCard({
   // Live location tracking & automatic ETA / arrival check
   useEffect(() => {
     if (!sharingLive) {
+      setLiveCoords(null);
+      setRouteSummary(null);
       if (watchIdRef.current !== null && typeof navigator !== "undefined" && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -187,13 +203,13 @@ export function TripMapCard({
           } catch {
             setRouteSummary({ distanceKm: nextCp.distanceKm, etaLabel: nextCp.etaLabel, label: nextCp.waypoint.label });
           }
-          if (autoCheckIn && nextCp.arrived && !autoSentIdsRef.current.has(nextCp.waypoint.id)) {
+          if (autoCheckIn && current.accuracy <= 100 && nextCp.arrived && !autoSentIdsRef.current.has(nextCp.waypoint.id)) {
             autoSentIdsRef.current.add(nextCp.waypoint.id);
             await sendCheckIn({
               kind: "arrived",
               message: `Reached ${nextCp.waypoint.label}`,
               coords: current,
-              checkpointName: nextCp.waypoint.label,
+              checkpointName: nextCp.waypoint.label.slice(0,120),
               autoDetected: true,
             });
           }
@@ -252,7 +268,7 @@ export function TripMapCard({
     const updatedTrip: Trip = {
       ...trip,
       options: nextOptions,
-      destinationCoords: trip.destinationCoords ?? { lat: place.latitude, lng: place.longitude },
+
     };
     await onSaveTrip(updatedTrip);
     setShowSearch(false);
@@ -340,14 +356,15 @@ export function TripMapCard({
 
       {/* Embedded Map */}
       <div className="mt-3 overflow-hidden rounded-2xl border border-[#ECEFF3] bg-[#EAF4F4]">
-        <iframe
+        {focusPoint ? <iframe
           title="Trip map"
           src={osmEmbedUrl(focusPoint.lat, focusPoint.lng)}
           className="h-56 w-full border-0"
           loading="lazy"
-        />
+        /> : <p className="p-4 text-sm">Pin a place to view it here.</p>}
       </div>
 
+      {(liveCoords || (!canEdit && latestSharedFix)) && <button type="button" className="p-2 text-xs font-bold" onClick={() => setSelectedId("here")}>Show last reading</button>}
       {/* Saved Waypoint Pills */}
       {waypoints.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -404,7 +421,7 @@ export function TripMapCard({
                 }`}
               >
                 <Radio className="h-3.5 w-3.5" />
-                {sharingLive ? "Live location ON" : "Start live tracking"}
+                {sharingLive ? "Stop locating" : "Show my position"}
               </button>
               <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#485565]">
                 <input
@@ -412,57 +429,12 @@ export function TripMapCard({
                   checked={autoCheckIn}
                   onChange={(e) => setAutoCheckIn(e.target.checked)}
                 />
-                Auto check-in at stops
+                Share my location on arrival
               </label>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                disabled={sendingCheckIn}
-                onClick={() =>
-                  void sendCheckIn({
-                    kind: "departed",
-                    message: `Departed from ${trip.origin || "starting point"}`,
-                    coords: liveCoords,
-                  })
-                }
-                className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-[#141923] shadow-xs"
-              >
-                <Send className="h-3 w-3 text-[#EE7A44]" />
-                Departed
-              </button>
-              <button
-                type="button"
-                disabled={sendingCheckIn}
-                onClick={() =>
-                  void sendCheckIn({
-                    kind: "arrived",
-                    message: `Reached ${activeWaypoint?.label || trip.destination || "checkpoint"}`,
-                    coords: liveCoords,
-                    checkpointName: activeWaypoint?.label || trip.destination,
-                  })
-                }
-                className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-[#141923] shadow-xs"
-              >
-                <CheckCircle2 className="h-3 w-3 text-[#1D7A56]" />
-                Reached {activeWaypoint?.label || "stop"}
-              </button>
-              <button
-                type="button"
-                disabled={sendingCheckIn}
-                onClick={() =>
-                  void sendCheckIn({
-                    kind: "hotel_checkin",
-                    message: `Checked in at ${plan.stay || "stay"}`,
-                    coords: liveCoords,
-                    checkpointName: plan.stay || undefined,
-                  })
-                }
-                className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-[#141923] shadow-xs"
-              >
-                At stay
-              </button>
-            </div>
+            <NearbyPins session={session} load={async () => trip} pick={label => void sendCheckIn({
+              kind: "arrived", message: `Near ${label}`, checkpointName: label.slice(0,80)
+            })} />
           </>
         )}
 

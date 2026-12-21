@@ -2,7 +2,7 @@ import { INDIA_REGIONS } from "./seeds/regions.js";
 import { SEEDED_SPOTS } from "./seeds/spots.js";
 import { SEEDED_COMMUNITY_THREADS } from "./seeds/community.js";
 import { SEEDED_UPCOMING_EVENTS } from "./seeds/events.js";
-import { PREDEFINED_TRIP_TEMPLATES } from "./seeds/trip-templates.js";
+import { createTripFromRegionTemplate, PREDEFINED_TRIP_TEMPLATES } from "./seeds/trip-templates.js";
 import {
   CommunityThread,
   IndiaRegion,
@@ -246,7 +246,14 @@ export function buildExportedSeedsBundle(): ExportedSeedsBundle {
   return {
     version: "2.0.0",
     regions: [...INDIA_REGIONS],
-    tripTemplates: PREDEFINED_TRIP_TEMPLATES.map((t) => structuredClone(t)),
+    tripTemplates: [
+      ...PREDEFINED_TRIP_TEMPLATES.map((t) => structuredClone(t)),
+      ...INDIA_REGIONS.filter(region => !PREDEFINED_TRIP_TEMPLATES.some(t => t.regionCode === region.code))
+        .map(region => {
+          const trip = createTripFromRegionTemplate(region.code);
+          return { templateId: trip.templateId!, regionCode: region.code, tagline: region.tagline, trip };
+        }),
+    ],
     spots: SEEDED_SPOTS.map((s) => structuredClone(s)),
     communityThreads: SEEDED_COMMUNITY_THREADS.map((c) => structuredClone(c)),
     events: SEEDED_UPCOMING_EVENTS.map((e) => structuredClone(e)),

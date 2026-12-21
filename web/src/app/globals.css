@@ -70,3 +70,21 @@ dialog::backdrop {
   font-size: 0.875rem;
   font-weight: 700;
 }
+
+/* Keep status colours independent of the traveller's accent choice. */
+[data-travel-theme="forest"] {
+  --canvas: #f1f8f4;
+  --coral: #14634d;
+  --coral-soft: #d6efe2;
+}
+[data-travel-theme="ocean"] {
+  --canvas: #f2f7fd;
+  --coral: #225c95;
+  --coral-soft: #ddedfc;
+}
+[data-travel-theme] .bg-\[\#FAF8F5\] { background-color: var(--canvas); }
+[data-travel-theme] .bg-\[\#FAF8F5\]\/95 { background-color: color-mix(in srgb, var(--canvas) 95%, transparent); }
+[data-travel-theme] .bg-\[\#EE7A44\] { background-color: var(--coral); }
+[data-travel-theme] .bg-\[\#FCE0CE\] { background-color: var(--coral-soft); }
+[data-travel-theme] .text-\[\#EE7A44\] { color: var(--coral); }
+[data-travel-theme] .border-\[\#EE7A44\] { border-color: var(--coral); }

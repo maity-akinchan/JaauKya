@@ -4,12 +4,36 @@ import {
 } from "../engine.js";
 import { Member, Plan, Task, Trip } from "../schemas.js";
 import { PredefinedTripPlan } from "../v2-schemas.js";
+import { SEEDED_SPOTS } from "./spots.js";
 import { INDIA_REGIONS } from "./regions.js";
 
 const STARTER_MEMBERS: Member[] = [{ name: "You", going: true, consent: true }];
 
 function finalizeTemplateTrip(trip: Trip): Trip {
-  let current = trip;
+  // Town centres are for orientation only. Don't use them as arrival pins for individual stops.
+  const starts: Record<string, [number, number]> = {
+    "IN-HP": [32.2432, 77.1892], "IN-GA": [15.4909, 73.8278],
+    "IN-RJ": [26.9124, 75.7873], "IN-WB": [27.036, 88.2627],
+    "IN-KL": [10.0889, 77.0595], "IN-UK": [30.0869, 78.2676],
+    "IN-KA": [15.335, 76.46], "IN-UP": [25.3176, 82.9739],
+    "IN-LA": [34.1526, 77.5771], "IN-ML": [25.5788, 91.8933],
+    "IN-AN": [11.6234, 92.7265], "IN-DL": [28.6139, 77.209],
+  };
+  const start = starts[trip.regionCode ?? ""];
+  const region = INDIA_REGIONS.find(r => r.code === trip.regionCode);
+  let current: Trip = {
+    ...trip,
+    destinationCoords: start ? { lat: start[0], lng: start[1] } : trip.destinationCoords,
+    options: trip.options.map(plan => ({
+      ...plan,
+      prices: plan.prices.map(price => ({ ...price, label: price.label + " (estimate)" })),
+      itinerary: plan.itinerary.map(stop => ({
+        ...stop,
+        mapUrl: stop.mapUrl ?? "https://www.google.com/maps/search/?api=1&query=" +
+          encodeURIComponent([stop.title.split(" & ")[0], region?.name, "India"].join(", ")),
+      })),
+    })),
+  };
   for (let i = 0; i < current.options.length; i++) {
     current = withPlan(chooseOption(current, i), current.options[i]);
   }
@@ -850,16 +874,21 @@ export function createTripFromRegionTemplate(regionCode: string): Trip {
     throw new Error(`Unknown Indian region code: ${regionCode}`);
   }
 
-  const firstHighlight = region.highlights[0] ?? region.capital;
-  const secondHighlight = region.highlights[1] ?? region.capital;
+  const [first, second] = SEEDED_SPOTS.filter(spot => spot.regionCode === region.code && spot.coordinates);
+  const firstHighlight = first?.name ?? region.highlights[0] ?? region.capital;
+  const secondHighlight = second?.name ?? region.highlights[1] ?? region.capital;
+  const pin = (spot: typeof first) => spot?.coordinates ? {
+    latitude: spot.coordinates.lat, longitude: spot.coordinates.lng, placeId: spot.id,
+    mapUrl: "https://www.google.com/maps/search/?api=1&query=" + spot.coordinates.lat + "," + spot.coordinates.lng,
+  } : {};
   const thirdHighlight = region.highlights[2] ?? "Local Craft Bazaar";
 
   const starterPlan = makePlan({
     name: `${region.capital} Heritage Option`,
-    stay: `${firstHighlight} Courtyard Stay`,
+    stay: "",
     rooms: 1,
     nights: 2,
-    bus: `${region.capital} Return Express`,
+    bus: "",
     departure: "17:30",
     outing: `${firstHighlight} & ${secondHighlight}`,
     backup: `${thirdHighlight} and regional lunch spot`,
@@ -870,8 +899,8 @@ export function createTripFromRegionTemplate(regionCode: string): Trip {
     foodPaise: 180000,
     itinerary: [
       { day: 1, time: "10:30", title: `Arrive in ${region.capital} & check in` },
-      { day: 1, time: "16:00", title: `Explore ${firstHighlight}` },
-      { day: 2, time: "09:30", title: `Morning visit to ${secondHighlight}` },
+      { day: 1, time: "16:00", title: firstHighlight, ...pin(first) },
+      { day: 2, time: "09:30", title: secondHighlight, ...pin(second) },
       { day: 3, time: "11:00", title: `${thirdHighlight} & local lunch` },
       { day: 3, time: "17:30", title: `Depart ${region.capital}` },
     ],
@@ -880,12 +909,13 @@ export function createTripFromRegionTemplate(regionCode: string): Trip {
   return finalizeTemplateTrip({
     id: `tpl-trip-${region.slug}`,
     title: `${region.name} Explorer`,
-    origin: "Home City",
-    destination: `${firstHighlight}, ${region.name}`,
+    origin: "",
+    destinationCoords: first?.coordinates,
+    destination: `${first?.city || firstHighlight}, ${region.name}`,
     dates: `2 nights · ${region.bestMonths}`,
     budget: 760000,
     reason: region.tagline,
-    art: region.artIndex % 11,
+    art: region.artIndex % 4,
     category: MACRO_ZONE_TO_CATEGORY[region.macroZone] ?? "Heritage",
     regionCode: region.code,
     isPredefined: true,

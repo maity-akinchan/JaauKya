@@ -1085,32 +1085,37 @@
               {
                 "day": 1,
                 "time": "09:00",
-                "title": "Arrive Manali bus stand & check in"
+                "title": "Arrive Manali bus stand & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20Manali%20bus%20stand%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 1,
                 "time": "14:00",
-                "title": "Old Manali riverside walk & lunch"
+                "title": "Old Manali riverside walk & lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Old%20Manali%20riverside%20walk%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:30",
-                "title": "Solang Valley morning outing"
+                "title": "Solang Valley morning outing",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Solang%20Valley%20morning%20outing%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 3,
                 "time": "11:00",
-                "title": "Mall Road bazaar & café stop"
+                "title": "Mall Road bazaar & café stop",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Mall%20Road%20bazaar%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 3,
                 "time": "17:00",
-                "title": "Board evening Volvo bus to Delhi"
+                "title": "Board evening Volvo bus to Delhi",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Board%20evening%20Volvo%20bus%20to%20Delhi%2C%20Himachal%20Pradesh%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 240000,
                 "unit": "Per room/night",
                 "date": "",
@@ -1126,7 +1131,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 150000,
                 "unit": "Per person",
                 "date": "",
@@ -1142,7 +1147,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 140000,
                 "unit": "Per person",
                 "date": "",
@@ -1156,7 +1161,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 190000,
                 "unit": "Per person",
                 "date": "",
@@ -1187,32 +1192,37 @@
               {
                 "day": 1,
                 "time": "09:00",
-                "title": "Arrive Manali bus stand & check in"
+                "title": "Arrive Manali bus stand & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20Manali%20bus%20stand%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 1,
                 "time": "14:00",
-                "title": "Mall Road stroll & local Himachali lunch"
+                "title": "Mall Road stroll & local Himachali lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Mall%20Road%20stroll%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:30",
-                "title": "Solang Valley morning outing"
+                "title": "Solang Valley morning outing",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Solang%20Valley%20morning%20outing%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 3,
                 "time": "11:00",
-                "title": "Hadimba Temple & craft market"
+                "title": "Hadimba Temple & craft market",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Hadimba%20Temple%2C%20Himachal%20Pradesh%2C%20India"
               },
               {
                 "day": 3,
                 "time": "17:00",
-                "title": "Board evening Volvo bus to Delhi"
+                "title": "Board evening Volvo bus to Delhi",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Board%20evening%20Volvo%20bus%20to%20Delhi%2C%20Himachal%20Pradesh%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 200000,
                 "unit": "Per room/night",
                 "date": "",
@@ -1228,7 +1238,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 150000,
                 "unit": "Per person",
                 "date": "",
@@ -1244,7 +1254,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 140000,
                 "unit": "Per person",
                 "date": "",
@@ -1258,7 +1268,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 190000,
                 "unit": "Per person",
                 "date": "",
@@ -1332,7 +1342,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 32.2432,
+          "lng": 77.1892
+        }
       }
     },
     {
@@ -1373,27 +1387,31 @@
               {
                 "day": 1,
                 "time": "10:00",
-                "title": "Fontainhas lane walk & cafe lunch"
+                "title": "Fontainhas lane walk & cafe lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Fontainhas%20lane%20walk%2C%20Goa%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:30",
-                "title": "Fort Aguada ramparts & Divar ferry"
+                "title": "Fort Aguada ramparts & Divar ferry",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Fort%20Aguada%20ramparts%2C%20Goa%2C%20India"
               },
               {
                 "day": 3,
                 "time": "10:30",
-                "title": "South Goa Palolem shoreline"
+                "title": "South Goa Palolem shoreline",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=South%20Goa%20Palolem%20shoreline%2C%20Goa%2C%20India"
               },
               {
                 "day": 4,
                 "time": "18:30",
-                "title": "Train/bus departure home"
+                "title": "Train/bus departure home",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Train%2Fbus%20departure%20home%2C%20Goa%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 260000,
                 "unit": "Per room/night",
                 "date": "",
@@ -1409,7 +1427,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 140000,
                 "unit": "Per person",
                 "date": "",
@@ -1425,7 +1443,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 140000,
                 "unit": "Per person",
                 "date": "",
@@ -1439,7 +1457,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 250000,
                 "unit": "Per person",
                 "date": "",
@@ -1513,7 +1531,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 15.4909,
+          "lng": 73.8278
+        }
       }
     },
     {
@@ -1554,27 +1576,31 @@
               {
                 "day": 1,
                 "time": "10:00",
-                "title": "Hawa Mahal & Pink City walk"
+                "title": "Hawa Mahal & Pink City walk",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Hawa%20Mahal%2C%20Rajasthan%2C%20India"
               },
               {
                 "day": 2,
                 "time": "08:30",
-                "title": "Amer Fort & Panna Meena stepwell"
+                "title": "Amer Fort & Panna Meena stepwell",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Amer%20Fort%2C%20Rajasthan%2C%20India"
               },
               {
                 "day": 3,
                 "time": "11:00",
-                "title": "Jantar Mantar & textile bazaar"
+                "title": "Jantar Mantar & textile bazaar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Jantar%20Mantar%2C%20Rajasthan%2C%20India"
               },
               {
                 "day": 3,
                 "time": "17:50",
-                "title": "Return train to Delhi"
+                "title": "Return train to Delhi",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Return%20train%20to%20Delhi%2C%20Rajasthan%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 220000,
                 "unit": "Per room/night",
                 "date": "",
@@ -1590,7 +1616,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 110000,
                 "unit": "Per person",
                 "date": "",
@@ -1606,7 +1632,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 110000,
                 "unit": "Per person",
                 "date": "",
@@ -1620,7 +1646,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 200000,
                 "unit": "Per person",
                 "date": "",
@@ -1694,7 +1720,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 26.9124,
+          "lng": 75.7873
+        }
       }
     },
     {
@@ -1735,27 +1765,31 @@
               {
                 "day": 1,
                 "time": "12:00",
-                "title": "Arrive via Kurseong & Chowrasta walk"
+                "title": "Arrive via Kurseong & Chowrasta walk",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20via%20Kurseong%2C%20West%20Bengal%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:00",
-                "title": "Happy Valley tea estate tasting"
+                "title": "Happy Valley tea estate tasting",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Happy%20Valley%20tea%20estate%20tasting%2C%20West%20Bengal%2C%20India"
               },
               {
                 "day": 3,
                 "time": "10:00",
-                "title": "Batasia Loop joyride & Ghoom Monastery"
+                "title": "Batasia Loop joyride & Ghoom Monastery",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Batasia%20Loop%20joyride%2C%20West%20Bengal%2C%20India"
               },
               {
                 "day": 4,
                 "time": "14:00",
-                "title": "Drive down to NJP station"
+                "title": "Drive down to NJP station",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Drive%20down%20to%20NJP%20station%2C%20West%20Bengal%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 210000,
                 "unit": "Per room/night",
                 "date": "",
@@ -1771,7 +1805,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 120000,
                 "unit": "Per person",
                 "date": "",
@@ -1787,7 +1821,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 120000,
                 "unit": "Per person",
                 "date": "",
@@ -1801,7 +1835,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 190000,
                 "unit": "Per person",
                 "date": "",
@@ -1875,7 +1909,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 27.036,
+          "lng": 88.2627
+        }
       }
     },
     {
@@ -1916,27 +1954,31 @@
               {
                 "day": 1,
                 "time": "10:00",
-                "title": "Drive from Kochi to Munnar tea slopes"
+                "title": "Drive from Kochi to Munnar tea slopes",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Drive%20from%20Kochi%20to%20Munnar%20tea%20slopes%2C%20Kerala%2C%20India"
               },
               {
                 "day": 2,
                 "time": "08:00",
-                "title": "Kolukkumalai ridge & tea museum"
+                "title": "Kolukkumalai ridge & tea museum",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Kolukkumalai%20ridge%2C%20Kerala%2C%20India"
               },
               {
                 "day": 3,
                 "time": "11:30",
-                "title": "Alleppey canal shikara cruise"
+                "title": "Alleppey canal shikara cruise",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Alleppey%20canal%20shikara%20cruise%2C%20Kerala%2C%20India"
               },
               {
                 "day": 4,
                 "time": "15:00",
-                "title": "Fort Kochi heritage lunch & station drop"
+                "title": "Fort Kochi heritage lunch & station drop",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Fort%20Kochi%20heritage%20lunch%2C%20Kerala%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 250000,
                 "unit": "Per room/night",
                 "date": "",
@@ -1952,7 +1994,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 130000,
                 "unit": "Per person",
                 "date": "",
@@ -1968,7 +2010,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 130000,
                 "unit": "Per person",
                 "date": "",
@@ -1982,7 +2024,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 220000,
                 "unit": "Per person",
                 "date": "",
@@ -2056,7 +2098,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 10.0889,
+          "lng": 77.0595
+        }
       }
     },
     {
@@ -2097,27 +2143,31 @@
               {
                 "day": 1,
                 "time": "11:00",
-                "title": "Arrive Haridwar & settle in Tapovan"
+                "title": "Arrive Haridwar & settle in Tapovan",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20Haridwar%2C%20Uttarakhand%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:00",
-                "title": "Riverfront walk & Beatles Ashram"
+                "title": "Riverfront walk & Beatles Ashram",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Riverfront%20walk%2C%20Uttarakhand%2C%20India"
               },
               {
                 "day": 3,
                 "time": "10:30",
-                "title": "Drive to Landour Char Dukan loop"
+                "title": "Drive to Landour Char Dukan loop",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Drive%20to%20Landour%20Char%20Dukan%20loop%2C%20Uttarakhand%2C%20India"
               },
               {
                 "day": 4,
                 "time": "17:00",
-                "title": "Board evening train from Dehradun"
+                "title": "Board evening train from Dehradun",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Board%20evening%20train%20from%20Dehradun%2C%20Uttarakhand%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 200000,
                 "unit": "Per room/night",
                 "date": "",
@@ -2133,7 +2183,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 110000,
                 "unit": "Per person",
                 "date": "",
@@ -2149,7 +2199,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 110000,
                 "unit": "Per person",
                 "date": "",
@@ -2163,7 +2213,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 180000,
                 "unit": "Per person",
                 "date": "",
@@ -2237,7 +2287,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 30.0869,
+          "lng": 78.2676
+        }
       }
     },
     {
@@ -2278,27 +2332,31 @@
               {
                 "day": 1,
                 "time": "08:30",
-                "title": "Vittala Temple & Stone Chariot"
+                "title": "Vittala Temple & Stone Chariot",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Vittala%20Temple%2C%20Karnataka%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:00",
-                "title": "Virupaksha & Hemakuta boulders"
+                "title": "Virupaksha & Hemakuta boulders",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Virupaksha%2C%20Karnataka%2C%20India"
               },
               {
                 "day": 3,
                 "time": "13:00",
-                "title": "Check into Madikeri coffee estate"
+                "title": "Check into Madikeri coffee estate",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Check%20into%20Madikeri%20coffee%20estate%2C%20Karnataka%2C%20India"
               },
               {
                 "day": 4,
                 "time": "10:00",
-                "title": "Abbey Falls & estate tasting walk"
+                "title": "Abbey Falls & estate tasting walk",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Abbey%20Falls%2C%20Karnataka%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 210000,
                 "unit": "Per room/night",
                 "date": "",
@@ -2314,7 +2372,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 120000,
                 "unit": "Per person",
                 "date": "",
@@ -2330,7 +2388,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 120000,
                 "unit": "Per person",
                 "date": "",
@@ -2344,7 +2402,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 210000,
                 "unit": "Per person",
                 "date": "",
@@ -2418,7 +2476,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 15.335,
+          "lng": 76.46
+        }
       }
     },
     {
@@ -2459,27 +2521,31 @@
               {
                 "day": 1,
                 "time": "16:30",
-                "title": "Assi Ghat stroll & evening aarti"
+                "title": "Assi Ghat stroll & evening aarti",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Assi%20Ghat%20stroll%2C%20Uttar%20Pradesh%2C%20India"
               },
               {
                 "day": 2,
                 "time": "06:00",
-                "title": "Morning river boat & kachori breakfast"
+                "title": "Morning river boat & kachori breakfast",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Morning%20river%20boat%2C%20Uttar%20Pradesh%2C%20India"
               },
               {
                 "day": 2,
                 "time": "14:00",
-                "title": "Sarnath Dhamek Stupa & museum"
+                "title": "Sarnath Dhamek Stupa & museum",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Sarnath%20Dhamek%20Stupa%2C%20Uttar%20Pradesh%2C%20India"
               },
               {
                 "day": 3,
                 "time": "15:00",
-                "title": "Return train from Varanasi Junction"
+                "title": "Return train from Varanasi Junction",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Return%20train%20from%20Varanasi%20Junction%2C%20Uttar%20Pradesh%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 190000,
                 "unit": "Per room/night",
                 "date": "",
@@ -2495,7 +2561,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 140000,
                 "unit": "Per person",
                 "date": "",
@@ -2511,7 +2577,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 140000,
                 "unit": "Per person",
                 "date": "",
@@ -2525,7 +2591,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 150000,
                 "unit": "Per person",
                 "date": "",
@@ -2599,7 +2665,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 25.3176,
+          "lng": 82.9739
+        }
       }
     },
     {
@@ -2640,27 +2710,31 @@
               {
                 "day": 1,
                 "time": "11:00",
-                "title": "Rest & gentle Leh market walk"
+                "title": "Rest & gentle Leh market walk",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Rest%2C%20Ladakh%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:30",
-                "title": "Leh Palace & Shanti Stupa"
+                "title": "Leh Palace & Shanti Stupa",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Leh%20Palace%2C%20Ladakh%2C%20India"
               },
               {
                 "day": 3,
                 "time": "08:30",
-                "title": "Thiksey & Hemis Monastery circuit"
+                "title": "Thiksey & Hemis Monastery circuit",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Thiksey%2C%20Ladakh%2C%20India"
               },
               {
                 "day": 4,
                 "time": "08:00",
-                "title": "Nubra Valley & Diskit Monastery"
+                "title": "Nubra Valley & Diskit Monastery",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Nubra%20Valley%2C%20Ladakh%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 240000,
                 "unit": "Per room/night",
                 "date": "",
@@ -2676,7 +2750,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 450000,
                 "unit": "Per person",
                 "date": "",
@@ -2692,7 +2766,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 450000,
                 "unit": "Per person",
                 "date": "",
@@ -2706,7 +2780,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 240000,
                 "unit": "Per person",
                 "date": "",
@@ -2780,7 +2854,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 34.1526,
+          "lng": 77.5771
+        }
       }
     },
     {
@@ -2821,27 +2899,31 @@
               {
                 "day": 1,
                 "time": "11:00",
-                "title": "Drive from Guwahati & Ward's Lake"
+                "title": "Drive from Guwahati & Ward's Lake",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Drive%20from%20Guwahati%2C%20Meghalaya%2C%20India"
               },
               {
                 "day": 2,
                 "time": "08:30",
-                "title": "Sohra waterfalls & Mawsmai Cave"
+                "title": "Sohra waterfalls & Mawsmai Cave",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Sohra%20waterfalls%2C%20Meghalaya%2C%20India"
               },
               {
                 "day": 3,
                 "time": "09:00",
-                "title": "Mawlynnong & Dawki riverside"
+                "title": "Mawlynnong & Dawki riverside",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Mawlynnong%2C%20Meghalaya%2C%20India"
               },
               {
                 "day": 4,
                 "time": "14:00",
-                "title": "Police Bazaar crafts & Guwahati drop"
+                "title": "Police Bazaar crafts & Guwahati drop",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Police%20Bazaar%20crafts%2C%20Meghalaya%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 220000,
                 "unit": "Per room/night",
                 "date": "",
@@ -2857,7 +2939,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 130000,
                 "unit": "Per person",
                 "date": "",
@@ -2873,7 +2955,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 130000,
                 "unit": "Per person",
                 "date": "",
@@ -2887,7 +2969,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 200000,
                 "unit": "Per person",
                 "date": "",
@@ -2961,7 +3043,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 25.5788,
+          "lng": 91.8933
+        }
       }
     },
     {
@@ -3002,27 +3088,31 @@
               {
                 "day": 1,
                 "time": "14:00",
-                "title": "Cellular Jail & Marina Park"
+                "title": "Cellular Jail & Marina Park",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Cellular%20Jail%2C%20Andaman%20and%20Nicobar%20Islands%2C%20India"
               },
               {
                 "day": 2,
                 "time": "08:30",
-                "title": "Morning ferry to Swaraj Dweep"
+                "title": "Morning ferry to Swaraj Dweep",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Morning%20ferry%20to%20Swaraj%20Dweep%2C%20Andaman%20and%20Nicobar%20Islands%2C%20India"
               },
               {
                 "day": 3,
                 "time": "09:00",
-                "title": "Elephant Beach reef & Radhanagar"
+                "title": "Elephant Beach reef & Radhanagar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Elephant%20Beach%20reef%2C%20Andaman%20and%20Nicobar%20Islands%2C%20India"
               },
               {
                 "day": 4,
                 "time": "10:00",
-                "title": "Return ferry to Port Blair"
+                "title": "Return ferry to Port Blair",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Return%20ferry%20to%20Port%20Blair%2C%20Andaman%20and%20Nicobar%20Islands%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 280000,
                 "unit": "Per room/night",
                 "date": "",
@@ -3038,7 +3128,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 380000,
                 "unit": "Per person",
                 "date": "",
@@ -3054,7 +3144,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 380000,
                 "unit": "Per person",
                 "date": "",
@@ -3068,7 +3158,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 220000,
                 "unit": "Per person",
                 "date": "",
@@ -3142,7 +3232,11 @@
         ],
         "versions": [],
         "checkIns": [],
-        "revision": 1
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 11.6234,
+          "lng": 92.7265
+        }
       }
     },
     {
@@ -3183,27 +3277,31 @@
               {
                 "day": 1,
                 "time": "09:30",
-                "title": "Humayun's Tomb & Sunder Nursery"
+                "title": "Humayun's Tomb & Sunder Nursery",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Humayun's%20Tomb%2C%20Delhi%2C%20India"
               },
               {
                 "day": 2,
                 "time": "09:00",
-                "title": "Old Delhi spice walk & Red Fort"
+                "title": "Old Delhi spice walk & Red Fort",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Old%20Delhi%20spice%20walk%2C%20Delhi%2C%20India"
               },
               {
                 "day": 2,
                 "time": "15:30",
-                "title": "Lodhi Colony art murals & cafe"
+                "title": "Lodhi Colony art murals & cafe",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Lodhi%20Colony%20art%20murals%2C%20Delhi%2C%20India"
               },
               {
                 "day": 3,
                 "time": "11:00",
-                "title": "Qutub Minar & Mehrauli stroll"
+                "title": "Qutub Minar & Mehrauli stroll",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Qutub%20Minar%2C%20Delhi%2C%20India"
               }
             ],
             "prices": [
               {
-                "label": "Rooms",
+                "label": "Rooms (estimate)",
                 "amount": 220000,
                 "unit": "Per room/night",
                 "date": "",
@@ -3219,7 +3317,7 @@
                 ]
               },
               {
-                "label": "Return travel",
+                "label": "Return travel (estimate)",
                 "amount": 90000,
                 "unit": "Per person",
                 "date": "",
@@ -3235,7 +3333,7 @@
                 ]
               },
               {
-                "label": "Outbound travel",
+                "label": "Outbound travel (estimate)",
                 "amount": 90000,
                 "unit": "Per person",
                 "date": "",
@@ -3249,7 +3347,7 @@
                 ]
               },
               {
-                "label": "Food and local transport",
+                "label": "Food and local transport (estimate)",
                 "amount": 170000,
                 "unit": "Per person",
                 "date": "",
@@ -3313,6 +3411,4834 @@
           {
             "id": "tpl-outing",
             "question": "Did we check Monday monument closures (Red Fort & National Museum)?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1,
+        "destinationCoords": {
+          "lat": 28.6139,
+          "lng": 77.209
+        }
+      }
+    },
+    {
+      "templateId": "tpl-in-ap",
+      "regionCode": "IN-AP",
+      "tagline": "Bay coastlines, hill valleys, and ancient temple towns",
+      "trip": {
+        "id": "tpl-trip-andhra-pradesh",
+        "title": "Andhra Pradesh Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 18.3273,
+          "lng": 82.8775
+        },
+        "destination": "Araku Valley, Andhra Pradesh",
+        "dates": "2 nights · Oct–Feb",
+        "budget": 760000,
+        "reason": "Bay coastlines, hill valleys, and ancient temple towns",
+        "art": 0,
+        "category": "Heritage",
+        "regionCode": "IN-AP",
+        "isPredefined": true,
+        "templateId": "tpl-in-ap",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Amaravati Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Araku Tribal Coffee House & Gandikota Fort & Pennar Gorge",
+            "backup": "Visakhapatnam Coast and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Amaravati & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Amaravati%2C%20Andhra%20Pradesh%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Araku Tribal Coffee House",
+                "latitude": 18.3273,
+                "longitude": 82.8775,
+                "placeId": "spot-ap-araku-coffee",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=18.3273,82.8775"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Gandikota Fort & Pennar Gorge",
+                "latitude": 14.8151,
+                "longitude": 78.2869,
+                "placeId": "spot-ap-gandikota-fort",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=14.8151,78.2869"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Visakhapatnam Coast & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Visakhapatnam%20Coast%2C%20Andhra%20Pradesh%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Amaravati",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Amaravati%2C%20Andhra%20Pradesh%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Araku Valley, Andhra Pradesh",
+                  "2 nights · Oct–Feb",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Araku Valley, Andhra Pradesh",
+                  "2 nights · Oct–Feb",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Araku Valley, Andhra Pradesh",
+                  "2 nights · Oct–Feb",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Araku Valley, Andhra Pradesh",
+                  "2 nights · Oct–Feb",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Amaravati stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Amaravati transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Araku Tribal Coffee House and Gandikota Fort & Pennar Gorge?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-ar",
+      "regionCode": "IN-AR",
+      "tagline": "Orchid valleys, high mountain monasteries, and pine ridges",
+      "trip": {
+        "id": "tpl-trip-arunachal-pradesh",
+        "title": "Arunachal Pradesh Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 27.5861,
+          "lng": 91.8594
+        },
+        "destination": "Tawang, Arunachal Pradesh",
+        "dates": "2 nights · Oct–Apr",
+        "budget": 760000,
+        "reason": "Orchid valleys, high mountain monasteries, and pine ridges",
+        "art": 1,
+        "category": "Nature",
+        "regionCode": "IN-AR",
+        "isPredefined": true,
+        "templateId": "tpl-in-ar",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Itanagar Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Tawang Galden Namgyal Lhatse & Siiro Pine Courtyard Stay",
+            "backup": "Bomdila and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Itanagar & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Itanagar%2C%20Arunachal%20Pradesh%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Tawang Galden Namgyal Lhatse",
+                "latitude": 27.5861,
+                "longitude": 91.8594,
+                "placeId": "spot-ar-tawang-monastery",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=27.5861,91.8594"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Siiro Pine Courtyard Stay",
+                "latitude": 27.5949,
+                "longitude": 93.8384,
+                "placeId": "spot-ar-ziro-homestay",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=27.5949,93.8384"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Bomdila & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Bomdila%2C%20Arunachal%20Pradesh%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Itanagar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Itanagar%2C%20Arunachal%20Pradesh%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Tawang, Arunachal Pradesh",
+                  "2 nights · Oct–Apr",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Tawang, Arunachal Pradesh",
+                  "2 nights · Oct–Apr",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Tawang, Arunachal Pradesh",
+                  "2 nights · Oct–Apr",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Tawang, Arunachal Pradesh",
+                  "2 nights · Oct–Apr",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Itanagar stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Itanagar transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Tawang Galden Namgyal Lhatse and Siiro Pine Courtyard Stay?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-as",
+      "regionCode": "IN-AS",
+      "tagline": "Brahmaputra river islands, heritage tea gardens, and wildlife parks",
+      "trip": {
+        "id": "tpl-trip-assam",
+        "title": "Assam Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 26.951,
+          "lng": 94.165
+        },
+        "destination": "Majuli, Assam",
+        "dates": "2 nights · Nov–Apr",
+        "budget": 760000,
+        "reason": "Brahmaputra river islands, heritage tea gardens, and wildlife parks",
+        "art": 2,
+        "category": "Nature",
+        "regionCode": "IN-AS",
+        "isPredefined": true,
+        "templateId": "tpl-in-as",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Dispur Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Kamalabari Satra & Mask Craft & Brahmaputra Kitchen",
+            "backup": "Guwahati Ghats and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Dispur & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Dispur%2C%20Assam%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Kamalabari Satra & Mask Craft",
+                "latitude": 26.951,
+                "longitude": 94.165,
+                "placeId": "spot-as-majuli-satra",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=26.951,94.165"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Brahmaputra Kitchen",
+                "latitude": 26.1912,
+                "longitude": 91.7518,
+                "placeId": "spot-as-guwahati-thali",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=26.1912,91.7518"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Guwahati Ghats & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Guwahati%20Ghats%2C%20Assam%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Dispur",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Dispur%2C%20Assam%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Majuli, Assam",
+                  "2 nights · Nov–Apr",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Majuli, Assam",
+                  "2 nights · Nov–Apr",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Majuli, Assam",
+                  "2 nights · Nov–Apr",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Majuli, Assam",
+                  "2 nights · Nov–Apr",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Dispur stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Dispur transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Kamalabari Satra & Mask Craft and Brahmaputra Kitchen?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-br",
+      "regionCode": "IN-BR",
+      "tagline": "Centuries-old learning centers, riverfronts, and sacred heritage sites",
+      "trip": {
+        "id": "tpl-trip-bihar",
+        "title": "Bihar Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 24.6961,
+          "lng": 84.9914
+        },
+        "destination": "Bodh Gaya, Bihar",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Centuries-old learning centers, riverfronts, and sacred heritage sites",
+        "art": 3,
+        "category": "Culture",
+        "regionCode": "IN-BR",
+        "isPredefined": true,
+        "templateId": "tpl-in-br",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Patna Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Mahabodhi Temple Complex & Nalanda Mahavihara Ruins",
+            "backup": "Rajgir Hills and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Patna & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Patna%2C%20Bihar%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Mahabodhi Temple Complex",
+                "latitude": 24.6961,
+                "longitude": 84.9914,
+                "placeId": "spot-br-mahabodhi",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=24.6961,84.9914"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Nalanda Mahavihara Ruins",
+                "latitude": 25.1357,
+                "longitude": 85.4437,
+                "placeId": "spot-br-nalanda-ruins",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=25.1357,85.4437"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Rajgir Hills & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Rajgir%20Hills%2C%20Bihar%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Patna",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Patna%2C%20Bihar%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Bodh Gaya, Bihar",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Bodh Gaya, Bihar",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Bodh Gaya, Bihar",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Bodh Gaya, Bihar",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Patna stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Patna transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Mahabodhi Temple Complex and Nalanda Mahavihara Ruins?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-cg",
+      "regionCode": "IN-CG",
+      "tagline": "Broad plateau waterfalls, craft markets, and forested highlands",
+      "trip": {
+        "id": "tpl-trip-chhattisgarh",
+        "title": "Chhattisgarh Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 19.2063,
+          "lng": 81.7001
+        },
+        "destination": "Jagdalpur, Chhattisgarh",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Broad plateau waterfalls, craft markets, and forested highlands",
+        "art": 0,
+        "category": "Heritage",
+        "regionCode": "IN-CG",
+        "isPredefined": true,
+        "templateId": "tpl-in-cg",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Raipur Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Chitrakote Falls Viewpoint & Kondagaon Bell-Metal Craft Market",
+            "backup": "Kanger Valley and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Raipur & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Raipur%2C%20Chhattisgarh%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Chitrakote Falls Viewpoint",
+                "latitude": 19.2063,
+                "longitude": 81.7001,
+                "placeId": "spot-cg-chitrakote",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=19.2063,81.7001"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Kondagaon Bell-Metal Craft Market",
+                "latitude": 19.591,
+                "longitude": 81.662,
+                "placeId": "spot-cg-bastar-haat",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=19.591,81.662"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Kanger Valley & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Kanger%20Valley%2C%20Chhattisgarh%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Raipur",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Raipur%2C%20Chhattisgarh%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Jagdalpur, Chhattisgarh",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Jagdalpur, Chhattisgarh",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Jagdalpur, Chhattisgarh",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Jagdalpur, Chhattisgarh",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Raipur stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Raipur transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Chitrakote Falls Viewpoint and Kondagaon Bell-Metal Craft Market?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-gj",
+      "regionCode": "IN-GJ",
+      "tagline": "Salt plains, stepwells, textile crafts, and coastal sanctuaries",
+      "trip": {
+        "id": "tpl-trip-gujarat",
+        "title": "Gujarat Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 23.8589,
+          "lng": 72.1014
+        },
+        "destination": "Patan, Gujarat",
+        "dates": "2 nights · Nov–Feb",
+        "budget": 760000,
+        "reason": "Salt plains, stepwells, textile crafts, and coastal sanctuaries",
+        "art": 2,
+        "category": "Heritage",
+        "regionCode": "IN-GJ",
+        "isPredefined": true,
+        "templateId": "tpl-in-gj",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Gandhinagar Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Rani ki Vav Stepwell & Law Garden & Heritage Pol Walk",
+            "backup": "Gir Forest and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Gandhinagar & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Gandhinagar%2C%20Gujarat%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Rani ki Vav Stepwell",
+                "latitude": 23.8589,
+                "longitude": 72.1014,
+                "placeId": "spot-gj-rani-ki-vav",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.8589,72.1014"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Law Garden & Heritage Pol Walk",
+                "latitude": 23.0265,
+                "longitude": 72.5612,
+                "placeId": "spot-gj-manek-chowk",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.0265,72.5612"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Gir Forest & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Gir%20Forest%2C%20Gujarat%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Gandhinagar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Gandhinagar%2C%20Gujarat%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Patan, Gujarat",
+                  "2 nights · Nov–Feb",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Patan, Gujarat",
+                  "2 nights · Nov–Feb",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Patan, Gujarat",
+                  "2 nights · Nov–Feb",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Patan, Gujarat",
+                  "2 nights · Nov–Feb",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Gandhinagar stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Gandhinagar transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Rani ki Vav Stepwell and Law Garden & Heritage Pol Walk?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-hr",
+      "regionCode": "IN-HR",
+      "tagline": "Heritage sarovars, craft fairs, and Aravalli retreat trails",
+      "trip": {
+        "id": "tpl-trip-haryana",
+        "title": "Haryana Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 30.7939,
+          "lng": 76.9145
+        },
+        "destination": "Pinjore, Haryana",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Heritage sarovars, craft fairs, and Aravalli retreat trails",
+        "art": 3,
+        "category": "Hills",
+        "regionCode": "IN-HR",
+        "isPredefined": true,
+        "templateId": "tpl-in-hr",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Chandigarh Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Yadavindra Mughal Gardens & Surajkund Craft Reservoir",
+            "backup": "Pinjore Gardens and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Chandigarh & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Chandigarh%2C%20Haryana%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Yadavindra Mughal Gardens",
+                "latitude": 30.7939,
+                "longitude": 76.9145,
+                "placeId": "spot-hr-pinjore",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=30.7939,76.9145"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Surajkund Craft Reservoir",
+                "latitude": 28.4856,
+                "longitude": 77.2833,
+                "placeId": "spot-hr-surajkund",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=28.4856,77.2833"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Pinjore Gardens & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Pinjore%20Gardens%2C%20Haryana%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Chandigarh",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Chandigarh%2C%20Haryana%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Pinjore, Haryana",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Pinjore, Haryana",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Pinjore, Haryana",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Pinjore, Haryana",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Chandigarh stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Chandigarh transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Yadavindra Mughal Gardens and Surajkund Craft Reservoir?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-jh",
+      "regionCode": "IN-JH",
+      "tagline": "Forested plateaus, cascading falls, and serene hill viewpoints",
+      "trip": {
+        "id": "tpl-trip-jharkhand",
+        "title": "Jharkhand Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 23.4494,
+          "lng": 85.6565
+        },
+        "destination": "Ranchi, Jharkhand",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Forested plateaus, cascading falls, and serene hill viewpoints",
+        "art": 1,
+        "category": "Culture",
+        "regionCode": "IN-JH",
+        "isPredefined": true,
+        "templateId": "tpl-in-jh",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Ranchi Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Hundru Waterfall Gorge & Netarhat Pine Ridge Lodge",
+            "backup": "Betla National Park and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Ranchi & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Ranchi%2C%20Jharkhand%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Hundru Waterfall Gorge",
+                "latitude": 23.4494,
+                "longitude": 85.6565,
+                "placeId": "spot-jh-hundru-falls",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.4494,85.6565"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Netarhat Pine Ridge Lodge",
+                "latitude": 23.4673,
+                "longitude": 84.2673,
+                "placeId": "spot-jh-netarhat-lodge",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.4673,84.2673"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Betla National Park & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Betla%20National%20Park%2C%20Jharkhand%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Ranchi",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Ranchi%2C%20Jharkhand%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Ranchi, Jharkhand",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Ranchi, Jharkhand",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Ranchi, Jharkhand",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Ranchi, Jharkhand",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Ranchi stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Ranchi transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Hundru Waterfall Gorge and Netarhat Pine Ridge Lodge?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-mp",
+      "regionCode": "IN-MP",
+      "tagline": "Stone stupas, riverside forts, tiger reserves, and marble gorges",
+      "trip": {
+        "id": "tpl-trip-madhya-pradesh",
+        "title": "Madhya Pradesh Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 25.3519,
+          "lng": 78.6419
+        },
+        "destination": "Orchha, Madhya Pradesh",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Stone stupas, riverside forts, tiger reserves, and marble gorges",
+        "art": 0,
+        "category": "Heritage",
+        "regionCode": "IN-MP",
+        "isPredefined": true,
+        "templateId": "tpl-in-mp",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Bhopal Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Orchha Betwa Cenotaphs & Sarafa Heritage Food Lane",
+            "backup": "Orchha and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Bhopal & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Bhopal%2C%20Madhya%20Pradesh%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Orchha Betwa Cenotaphs",
+                "latitude": 25.3519,
+                "longitude": 78.6419,
+                "placeId": "spot-mp-orchha-chhatris",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=25.3519,78.6419"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Sarafa Heritage Food Lane",
+                "latitude": 22.7155,
+                "longitude": 75.855,
+                "placeId": "spot-mp-indore-sarafa",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=22.7155,75.855"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Orchha & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Orchha%2C%20Madhya%20Pradesh%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Bhopal",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Bhopal%2C%20Madhya%20Pradesh%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Orchha, Madhya Pradesh",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Orchha, Madhya Pradesh",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Orchha, Madhya Pradesh",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Orchha, Madhya Pradesh",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Bhopal stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Bhopal transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Orchha Betwa Cenotaphs and Sarafa Heritage Food Lane?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-mh",
+      "regionCode": "IN-MH",
+      "tagline": "Sahyadri forts, rock-cut caves, Konkan coves, and vibrant cities",
+      "trip": {
+        "id": "tpl-trip-maharashtra",
+        "title": "Maharashtra Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 20.0258,
+          "lng": 75.178
+        },
+        "destination": "Chhatrapati Sambhajinagar, Maharashtra",
+        "dates": "2 nights · Oct–Feb",
+        "budget": 760000,
+        "reason": "Sahyadri forts, rock-cut caves, Konkan coves, and vibrant cities",
+        "art": 1,
+        "category": "Heritage",
+        "regionCode": "IN-MH",
+        "isPredefined": true,
+        "templateId": "tpl-in-mh",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Mumbai Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Ellora Rock-Cut Kailasa Complex & Kala Ghoda Courtyard Roasters",
+            "backup": "Konkan Coast and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Mumbai & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Mumbai%2C%20Maharashtra%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Ellora Rock-Cut Kailasa Complex",
+                "latitude": 20.0258,
+                "longitude": 75.178,
+                "placeId": "spot-mh-ellora-caves",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=20.0258,75.178"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Kala Ghoda Courtyard Roasters",
+                "latitude": 18.9277,
+                "longitude": 72.8323,
+                "placeId": "spot-mh-kala-ghoda-cafe",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=18.9277,72.8323"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Konkan Coast & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Konkan%20Coast%2C%20Maharashtra%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Mumbai",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Mumbai%2C%20Maharashtra%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Chhatrapati Sambhajinagar, Maharashtra",
+                  "2 nights · Oct–Feb",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Chhatrapati Sambhajinagar, Maharashtra",
+                  "2 nights · Oct–Feb",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Chhatrapati Sambhajinagar, Maharashtra",
+                  "2 nights · Oct–Feb",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Chhatrapati Sambhajinagar, Maharashtra",
+                  "2 nights · Oct–Feb",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Mumbai stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Mumbai transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Ellora Rock-Cut Kailasa Complex and Kala Ghoda Courtyard Roasters?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-mn",
+      "regionCode": "IN-MN",
+      "tagline": "Floating lake meadows, traditional markets, and emerald hills",
+      "trip": {
+        "id": "tpl-trip-manipur",
+        "title": "Manipur Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 24.5137,
+          "lng": 93.7945
+        },
+        "destination": "Moirang, Manipur",
+        "dates": "2 nights · Oct–Apr",
+        "budget": 760000,
+        "reason": "Floating lake meadows, traditional markets, and emerald hills",
+        "art": 2,
+        "category": "Nature",
+        "regionCode": "IN-MN",
+        "isPredefined": true,
+        "templateId": "tpl-in-mn",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Imphal Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Loktak Lake Phumdi Viewpoint & Ima Keithel Women's Market",
+            "backup": "Kangla Fort and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Imphal & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Imphal%2C%20Manipur%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Loktak Lake Phumdi Viewpoint",
+                "latitude": 24.5137,
+                "longitude": 93.7945,
+                "placeId": "spot-mn-loktak",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=24.5137,93.7945"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Ima Keithel Women's Market",
+                "latitude": 24.8081,
+                "longitude": 93.9377,
+                "placeId": "spot-mn-ima-keithel",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=24.8081,93.9377"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Kangla Fort & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Kangla%20Fort%2C%20Manipur%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Imphal",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Imphal%2C%20Manipur%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Moirang, Manipur",
+                  "2 nights · Oct–Apr",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Moirang, Manipur",
+                  "2 nights · Oct–Apr",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Moirang, Manipur",
+                  "2 nights · Oct–Apr",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Moirang, Manipur",
+                  "2 nights · Oct–Apr",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Imphal stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Imphal transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Loktak Lake Phumdi Viewpoint and Ima Keithel Women's Market?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-mz",
+      "regionCode": "IN-MZ",
+      "tagline": "Hilltop ridges, bamboo groves, and peaceful valley hamlets",
+      "trip": {
+        "id": "tpl-trip-mizoram",
+        "title": "Mizoram Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 23.6798,
+          "lng": 92.6038
+        },
+        "destination": "Aizawl, Mizoram",
+        "dates": "2 nights · Nov–Mar",
+        "budget": 760000,
+        "reason": "Hilltop ridges, bamboo groves, and peaceful valley hamlets",
+        "art": 0,
+        "category": "Nature",
+        "regionCode": "IN-MZ",
+        "isPredefined": true,
+        "templateId": "tpl-in-mz",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Aizawl Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Reiek Heritage Village & Peak & Bara Bazaar Handloom Stalls",
+            "backup": "Vantawng Falls and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Aizawl & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Aizawl%2C%20Mizoram%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Reiek Heritage Village & Peak",
+                "latitude": 23.6798,
+                "longitude": 92.6038,
+                "placeId": "spot-mz-reiek",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.6798,92.6038"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Bara Bazaar Handloom Stalls",
+                "latitude": 23.7327,
+                "longitude": 92.7176,
+                "placeId": "spot-mz-bara-bazaar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.7327,92.7176"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Vantawng Falls & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Vantawng%20Falls%2C%20Mizoram%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Aizawl",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Aizawl%2C%20Mizoram%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Aizawl, Mizoram",
+                  "2 nights · Nov–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Aizawl, Mizoram",
+                  "2 nights · Nov–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Aizawl, Mizoram",
+                  "2 nights · Nov–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Aizawl, Mizoram",
+                  "2 nights · Nov–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Aizawl stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Aizawl transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Reiek Heritage Village & Peak and Bara Bazaar Handloom Stalls?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-nl",
+      "regionCode": "IN-NL",
+      "tagline": "Terraced village hills, heritage festivals, and alpine trails",
+      "trip": {
+        "id": "tpl-trip-nagaland",
+        "title": "Nagaland Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 25.6543,
+          "lng": 94.0226
+        },
+        "destination": "Kohima, Nagaland",
+        "dates": "2 nights · Oct–May",
+        "budget": 760000,
+        "reason": "Terraced village hills, heritage festivals, and alpine trails",
+        "art": 1,
+        "category": "Nature",
+        "regionCode": "IN-NL",
+        "isPredefined": true,
+        "templateId": "tpl-in-nl",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Kohima Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Khonoma Green Village & Naga Heritage Kitchen",
+            "backup": "Khonoma Village and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Kohima & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Kohima%2C%20Nagaland%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Khonoma Green Village",
+                "latitude": 25.6543,
+                "longitude": 94.0226,
+                "placeId": "spot-nl-khonoma",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=25.6543,94.0226"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Naga Heritage Kitchen",
+                "latitude": 25.6751,
+                "longitude": 94.1086,
+                "placeId": "spot-nl-kohima-kitchen",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=25.6751,94.1086"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Khonoma Village & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Khonoma%20Village%2C%20Nagaland%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Kohima",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Kohima%2C%20Nagaland%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Kohima, Nagaland",
+                  "2 nights · Oct–May",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Kohima, Nagaland",
+                  "2 nights · Oct–May",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Kohima, Nagaland",
+                  "2 nights · Oct–May",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Kohima, Nagaland",
+                  "2 nights · Oct–May",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Kohima stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Kohima transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Khonoma Green Village and Naga Heritage Kitchen?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-od",
+      "regionCode": "IN-OD",
+      "tagline": "Sun-carved temples, coastal lagoons, and handloom villages",
+      "trip": {
+        "id": "tpl-trip-odisha",
+        "title": "Odisha Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 19.8876,
+          "lng": 86.0945
+        },
+        "destination": "Konark, Odisha",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Sun-carved temples, coastal lagoons, and handloom villages",
+        "art": 2,
+        "category": "Culture",
+        "regionCode": "IN-OD",
+        "isPredefined": true,
+        "templateId": "tpl-in-od",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Bhubaneswar Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Konark Sun Temple & Raghurajpur Pattachitra Village",
+            "backup": "Puri Coast and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Bhubaneswar & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Bhubaneswar%2C%20Odisha%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Konark Sun Temple",
+                "latitude": 19.8876,
+                "longitude": 86.0945,
+                "placeId": "spot-od-konark",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=19.8876,86.0945"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Raghurajpur Pattachitra Village",
+                "latitude": 19.8856,
+                "longitude": 85.8295,
+                "placeId": "spot-od-raghurajpur",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=19.8856,85.8295"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Puri Coast & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Puri%20Coast%2C%20Odisha%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Bhubaneswar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Bhubaneswar%2C%20Odisha%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Konark, Odisha",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Konark, Odisha",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Konark, Odisha",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Konark, Odisha",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Bhubaneswar stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Bhubaneswar transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Konark Sun Temple and Raghurajpur Pattachitra Village?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-pb",
+      "regionCode": "IN-PB",
+      "tagline": "Sacred sarovars, heritage bazaars, and warm community kitchens",
+      "trip": {
+        "id": "tpl-trip-punjab",
+        "title": "Punjab Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 31.62,
+          "lng": 74.8765
+        },
+        "destination": "Amritsar, Punjab",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Sacred sarovars, heritage bazaars, and warm community kitchens",
+        "art": 3,
+        "category": "Hills",
+        "regionCode": "IN-PB",
+        "isPredefined": true,
+        "templateId": "tpl-in-pb",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Chandigarh Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Sri Harmandir Sahib & Old Amritsar Kulcha & Phulkari Lane",
+            "backup": "Anandpur Sahib and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Chandigarh & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Chandigarh%2C%20Punjab%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Sri Harmandir Sahib",
+                "latitude": 31.62,
+                "longitude": 74.8765,
+                "placeId": "spot-pb-golden-temple",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=31.62,74.8765"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Old Amritsar Kulcha & Phulkari Lane",
+                "latitude": 31.6309,
+                "longitude": 74.8723,
+                "placeId": "spot-pb-hall-bazaar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=31.6309,74.8723"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Anandpur Sahib & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Anandpur%20Sahib%2C%20Punjab%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Chandigarh",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Chandigarh%2C%20Punjab%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Amritsar, Punjab",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Amritsar, Punjab",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Amritsar, Punjab",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Amritsar, Punjab",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Chandigarh stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Chandigarh transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Sri Harmandir Sahib and Old Amritsar Kulcha & Phulkari Lane?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-sk",
+      "regionCode": "IN-SK",
+      "tagline": "Alpine passes, prayer-flag ridges, and serene monasteries",
+      "trip": {
+        "id": "tpl-trip-sikkim",
+        "title": "Sikkim Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 27.2886,
+          "lng": 88.5615
+        },
+        "destination": "Gangtok, Sikkim",
+        "dates": "2 nights · Mar–Jun, Oct–Dec",
+        "budget": 760000,
+        "reason": "Alpine passes, prayer-flag ridges, and serene monasteries",
+        "art": 1,
+        "category": "Nature",
+        "regionCode": "IN-SK",
+        "isPredefined": true,
+        "templateId": "tpl-in-sk",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Gangtok Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Rumtek Dharma Chakra Centre & MG Marg Pedestrian Promenade",
+            "backup": "Tsomgo Lake and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Gangtok & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Gangtok%2C%20Sikkim%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Rumtek Dharma Chakra Centre",
+                "latitude": 27.2886,
+                "longitude": 88.5615,
+                "placeId": "spot-sk-rumtek",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=27.2886,88.5615"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "MG Marg Pedestrian Promenade",
+                "latitude": 27.3314,
+                "longitude": 88.6138,
+                "placeId": "spot-sk-mg-marg",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=27.3314,88.6138"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Tsomgo Lake & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Tsomgo%20Lake%2C%20Sikkim%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Gangtok",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Gangtok%2C%20Sikkim%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Gangtok, Sikkim",
+                  "2 nights · Mar–Jun, Oct–Dec",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Gangtok, Sikkim",
+                  "2 nights · Mar–Jun, Oct–Dec",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Gangtok, Sikkim",
+                  "2 nights · Mar–Jun, Oct–Dec",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Gangtok, Sikkim",
+                  "2 nights · Mar–Jun, Oct–Dec",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Gangtok stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Gangtok transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Rumtek Dharma Chakra Centre and MG Marg Pedestrian Promenade?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-tn",
+      "regionCode": "IN-TN",
+      "tagline": "Gopuram temple towns, misty Nilgiri hills, and filter-coffee lanes",
+      "trip": {
+        "id": "tpl-trip-tamil-nadu",
+        "title": "Tamil Nadu Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 12.6165,
+          "lng": 80.1993
+        },
+        "destination": "Mahabalipuram, Tamil Nadu",
+        "dates": "2 nights · Nov–Mar",
+        "budget": 760000,
+        "reason": "Gopuram temple towns, misty Nilgiri hills, and filter-coffee lanes",
+        "art": 2,
+        "category": "Heritage",
+        "regionCode": "IN-TN",
+        "isPredefined": true,
+        "templateId": "tpl-in-tn",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Chennai Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Shore Temple & Pancha Rathas & Mylapore Brass Dabara Coffee Spot",
+            "backup": "Madurai and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Chennai & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Chennai%2C%20Tamil%20Nadu%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Shore Temple & Pancha Rathas",
+                "latitude": 12.6165,
+                "longitude": 80.1993,
+                "placeId": "spot-tn-mahabalipuram",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=12.6165,80.1993"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Mylapore Brass Dabara Coffee Spot",
+                "latitude": 13.0339,
+                "longitude": 80.2698,
+                "placeId": "spot-tn-mylapore-coffee",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=13.0339,80.2698"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Madurai & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Madurai%2C%20Tamil%20Nadu%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Chennai",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Chennai%2C%20Tamil%20Nadu%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Mahabalipuram, Tamil Nadu",
+                  "2 nights · Nov–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Mahabalipuram, Tamil Nadu",
+                  "2 nights · Nov–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Mahabalipuram, Tamil Nadu",
+                  "2 nights · Nov–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Mahabalipuram, Tamil Nadu",
+                  "2 nights · Nov–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Chennai stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Chennai transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Shore Temple & Pancha Rathas and Mylapore Brass Dabara Coffee Spot?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-tg",
+      "regionCode": "IN-TG",
+      "tagline": "Granite citadels, lakefronts, pearl markets, and spice-rich cuisine",
+      "trip": {
+        "id": "tpl-trip-telangana",
+        "title": "Telangana Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 17.3833,
+          "lng": 78.4011
+        },
+        "destination": "Hyderabad, Telangana",
+        "dates": "2 nights · Oct–Feb",
+        "budget": 760000,
+        "reason": "Granite citadels, lakefronts, pearl markets, and spice-rich cuisine",
+        "art": 3,
+        "category": "Heritage",
+        "regionCode": "IN-TG",
+        "isPredefined": true,
+        "templateId": "tpl-in-tg",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Hyderabad Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Golconda Citadel & Acoustic Dome & Laad Bazaar & Irani Chai Lane",
+            "backup": "Ramappa Temple and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Hyderabad & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Hyderabad%2C%20Telangana%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Golconda Citadel & Acoustic Dome",
+                "latitude": 17.3833,
+                "longitude": 78.4011,
+                "placeId": "spot-tg-golconda",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=17.3833,78.4011"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Laad Bazaar & Irani Chai Lane",
+                "latitude": 17.3612,
+                "longitude": 78.473,
+                "placeId": "spot-tg-laad-bazaar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=17.3612,78.473"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Ramappa Temple & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Ramappa%20Temple%2C%20Telangana%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Hyderabad",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Hyderabad%2C%20Telangana%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Hyderabad, Telangana",
+                  "2 nights · Oct–Feb",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Hyderabad, Telangana",
+                  "2 nights · Oct–Feb",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Hyderabad, Telangana",
+                  "2 nights · Oct–Feb",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Hyderabad, Telangana",
+                  "2 nights · Oct–Feb",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Hyderabad stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Hyderabad transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Golconda Citadel & Acoustic Dome and Laad Bazaar & Irani Chai Lane?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-tr",
+      "regionCode": "IN-TR",
+      "tagline": "Lakefront palaces, rock carvings, and bamboo craft traditions",
+      "trip": {
+        "id": "tpl-trip-tripura",
+        "title": "Tripura Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 23.4959,
+          "lng": 91.3099
+        },
+        "destination": "Melaghar, Tripura",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Lakefront palaces, rock carvings, and bamboo craft traditions",
+        "art": 0,
+        "category": "Nature",
+        "regionCode": "IN-TR",
+        "isPredefined": true,
+        "templateId": "tpl-in-tr",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Agartala Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Neermahal Lake Palace & Unakoti Bas-Relief Hills",
+            "backup": "Unakoti and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Agartala & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Agartala%2C%20Tripura%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Neermahal Lake Palace",
+                "latitude": 23.4959,
+                "longitude": 91.3099,
+                "placeId": "spot-tr-neermahal",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=23.4959,91.3099"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Unakoti Bas-Relief Hills",
+                "latitude": 24.3168,
+                "longitude": 92.0677,
+                "placeId": "spot-tr-unakoti",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=24.3168,92.0677"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Unakoti & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Unakoti%2C%20Tripura%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Agartala",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Agartala%2C%20Tripura%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Melaghar, Tripura",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Melaghar, Tripura",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Melaghar, Tripura",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Melaghar, Tripura",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Agartala stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Agartala transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Neermahal Lake Palace and Unakoti Bas-Relief Hills?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-ch",
+      "regionCode": "IN-CH",
+      "tagline": "Modernist boulevards, rose gardens, and tranquil lake promenades",
+      "trip": {
+        "id": "tpl-trip-chandigarh",
+        "title": "Chandigarh Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 30.7525,
+          "lng": 76.8101
+        },
+        "destination": "Chandigarh, Chandigarh",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Modernist boulevards, rose gardens, and tranquil lake promenades",
+        "art": 1,
+        "category": "Hills",
+        "regionCode": "IN-CH",
+        "isPredefined": true,
+        "templateId": "tpl-in-ch",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Chandigarh Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Nek Chand Rock Garden & Sukhna Lake Promenade",
+            "backup": "Capitol Complex and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Chandigarh & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Chandigarh%2C%20Chandigarh%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Nek Chand Rock Garden",
+                "latitude": 30.7525,
+                "longitude": 76.8101,
+                "placeId": "spot-ch-rock-garden",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=30.7525,76.8101"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Sukhna Lake Promenade",
+                "latitude": 30.7421,
+                "longitude": 76.8188,
+                "placeId": "spot-ch-sukhna-lake",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=30.7421,76.8188"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Capitol Complex & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Capitol%20Complex%2C%20Chandigarh%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Chandigarh",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Chandigarh%2C%20Chandigarh%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Chandigarh, Chandigarh",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Chandigarh, Chandigarh",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Chandigarh, Chandigarh",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Chandigarh, Chandigarh",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Chandigarh stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Chandigarh transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Nek Chand Rock Garden and Sukhna Lake Promenade?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-dh",
+      "regionCode": "IN-DH",
+      "tagline": "Quiet sea forts, lighthouse promenades, and riverine gardens",
+      "trip": {
+        "id": "tpl-trip-dadra-and-nagar-haveli-and-daman-and-diu",
+        "title": "Dadra and Nagar Haveli and Daman and Diu Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 20.7145,
+          "lng": 70.9906
+        },
+        "destination": "Diu, Dadra and Nagar Haveli and Daman and Diu",
+        "dates": "2 nights · Nov–Mar",
+        "budget": 760000,
+        "reason": "Quiet sea forts, lighthouse promenades, and riverine gardens",
+        "art": 2,
+        "category": "Heritage",
+        "regionCode": "IN-DH",
+        "isPredefined": true,
+        "templateId": "tpl-in-dh",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Daman Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Diu Sea Fort & Ramparts & Moti Daman Lighthouse Promenade",
+            "backup": "Moti Daman and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Daman & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Daman%2C%20Dadra%20and%20Nagar%20Haveli%20and%20Daman%20and%20Diu%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Diu Sea Fort & Ramparts",
+                "latitude": 20.7145,
+                "longitude": 70.9906,
+                "placeId": "spot-dh-diu-fort",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=20.7145,70.9906"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Moti Daman Lighthouse Promenade",
+                "latitude": 20.4084,
+                "longitude": 72.8318,
+                "placeId": "spot-dh-moti-daman",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=20.4084,72.8318"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Moti Daman & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Moti%20Daman%2C%20Dadra%20and%20Nagar%20Haveli%20and%20Daman%20and%20Diu%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Daman",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Daman%2C%20Dadra%20and%20Nagar%20Haveli%20and%20Daman%20and%20Diu%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Diu, Dadra and Nagar Haveli and Daman and Diu",
+                  "2 nights · Nov–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Diu, Dadra and Nagar Haveli and Daman and Diu",
+                  "2 nights · Nov–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Diu, Dadra and Nagar Haveli and Daman and Diu",
+                  "2 nights · Nov–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Diu, Dadra and Nagar Haveli and Daman and Diu",
+                  "2 nights · Nov–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Daman stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Daman transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Diu Sea Fort & Ramparts and Moti Daman Lighthouse Promenade?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-jk",
+      "regionCode": "IN-JK",
+      "tagline": "Houseboat lakes, chinar gardens, and sweeping alpine meadows",
+      "trip": {
+        "id": "tpl-trip-jammu-and-kashmir",
+        "title": "Jammu and Kashmir Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 34.109,
+          "lng": 74.864
+        },
+        "destination": "Srinagar, Jammu and Kashmir",
+        "dates": "2 nights · Apr–Oct",
+        "budget": 760000,
+        "reason": "Houseboat lakes, chinar gardens, and sweeping alpine meadows",
+        "art": 0,
+        "category": "Hills",
+        "regionCode": "IN-JK",
+        "isPredefined": true,
+        "templateId": "tpl-in-jk",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Srinagar Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Dal Lake Cedar Houseboats & Floating Market & Nishat Bagh Chinar Terraces",
+            "backup": "Pahalgam and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Srinagar & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Srinagar%2C%20Jammu%20and%20Kashmir%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Dal Lake Cedar Houseboats & Floating Market",
+                "latitude": 34.109,
+                "longitude": 74.864,
+                "placeId": "spot-jk-dal-lake",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=34.109,74.864"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Nishat Bagh Chinar Terraces",
+                "latitude": 34.1252,
+                "longitude": 74.8806,
+                "placeId": "spot-jk-nishat-bagh",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=34.1252,74.8806"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Pahalgam & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Pahalgam%2C%20Jammu%20and%20Kashmir%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Srinagar",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Srinagar%2C%20Jammu%20and%20Kashmir%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Srinagar, Jammu and Kashmir",
+                  "2 nights · Apr–Oct",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Srinagar, Jammu and Kashmir",
+                  "2 nights · Apr–Oct",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Srinagar, Jammu and Kashmir",
+                  "2 nights · Apr–Oct",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Srinagar, Jammu and Kashmir",
+                  "2 nights · Apr–Oct",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Srinagar stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Srinagar transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Dal Lake Cedar Houseboats & Floating Market and Nishat Bagh Chinar Terraces?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-ld",
+      "regionCode": "IN-LD",
+      "tagline": "Coral atolls, calm turquoise reefs, and palm-fringed shores",
+      "trip": {
+        "id": "tpl-trip-lakshadweep",
+        "title": "Lakshadweep Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 10.855,
+          "lng": 72.1945
+        },
+        "destination": "Agatti, Lakshadweep",
+        "dates": "2 nights · Oct–Apr",
+        "budget": 760000,
+        "reason": "Coral atolls, calm turquoise reefs, and palm-fringed shores",
+        "art": 2,
+        "category": "Island",
+        "regionCode": "IN-LD",
+        "isPredefined": true,
+        "templateId": "tpl-in-ld",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Kavaratti Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Agatti Coral Lagoon & Kavaratti Coconut Grove Cottages",
+            "backup": "Minicoy Lighthouse and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Kavaratti & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Kavaratti%2C%20Lakshadweep%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Agatti Coral Lagoon",
+                "latitude": 10.855,
+                "longitude": 72.1945,
+                "placeId": "spot-ld-agatti-lagoon",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=10.855,72.1945"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Kavaratti Coconut Grove Cottages",
+                "latitude": 10.5669,
+                "longitude": 72.642,
+                "placeId": "spot-ld-kavaratti-stay",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=10.5669,72.642"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Minicoy Lighthouse & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Minicoy%20Lighthouse%2C%20Lakshadweep%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Kavaratti",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Kavaratti%2C%20Lakshadweep%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Agatti, Lakshadweep",
+                  "2 nights · Oct–Apr",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Agatti, Lakshadweep",
+                  "2 nights · Oct–Apr",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Agatti, Lakshadweep",
+                  "2 nights · Oct–Apr",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Agatti, Lakshadweep",
+                  "2 nights · Oct–Apr",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Kavaratti stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Kavaratti transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Agatti Coral Lagoon and Kavaratti Coconut Grove Cottages?",
+            "item": "Outing",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          }
+        ],
+        "versions": [],
+        "checkIns": [],
+        "revision": 1
+      }
+    },
+    {
+      "templateId": "tpl-in-py",
+      "regionCode": "IN-PY",
+      "tagline": "Mustard-walled French lanes, seaside promenades, and craft cafes",
+      "trip": {
+        "id": "tpl-trip-puducherry",
+        "title": "Puducherry Explorer",
+        "origin": "",
+        "destinationCoords": {
+          "lat": 11.9325,
+          "lng": 79.8342
+        },
+        "destination": "Puducherry, Puducherry",
+        "dates": "2 nights · Oct–Mar",
+        "budget": 760000,
+        "reason": "Mustard-walled French lanes, seaside promenades, and craft cafes",
+        "art": 3,
+        "category": "Heritage",
+        "regionCode": "IN-PY",
+        "isPredefined": true,
+        "templateId": "tpl-in-py",
+        "members": [
+          {
+            "name": "You",
+            "going": true,
+            "consent": true
+          }
+        ],
+        "options": [
+          {
+            "name": "Puducherry Heritage Option",
+            "stay": "",
+            "rooms": 1,
+            "nights": 2,
+            "bus": "",
+            "departure": "17:30",
+            "outing": "Rue Suffren Bougainvillea Cafe & Goubert Avenue Rock Promenade",
+            "backup": "Auroville and regional lunch spot",
+            "itinerary": [
+              {
+                "day": 1,
+                "time": "10:30",
+                "title": "Arrive in Puducherry & check in",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Arrive%20in%20Puducherry%2C%20Puducherry%2C%20India"
+              },
+              {
+                "day": 1,
+                "time": "16:00",
+                "title": "Rue Suffren Bougainvillea Cafe",
+                "latitude": 11.9325,
+                "longitude": 79.8342,
+                "placeId": "spot-py-white-town-cafe",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=11.9325,79.8342"
+              },
+              {
+                "day": 2,
+                "time": "09:30",
+                "title": "Goubert Avenue Rock Promenade",
+                "latitude": 11.9338,
+                "longitude": 79.8369,
+                "placeId": "spot-py-promenade",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=11.9338,79.8369"
+              },
+              {
+                "day": 3,
+                "time": "11:00",
+                "title": "Auroville & local lunch",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Auroville%2C%20Puducherry%2C%20India"
+              },
+              {
+                "day": 3,
+                "time": "17:30",
+                "title": "Depart Puducherry",
+                "mapUrl": "https://www.google.com/maps/search/?api=1&query=Depart%20Puducherry%2C%20Puducherry%2C%20India"
+              }
+            ],
+            "prices": [
+              {
+                "label": "Rooms (estimate)",
+                "amount": 200000,
+                "unit": "Per room/night",
+                "date": "",
+                "link": "",
+                "item": "Stay",
+                "party": 0,
+                "scope": [
+                  "Puducherry, Puducherry",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "1",
+                  "2"
+                ]
+              },
+              {
+                "label": "Return travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Return",
+                "party": 0,
+                "scope": [
+                  "Puducherry, Puducherry",
+                  "2 nights · Oct–Mar",
+                  "",
+                  "",
+                  "17:30"
+                ]
+              },
+              {
+                "label": "Outbound travel (estimate)",
+                "amount": 120000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Puducherry, Puducherry",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              },
+              {
+                "label": "Food and local transport (estimate)",
+                "amount": 180000,
+                "unit": "Per person",
+                "date": "",
+                "link": "",
+                "item": "Other",
+                "party": 0,
+                "scope": [
+                  "Puducherry, Puducherry",
+                  "2 nights · Oct–Mar",
+                  ""
+                ]
+              }
+            ],
+            "end": "15:45",
+            "transfer": 45,
+            "buffer": 30
+          }
+        ],
+        "selected": 0,
+        "tasks": [
+          {
+            "id": "tpl-stay",
+            "question": "Does the Puducherry stay include breakfast and early luggage storage?",
+            "item": "Stay",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-occ",
+            "question": "Will these rooms fit everyone at the quoted rate?",
+            "item": "Occupancy",
+            "owner": "Group Lead",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-pickup",
+            "question": "How far is the stay from the main Puducherry transit hub?",
+            "item": "Pickup",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-return",
+            "question": "What is the confirmed return departure timing and fare?",
+            "item": "Return",
+            "owner": "",
+            "due": "",
+            "required": true,
+            "visible": true,
+            "answers": []
+          },
+          {
+            "id": "tpl-outing",
+            "question": "Are local entry timings confirmed for Rue Suffren Bougainvillea Cafe and Goubert Avenue Rock Promenade?",
             "item": "Outing",
             "owner": "",
             "due": "",

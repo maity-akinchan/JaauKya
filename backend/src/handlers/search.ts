@@ -96,6 +96,14 @@ export function createSearchHandler(
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
 
+      if (method === "POST" && path === "/v1/location/nearby") {
+        const point = parseJsonBody(event, z.object({
+          lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180),
+        }).strict());
+        await enforceUserQuota(repo, auth.sub, "search");
+        return jsonResponse(200, { places: await locationPlaces.nearby?.(point) ?? [] });
+      }
+
       // GET /v1/location/search?q=... — AWS Location Service place lookup with coordinates
       if (method === "GET" && path === "/v1/location/search") {
         const q = (event.queryStringParameters?.q ?? "").trim();

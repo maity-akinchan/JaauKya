@@ -48,7 +48,7 @@ internal data class TripWaypoint(
     val mapUrl: String,
 )
 
-private fun haversineMeters(a: GeoCoords, b: GeoCoords): Double {
+internal fun haversineMeters(a: GeoCoords, b: GeoCoords): Double {
     val r = 6_371_000.0
     val dLat = Math.toRadians(b.lat - a.lat)
     val dLng = Math.toRadians(b.lng - a.lng)
@@ -62,7 +62,7 @@ private fun formatEta(km: Double): String {
     return if (mins < 60) "~$mins min" else "~${mins / 60}h ${mins % 60}m"
 }
 
-private fun googleMapsUrl(coords: GeoCoords, label: String? = null): String {
+internal fun googleMapsUrl(coords: GeoCoords, label: String? = null): String {
     val pt = "${coords.lat},${coords.lng}"
     return if (!label.isNullOrBlank()) {
         "https://maps.google.com/?q=${Uri.encode("${label.trim()}@$pt")}"
@@ -87,29 +87,8 @@ internal fun TripMapCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val waypoints = remember(trip) {
-        buildList {
-            trip.originCoords?.let {
-                add(TripWaypoint("origin", trip.origin.ifBlank { "Start" }, "origin", it, googleMapsUrl(it, trip.origin)))
-            }
-            trip.destinationCoords?.let {
-                add(TripWaypoint("dest", trip.destination.ifBlank { trip.title }, "destination", it, googleMapsUrl(it, trip.destination)))
-            }
-            trip.plan.places.forEach { p ->
-                if (p.latitude != null && p.longitude != null) {
-                    val c = GeoCoords(p.latitude, p.longitude)
-                    add(TripWaypoint(p.id, p.name, "stay", c, p.mapUrl.ifBlank { googleMapsUrl(c, p.name) }))
-                }
-            }
-            trip.plan.itinerary.forEach { s ->
-                if (s.latitude != null && s.longitude != null) {
-                    val c = GeoCoords(s.latitude, s.longitude)
-                    add(TripWaypoint("stop-${s.day}-${s.time}-${s.title}", s.title, "stop", c, s.mapUrl ?: googleMapsUrl(c, s.title)))
-                }
-            }
-        }
-    }
-
+    val waypoints = remember(trip) { tripWaypoints(trip) }
+    var showHere by remember(trip.id) { mutableStateOf(false) }
     var selectedWpId by remember(trip.id) { mutableStateOf("") }
     var showSearch by remember(trip.id) { mutableStateOf(false) }
     var query by remember(trip.id) { mutableStateOf("") }
@@ -118,10 +97,10 @@ internal fun TripMapCard(
     var statusMsg by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var autoCheckIn by remember(trip.id) { mutableStateOf(false) }
-    var currentCoords by remember { mutableStateOf<GeoCoords?>(null) }
-    var etaLine by remember { mutableStateOf("") }
+    var currentCoords by remember(trip.id) { mutableStateOf<GeoCoords?>(null) }
+    var etaLine by remember(trip.id) { mutableStateOf("") }
 
-    val activeWp = waypoints.find { it.id == selectedWpId } ?: waypoints.firstOrNull()
+    val activeWp = waypoints.find { it.id == selectedWpId } ?: waypoints.find { it.kind == "destination" } ?: waypoints.firstOrNull()
 
     fun fetchCurrentLocationAndUpdateEta() {
         val manager = context.getSystemService(LocationManager::class.java) ?: return
@@ -146,11 +125,12 @@ internal fun TripMapCard(
                 ContextCompat.getMainExecutor(context),
             ) { loc: Location? ->
                 if (loc == null) {
-                    statusMsg = "No recent GPS fix yet. Try again outside or type a note."
+                    statusMsg = "No recent GPS fix yet. Try again outside."
                     return@getCurrentLocation
                 }
                 val here = GeoCoords(loc.latitude, loc.longitude)
                 currentCoords = here
+                showHere = true
                 val nearest = waypoints.minByOrNull { haversineMeters(here, it.coords) }
                 if (nearest != null) {
                     val straightMeters = haversineMeters(here, nearest.coords)
@@ -161,14 +141,14 @@ internal fun TripMapCard(
                         aws.estimateRoute(here, nearest.coords).onSuccess { est ->
                             etaLine = "Next: ${nearest.label} · ${est.distanceKm} km · ${est.etaLabel}"
                         }
-                        if (autoCheckIn && straightMeters <= 250.0) {
+                        if (autoCheckIn && loc.hasAccuracy() && loc.accuracy in 1f..100f && straightMeters + loc.accuracy <= 250.0) {
                             aws.postRichQuickUpdate(
                                 tripId = trip.id,
                                 message = "Reached ${nearest.label}",
                                 kind = "arrived",
                                 coords = here,
                                 accuracyMeters = if (loc.hasAccuracy()) loc.accuracy.toDouble() else null,
-                                checkpointName = nearest.label,
+                                checkpointName = nearest.label.take(120),
                                 autoDetected = true,
                             ).onSuccess { statusMsg = "Auto check-in sent: Reached ${nearest.label}" }
                         }
@@ -186,27 +166,7 @@ internal fun TripMapCard(
         if (res[ACCESS_FINE_LOCATION] == true || res[ACCESS_COARSE_LOCATION] == true) {
             fetchCurrentLocationAndUpdateEta()
         } else {
-            statusMsg = "Location permission declined. Manual check-ins still work."
-        }
-    }
-
-    fun sendQuickCheckIn(kind: String, message: String, checkpoint: String? = null) {
-        if (sending) return
-        sending = true
-        statusMsg = ""
-        scope.launch {
-            aws.postRichQuickUpdate(
-                tripId = trip.id,
-                message = message,
-                kind = kind,
-                coords = currentCoords,
-                checkpointName = checkpoint,
-            ).onSuccess {
-                statusMsg = "Sent to your dear ones."
-            }.onFailure {
-                statusMsg = it.message ?: "Couldn’t send update right now."
-            }
-            sending = false
+            statusMsg = "Location permission declined. Enable location to check in."
         }
     }
 
@@ -278,9 +238,7 @@ internal fun TripMapCard(
                                     notes = place.address.take(200),
                                 )
                                 val nextPlan = trip.plan.copy(places = trip.plan.places + attachment)
-                                val nextTrip = trip.withPlan(nextPlan).copy(
-                                    destinationCoords = trip.destinationCoords ?: GeoCoords(place.latitude, place.longitude),
-                                )
+                                val nextTrip = trip.withPlan(nextPlan)
                                 onUpdateTrip(nextTrip)
                                 showSearch = false
                                 query = ""
@@ -303,14 +261,17 @@ internal fun TripMapCard(
             }
         }
 
+        val focus = if (showHere) currentCoords else activeWp?.coords
+        focus?.let { TripMapView(it, Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(18.dp))) }
+        if (currentCoords != null) TextButton({ showHere = true }) { Text("My last reading") }
         if (waypoints.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 waypoints.forEach { wp ->
-                    DarkFilterPill(wp.label, activeWp?.id == wp.id, { selectedWpId = wp.id })
+                    DarkFilterPill(wp.label, !showHere && activeWp?.id == wp.id, { selectedWpId = wp.id; showHere = false })
                 }
             }
-            activeWp?.let { wp ->
+            if (!showHere) activeWp?.let { wp ->
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -355,22 +316,144 @@ internal fun TripMapCard(
                     else permLauncher.launch(arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION))
                 },
             )
-            DarkFilterPill("Auto reach", autoCheckIn, { autoCheckIn = !autoCheckIn })
-            DarkFilterPill("Departed", false, {
-                sendQuickCheckIn("departed", "Departed from ${trip.origin.ifBlank { "start" }}")
-            })
-            DarkFilterPill("Reached ${activeWp?.label ?: "stop"}", false, {
-                val placeLabel = activeWp?.label ?: trip.destination.ifBlank { "stop" }
-                sendQuickCheckIn("arrived", "Reached $placeLabel", placeLabel)
-            })
-            DarkFilterPill("At stay", false, {
-                sendQuickCheckIn("hotel_checkin", "Checked in at ${trip.plan.stay.ifBlank { "stay" }}", trip.plan.stay.ifBlank { null })
-            })
+            DarkFilterPill("Share location on arrival", autoCheckIn, { autoCheckIn = !autoCheckIn })
+        }
+        NearbyPins(trip, aws = aws) { pin ->
+            if (!sending) {
+                sending = true
+                scope.launch {
+                    aws.postRichQuickUpdate(trip.id, "Near ${pin.label}", "arrived",
+                        checkpointName = pin.label.take(80)).onSuccess { statusMsg = "Check-in shared" }
+                        .onFailure { statusMsg = "Couldn’t share this check-in." }
+                    sending = false
+                }
+            }
         }
 
         if (statusMsg.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(statusMsg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.CoralDeep)
+        }
+    }
+}
+
+internal fun tripWaypoints(trip: Trip): List<TripWaypoint> = buildList {
+            trip.originCoords?.let {
+                add(TripWaypoint("origin", trip.origin.ifBlank { "Start" }, "origin", it, googleMapsUrl(it, trip.origin)))
+            }
+            trip.destinationCoords?.let {
+                add(TripWaypoint("dest", trip.destination.ifBlank { trip.title }, "destination", it, googleMapsUrl(it, trip.destination)))
+            }
+            trip.plan.places.forEach { p ->
+                if (p.latitude != null && p.longitude != null) {
+                    val c = GeoCoords(p.latitude, p.longitude)
+                    add(TripWaypoint(p.id, p.name, "stay", c, p.mapUrl.ifBlank { googleMapsUrl(c, p.name) }))
+                }
+            }
+            trip.plan.itinerary.forEach { s ->
+                if (s.latitude != null && s.longitude != null) {
+                    val c = GeoCoords(s.latitude, s.longitude)
+                    add(TripWaypoint("stop-${s.day}-${s.time}-${s.title}", s.title, "stop", c, s.mapUrl ?: googleMapsUrl(c, s.title)))
+                }
+            }
+        }
+
+@Composable
+internal fun TripMapView(point: GeoCoords, modifier: Modifier) {
+    val lat = point.lat.coerceIn(-85.0, 85.0)
+    val lng = point.lng
+    val url = "https://www.openstreetmap.org/export/embed.html?bbox=${lng-0.012},${lat-0.012},${lng+0.012},${lat+0.012}&layer=mapnik&marker=$lat,$lng"
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            android.webkit.WebView(context).apply {
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.javaScriptEnabled = true
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest) = true
+                }
+            }
+        },
+        onRelease = { it.destroy() },
+        update = { if (it.tag != url) { it.tag = url; it.loadUrl(url) } },
+    )
+}
+
+@Composable
+internal fun NearbyPins(trip: Trip, title: String = "Share nearby landmark", aws: AwsGatewayClient? = null, onPick: (TripWaypoint) -> Unit) {
+    val context = LocalContext.current
+    val client = aws ?: remember(context) { AwsGatewayClient(context) }
+    var reading by remember(trip.id) { mutableStateOf<Location?>(null) }
+    var expiresAt by remember(trip.id) { mutableLongStateOf(0L) }
+    var locating by remember(trip.id) { mutableStateOf(false) }
+    var notice by remember(trip.id) { mutableStateOf("") }
+    var choices by remember(trip.id) { mutableStateOf(emptyList<TripWaypoint>()) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        locating = it[ACCESS_FINE_LOCATION] == true
+        if (!locating) notice = "Allow precise location to find nearby places."
+    }
+    if (locating) {
+        DisposableEffect(trip.id) {
+            val signal = CancellationSignal()
+            val manager = context.getSystemService(LocationManager::class.java)
+            runCatching {
+                requireNotNull(manager)
+                val provider = if (Build.VERSION.SDK_INT >= 31 && manager.isProviderEnabled(LocationManager.FUSED_PROVIDER))
+                    LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER
+                LocationManagerCompat.getCurrentLocation(manager, provider, signal, ContextCompat.getMainExecutor(context)) { loc ->
+                    if (signal.isCanceled) return@getCurrentLocation
+                    locating = false
+                    if (loc == null || !loc.hasAccuracy() || loc.accuracy !in 0f..100f ||
+                        android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos !in 0L..60_000_000_000L) {
+                        notice = "No precise fix. Try again outdoors."
+                    } else {
+                        reading = loc
+                    }
+                }
+            }.onFailure { locating = false; notice = "Check your location settings." }
+            onDispose { signal.cancel() }
+        }
+        LaunchedEffect(trip.id) {
+            kotlinx.coroutines.delay(15000)
+            locating = false
+            notice = "Location timed out. Try again."
+        }
+    }
+    LaunchedEffect(reading) {
+        val loc = reading ?: return@LaunchedEffect
+        notice = "Looking for landmarks…"
+        val here = GeoCoords(loc.latitude, loc.longitude)
+        val places = client.nearbyLandmarks(here).getOrNull().orEmpty().mapIndexed { i, (name, point) ->
+            TripWaypoint("near-$i", name, "nearby", point, googleMapsUrl(point))
+        }
+        expiresAt = loc.elapsedRealtimeNanos / 1_000_000 + 60_000
+        if (android.os.SystemClock.elapsedRealtime() >= expiresAt) {
+            notice = "Location expired. Try again."
+        } else {
+            choices = (places + tripWaypoints(trip))
+                .filter { it.label.isNotBlank() && haversineMeters(here, it.coords) + loc.accuracy <= 500 }
+                .sortedBy { haversineMeters(here, it.coords) }.distinctBy { it.label }.take(4)
+            notice = if (choices.isEmpty()) "No landmarks found within 500 m." else "Choose a nearby pin to share"
+        }
+        reading = null
+    }
+    LaunchedEffect(choices) {
+        if (choices.isNotEmpty()) {
+            kotlinx.coroutines.delay((expiresAt - android.os.SystemClock.elapsedRealtime()).coerceIn(0L, 30000L))
+            choices = emptyList()
+            notice = "Refresh nearby places."
+        }
+    }
+    TextButton(onClick = {
+        choices = emptyList()
+        notice = ""
+        permissions.launch(arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION))
+    }, enabled = !locating && reading == null) { Text(if (locating) "Locating…" else title) }
+    if (notice.isNotBlank()) Text(notice, fontSize = 12.sp)
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        choices.forEach { pin ->
+            TextButton({ choices = emptyList(); notice = ""; if (android.os.SystemClock.elapsedRealtime() < expiresAt) onPick(pin) else notice = "Refresh nearby places." }) { Text(pin.label) }
         }
     }
 }

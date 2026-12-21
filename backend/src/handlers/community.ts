@@ -90,7 +90,10 @@ export function createCommunityHandler(
       }
 
       if (method === "GET" && path === "/v1/feed") {
-        const { regionCode, authorSub, albumId, cursor } = event.queryStringParameters ?? {};
+        const { regionCode, authorSub, albumId, cursor, q = "" } = event.queryStringParameters ?? {};
+        if (q.length > 100) throw new HttpError(400, "INVALID_SEARCH", "Use at most 100 characters.");
+        const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[#@]/gu, "");
+        const terms = normalize(q).split(/\s+/u).filter(Boolean);
         const regions = regionCode ? [assertValidRegionCode(regionCode)] : INDIA_REGIONS;
         const before = cursor ? Buffer.from(cursor, "base64url").toString("utf8") : undefined;
         if (cursor && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z#[a-zA-Z0-9_-]{1,128}$/.test(before!)) {
@@ -98,9 +101,17 @@ export function createCommunityHandler(
         }
         const pageSize = 24;
         const key = (t: CommunityThread) => `${t.createdAt}#${t.id}`;
-        const matches = async (thread: CommunityThread) =>
-          (!albumId || thread.albumId === albumId) && access.canRead(thread);
         const pages = await Promise.all(regions.map(async region => {
+          // Match only fields visible on the story. Filter before applying the page limit.
+          const matches = async (thread: CommunityThread) => {
+            if (albumId && thread.albumId !== albumId) return false;
+            if (terms.length) {
+              const text = normalize([thread.authorName, region.name, region.code, region.slug,
+                threadModerationText(thread)].join(" "));
+              if (!terms.every(term => text.includes(term))) return false;
+            }
+            return access.canRead(thread);
+          };
           if (repo.listPhotoThreads) {
             return repo.listPhotoThreads(region.code, before, authorSub, matches, pageSize + 1, auth.sub);
           }

@@ -516,6 +516,13 @@ export class JaauKyaStack extends cdk.Stack {
     );
     searchEventsFn.addToRolePolicy(
       new iam.PolicyStatement({
+        sid: "NearbyLandmarks",
+        actions: ["geo-places:SearchNearby"],
+        resources: ["*"],
+      })
+    );
+    searchEventsFn.addToRolePolicy(
+      new iam.PolicyStatement({
         sid: "SearchEventsGeoPlacesV2",
         actions: ["geo-places:SearchText"],
         resources: ["*"],
@@ -804,6 +811,11 @@ export class JaauKyaStack extends cdk.Stack {
     httpApi.addRoutes({
       path: "/v1/location/search",
       methods: [apigwv2.HttpMethod.GET],
+      integration: searchEventsIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/location/nearby",
+      methods: [apigwv2.HttpMethod.POST],
       integration: searchEventsIntegration,
     });
     httpApi.addRoutes({

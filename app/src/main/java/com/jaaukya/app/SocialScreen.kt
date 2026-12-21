@@ -59,6 +59,7 @@ import java.io.IOException
 
 @Composable
 internal fun SocialScreen(
+    onConversation: (Boolean) -> Unit = {},
     aws: AwsGatewayClient,
     self: String,
     circle: List<CircleContact>,
@@ -129,6 +130,9 @@ internal fun SocialScreen(
     var recordingFile by remember(room?.id) { mutableStateOf<File?>(null) }
     var isRecording by remember(room?.id) { mutableStateOf(false) }
     val focused = LocalWindowInfo.current.isWindowFocused
+    val conversation = selected != null || guideOpen || selectedTripChat != null
+    LaunchedEffect(conversation) { onConversation(conversation) }
+    DisposableEffect(Unit) { onDispose { onConversation(false) } }
     val showingInbox = selected == null && selectedTripChat == null && !guideOpen && !creating && !requestsOpen
     val inviteRooms = remember(rooms) { rooms.orEmpty().filter { it.kind == "invite" } }
     val pendingCount = remember(inviteRooms) {
@@ -905,6 +909,7 @@ internal fun SocialScreen(
                         messages.flatMap { it.tags.ifEmpty { extractChatTags(it.text) } }.distinctBy { it.lowercase() }
                     }
                     val dmTip = rememberRotatingChatTip("social_${room.id}")
+                    Text(dmTip, fontSize = 11.sp, color = JaauKyaColors.Muted, maxLines = 2)
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1010,13 +1015,6 @@ internal fun SocialScreen(
                             "Recording voice message · max 60 seconds",
                             color = JaauKyaColors.CoralDeep,
                             style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        Text(
-                            dmTip,
-                            fontSize = 11.sp,
-                            color = JaauKyaColors.Muted,
-                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
                 }

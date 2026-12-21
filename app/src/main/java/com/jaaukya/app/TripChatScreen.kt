@@ -337,6 +337,14 @@ internal fun TripChatScreen(
         }
         if (notice.isNotBlank()) Text(notice, fontSize = 12.sp, color = JaauKyaColors.CoralDeep, fontWeight = FontWeight.SemiBold)
 
+        // Small rotating tip above messages
+        Text(
+            text = tip,
+            fontSize = 11.sp,
+            color = JaauKyaColors.Muted,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             reverseLayout = true,
@@ -426,8 +434,15 @@ internal fun TripChatScreen(
             }
         }
 
+        if (activeTool == "map") {
+            NearbyPins(trip, aws = aws) { pin ->
+                send(toolPayload = ChatToolPayload(type = "map_location", label = pin.label.take(120),
+                    mapUrl = googleMapsUrl(pin.coords)), customText = pin.label.take(120))
+                resetTool()
+            }
+        }
         // Active Tool Composer Form
-        if (activeTool.isNotBlank() && activeTool != "menu") {
+        if (activeTool.isNotBlank() && activeTool != "menu" && activeTool != "map") {
             Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 20.dp, padding = 12.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -469,7 +484,7 @@ internal fun TripChatScreen(
                         OutlinedTextField(toolAmount, { toolAmount = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, label = { Text("Total ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                         OutlinedTextField(toolTravelers, { toolTravelers = it.filter(Char::isDigit).take(2) }, label = { Text("People") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     }
-                    "map", "stay" -> OutlinedTextField(toolUrl, { toolUrl = it.take(260) }, label = { Text(if (activeTool == "map") "https://maps.google.com/…" else "Optional map URL (https://…)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    "stay" -> OutlinedTextField(toolUrl, { toolUrl = it.take(260) }, label = { Text("Optional map URL (https://…)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 }
                 if (activeTool != "poll") {
                     Spacer(Modifier.height(6.dp))
@@ -523,19 +538,7 @@ internal fun TripChatScreen(
                                     notes = toolDetail.trim(),
                                 )
                             }
-                            else -> {
-                                val url = toolUrl.trim()
-                                if (!url.startsWith("https://")) {
-                                    notice = "Enter a valid https:// map link."
-                                    return@CoralPillButton
-                                }
-                                ChatToolPayload(
-                                    type = "map_location",
-                                    label = title,
-                                    mapUrl = url,
-                                    notes = toolDetail.trim(),
-                                )
-                            }
+                            else -> return@CoralPillButton
                         }
                         send(toolPayload = payload, customText = title)
                         resetTool()
@@ -550,14 +553,6 @@ internal fun TripChatScreen(
             draft = draft,
             existingTags = existingTags,
             onPickTag = { draft = it.take(600) },
-        )
-
-        // Small rotating tip above the chatbox
-        Text(
-            text = tip,
-            fontSize = 11.sp,
-            color = JaauKyaColors.Muted,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
 
         // Composer Row

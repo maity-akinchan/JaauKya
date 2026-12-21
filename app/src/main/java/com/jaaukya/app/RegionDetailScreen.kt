@@ -177,11 +177,11 @@ fun RegionDetailScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                region.highlights.take(3).forEach { hl ->
-                    StatusPill(
-                        text = hl,
-                        backgroundColor = JaauKyaColors.PastelSky,
-                        contentColor = JaauKyaColors.Charcoal,
+                region.highlights.forEach { hl ->
+                    AssistChip(
+                        onClick = { AndroidIntegrations.openInMaps(context, "$hl, ${region.name}, India") },
+                        label = { Text(hl) },
+                        leadingIcon = { Icon(Icons.Rounded.Place, "Search Maps", Modifier.size(16.dp)) },
                     )
                 }
             }
@@ -592,7 +592,7 @@ private fun SpotCard(
                         context = context,
                         text = shareText,
                         localPhotoPath = spot.photoUrls.firstOrNull(),
-                        chooserTitle = "Share spot",
+                        chooserTitle = "Share spot", region = spot.regionCode,
                     )
                 },
                 modifier = Modifier.size(34.dp),

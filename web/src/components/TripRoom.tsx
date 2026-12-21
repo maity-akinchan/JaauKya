@@ -1,5 +1,7 @@
 "use client";
 
+import { NearbyPins } from "./NearbyPins";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   extractChatTags,
@@ -23,6 +25,7 @@ import {
 } from "lucide-react";
 import type { AuthSession } from "@/lib/auth";
 import {
+  fetchTripPlanForPreview,
   addTripFriend,
   fetchCircle,
   markTripMessageViewed,
@@ -352,19 +355,6 @@ export function TripRoom({
           notes: toolDetail.trim(),
         };
       }
-    } else if (activeTool === "map") {
-      const url = toolUrl.trim();
-      if (url.startsWith("https://")) {
-        payload = {
-          type: "map_location",
-          label: title,
-          mapUrl: url,
-          notes: toolDetail.trim(),
-        };
-      } else {
-        setNotice("Enter a valid https:// map link.");
-        return;
-      }
     }
     if (!payload) return;
     void send({ toolPayload: payload, overrideText: title });
@@ -466,6 +456,7 @@ export function TripRoom({
 
       {/* Messages Stream */}
       <ol className="mt-3 max-h-[48dvh] space-y-2.5 overflow-y-auto pr-1">
+        <p className="px-2 text-center text-[11px] text-[#6B7280]">{tip}</p>
         {messages.map((m) => {
           const isAssistant = m.topic === "Assistant";
           const tags = m.tags?.length ? m.tags : extractChatTags(m.text);
@@ -621,7 +612,11 @@ export function TripRoom({
       )}
 
       {/* Active Tool Form */}
-      {activeTool && activeTool !== "menu" && (
+      {activeTool === "map" && <NearbyPins session={session} load={() => fetchTripPlanForPreview(session, id)} pick={(label, mapUrl) => {
+        void send({ toolPayload: { type: "map_location", label, mapUrl, notes: "" }, overrideText: label });
+        resetTool();
+      }} />}
+      {activeTool && activeTool !== "menu" && activeTool !== "map" && (
         <div className="mt-3 space-y-2 rounded-2xl bg-[#FAF8F5] p-3 text-sm">
           <div className="flex items-center justify-between">
             <p className="text-xs font-extrabold text-[#141923]">
@@ -695,12 +690,12 @@ export function TripRoom({
               />
             </div>
           )}
-          {(activeTool === "map" || activeTool === "stay") && (
+          {activeTool === "stay" && (
             <input
               type="url"
               value={toolUrl}
               onChange={(e) => setToolUrl(e.target.value)}
-              placeholder={activeTool === "map" ? "https://maps.google.com/…" : "Optional map URL (https://…)"}
+              placeholder={"Optional map URL (https://…)"}
               className="w-full rounded-xl border border-[#ECEFF3] bg-white px-3 py-2 text-sm"
             />
           )}
@@ -796,8 +791,7 @@ export function TripRoom({
           </button>
         </form>
 
-        {/* Small rotating tip below the chatbox */}
-        <p className="px-2 text-center text-[11px] text-[#6B7280]">{tip}</p>
+
       </div>
     </details>
   );

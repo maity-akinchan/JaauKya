@@ -65,6 +65,8 @@ data class UserProfile(
     val phoneHash: String? = null,
     val mobileVerified: Boolean = false,
     val updatedAt: String = "",
+    val bio: String = "",
+    val theme: String = "sunset",
 ) {
     val isParent: Boolean get() = role.equals("parent", ignoreCase = true)
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)

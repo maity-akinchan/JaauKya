@@ -33,16 +33,43 @@ import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
 
 // A blank ID from a new web draft is valid only at this boundary. Keep the
 // non-empty ID requirement for saved trips, updates and family snapshots.
+const DraftSchema = TripSchema.superRefine((trip, ctx) => {
+  const invalid = (field: string, message: string) =>
+    ctx.addIssue({ code: "custom", path: [field], message });
+  if (!trip.options[trip.selected]) invalid("selected", "Choose an existing plan.");
+  const ids = new Set<string>();
+  for (const task of trip.tasks) {
+    if (!task.question.trim() || !task.id.trim() || ids.has(task.id)) {
+      invalid("tasks", "Each check needs a question and a unique ID.");
+      break;
+    }
+    ids.add(task.id);
+  }
+  for (const field of ["startDate", "endDate"] as const) {
+    const day = trip[field];
+    if (day && !z.iso.date().safeParse(day).success) invalid(field, "Choose a valid calendar date.");
+  }
+  if (trip.startDate && trip.endDate && trip.endDate < trip.startDate)
+    invalid("endDate", "Return must be on or after departure.");
+  for (const plan of trip.options) {
+    if ([...plan.itinerary, ...(plan.places ?? [])].some(place =>
+      (place.latitude == null) !== (place.longitude == null))) {
+      invalid("options", "Provide both coordinates for each mapped place.");
+      break;
+    }
+  }
+});
+
 const CreateTripBodySchema = z.preprocess(value => {
   if (value && typeof value === "object" && "id" in value && value.id === "") {
     return { ...value, id: `trip-${crypto.randomUUID()}` };
   }
   return value;
-}, TripSchema);
+}, DraftSchema);
 
 const UpdateTripBodySchema = z.object({
   expectedRevision: z.number().int().positive(),
-  trip: TripSchema,
+  trip: DraftSchema,
 });
 
 const CompareOptionBodySchema = z.object({
@@ -127,7 +154,7 @@ export function createTripsHandler(
       if (method === "POST" && !tripId) {
         const input = parseJsonBody(event, CreateTripBodySchema);
         const id = input.id || `trip-${crypto.randomUUID()}`;
-        const normalized = withPlan({ ...input, id, versions: [] }, activePlan(input));
+        const normalized = withPlan({ ...input, id, tasks: input.tasks.map(({ frozenStatus, ...task }) => task), versions: [] }, activePlan(input));
         const created = await repo.createTrip(normalized, {
           tripId: id,
           userSub: auth.sub,

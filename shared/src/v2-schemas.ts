@@ -22,6 +22,11 @@ export const PREFERRED_LANGUAGES = ["hi-IN", "en-IN", "bn-IN", "hinglish"] as co
 export const PreferredLanguageSchema = z.enum(PREFERRED_LANGUAGES);
 export type PreferredLanguage = z.infer<typeof PreferredLanguageSchema>;
 
+const profilePreferences = {
+  bio: z.string().trim().max(160).optional(),
+  theme: z.enum(["sunset", "forest", "ocean"]).optional(),
+};
+
 export const UserProfileSchema = z.object({
   userSub: z.string().min(1),
   displayName: z.string().trim().min(1).max(80),
@@ -30,6 +35,7 @@ export const UserProfileSchema = z.object({
   accountStatus: AccountStatusSchema.default("active"),
   homeCity: z.string().trim().max(80).default(""),
   homeRegionCode: z.string().trim().min(4).max(10).optional(),
+  ...profilePreferences,
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
   onboardingCompleted: z.boolean().default(false),
   avatarUrl: z.string().optional(),
@@ -45,6 +51,7 @@ export const UpdateProfileRequestSchema = z.object({
   role: SelfAssignableRoleSchema.default("traveler"),
   homeCity: z.string().trim().max(80).default(""),
   homeRegionCode: z.string().trim().min(4).max(10).optional(),
+  ...profilePreferences,
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
   onboardingCompleted: z.boolean().default(true),
   avatarUrl: z.string().optional(),

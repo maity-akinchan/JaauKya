@@ -211,3 +211,9 @@ The traveler and family user pool uses Amazon Cognito phone verification. Signup
 Before rolling out the clients, deploy the updated user pool and profile Lambda. Check the Cognito SMS role and verify delivery to an Indian mobile in the target AWS account. Cognito uses Amazon SNS SMS configuration. Sandbox accounts can send only to verified test destinations. Confirm production SMS access, spending limits and applicable India sender and template registration with AWS before enforcing the gate for real users.
 
 The profile service links a number only after Cognito confirms verification for the same signed-in user. Circle lookup uses an exact Indian mobile number and returns a profile match. The existing single-use invitation allows the recipient to accept the connection.
+
+### Share links on Amplify
+
+Use the HTTPS origin of the deployed Next.js app for Android's `JAAUKYA_WEB_APP_URL`. The web app defaults to the browser's current origin. Set `NEXT_PUBLIC_WEB_APP_URL` at web build time to point preview builds to a canonical host. Serve the Next.js `/share` page directly and keep it out of custom rewrites to the home page.
+
+The share handler reads the fragment in the browser. It can open Home, a region, an authorized family proposal or the Circle invitation form. Circle codes expire after seven days and require explicit acceptance. Sharing a Circle link does not grant trip membership. Each link includes an anonymous referral ID stored only in the recipient's browser session. No referral rewards or identity tracking are enabled. Check-ins keep location data in the message body and do not depend on a network request for the link.

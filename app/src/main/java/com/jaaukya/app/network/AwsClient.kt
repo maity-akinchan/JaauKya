@@ -144,6 +144,8 @@ private data class UpdateProfilePayload(
     val homeCity: String,
     val homeRegionCode: String? = null,
     val preferredLanguage: String,
+    val bio: String,
+    val theme: String,
     val onboardingCompleted: Boolean,
 )
 
@@ -308,7 +310,11 @@ class AwsGatewayClient(
         return decoded
     }
 
+    internal fun lastEmail() = prefs.getString("lastEmail", "").orEmpty()
+    internal fun forgetEmail() { prefs.edit().remove("lastEmail").apply() }
+
     internal fun saveSession(session: AwsSession) {
+        if (!session.isAdmin) prefs.edit().putString("lastEmail", session.email).apply()
         prefs.edit().putString("session", json.encodeToString(session)).apply()
     }
 
@@ -651,6 +657,22 @@ class AwsGatewayClient(
             json.decodeFromString<SingleMessageEnvelope>(raw).message
         }
 
+    internal suspend fun nearbyLandmarks(point: GeoCoords) = runSafeCall("Couldn’t find nearby landmarks.") {
+        val raw = authenticatedRequest("location/nearby", json.encodeToString(point))
+        val places = org.json.JSONObject(raw).getJSONArray("places")
+        buildList {
+            for (i in 0 until places.length()) {
+                val place = places.getJSONObject(i)
+                val name = place.optString("name").trim().take(120)
+                val lat = place.optDouble("lat")
+                val lng = place.optDouble("lng")
+                if (name.isNotEmpty() && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                    add(name to GeoCoords(lat, lng))
+                }
+            }
+        }
+    }
+
     suspend fun searchLocationPlaces(query: String, regionCode: String? = null): Result<List<LocationSearchPlace>> =
         runSafeCall("Couldn’t search places right now.") {
             if (query.trim().length < 2) return@runSafeCall emptyList()
@@ -811,6 +833,16 @@ class AwsGatewayClient(
             }
         }
 
+    internal suspend fun recordCheck(trip: Trip, taskId: String, answer: com.jaaukya.app.Answer) =
+        runSafeCall("Couldn’t save your answer.") {
+            val body = org.json.JSONObject().put("expectedRevision", trip.revision)
+                .put("text", answer.text).put("source", answer.source)
+                .put("result", answer.result).put("expiry", answer.expiry)
+            json.decodeFromString<TripEnvelope>(
+                tripRequest("${trip.id}/tasks/${android.net.Uri.encode(taskId)}/answers", body.toString())
+            ).trip
+        }
+
     suspend fun saveTripOptimistic(trip: Trip): Result<Trip> =
         runSafeCall("Couldn't save your changes, try again later") {
             val token = requireConfiguredToken()
@@ -930,6 +962,8 @@ class AwsGatewayClient(
                 homeCity = profile.homeCity,
                 homeRegionCode = profile.homeRegionCode,
                 preferredLanguage = profile.preferredLanguage,
+                bio = profile.bio,
+                theme = profile.theme,
                 onboardingCompleted = profile.onboardingCompleted,
             )
             val req = Request.Builder()
@@ -1077,11 +1111,12 @@ class AwsGatewayClient(
             }
         }
 
-    suspend fun fetchGallery(regionCode: String?, authorSub: String?, albumId: String?, cursor: String?): Result<GalleryPage> =
+    suspend fun fetchGallery(regionCode: String?, authorSub: String?, albumId: String?, cursor: String?, query: String = ""): Result<GalleryPage> =
         runSafeCall("Couldn’t load photos. Please try again.") {
             val url = requireNotNull("$apiBaseUrl/v1/feed".toHttpUrlOrNull()).newBuilder().apply {
                 regionCode?.let { addQueryParameter("regionCode", it) }
                 authorSub?.let { addQueryParameter("authorSub", it) }
+                if (query.isNotBlank()) addQueryParameter("q", query)
                 albumId?.let { addQueryParameter("albumId", it) }
                 cursor?.let { addQueryParameter("cursor", it) }
             }.build()

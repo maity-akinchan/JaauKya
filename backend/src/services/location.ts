@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { GeoPlacesClient, SearchTextCommand, type SearchTextResultItem } from "@aws-sdk/client-geo-places";
+import { GeoPlacesClient, SearchNearbyCommand, SearchTextCommand, type SearchTextResultItem } from "@aws-sdk/client-geo-places";
 import { CalculateRoutesCommand, GeoRoutesClient } from "@aws-sdk/client-geo-routes";
 import {
   estimateRouteLeg,
@@ -22,6 +22,7 @@ export interface LocationRoutesPort {
 }
 
 export interface LocationPlacesPort {
+  nearby?(point: GeoPoint): Promise<Array<GeoPoint & { name: string }>>;
   searchPlaces(input: {
     query: string;
     regionCode?: string;
@@ -138,6 +139,19 @@ export class AwsLocationPlacesService implements LocationPlacesPort {
     private readonly enabled: boolean = process.env.DISABLE_LOCATION_PLACES !== "true",
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
   ) {}
+
+  async nearby(point: GeoPoint) {
+    if (!this.enabled || !this.client) return [];
+    const result = await this.client.send(new SearchNearbyCommand({
+      QueryPosition: [point.lng, point.lat], QueryRadius: 500, MaxResults: 15,
+    }), { abortSignal: AbortSignal.timeout(this.timeoutMs) });
+    return (result.ResultItems ?? []).flatMap(item => {
+      const name = item.Title?.trim();
+      if (!name || !item.Position || item.Position.length < 2) return [];
+      const [lng, lat] = item.Position;
+      return [{ name, lat, lng }];
+    });
+  }
 
   async searchPlaces(input: {
     query: string;

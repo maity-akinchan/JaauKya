@@ -70,7 +70,7 @@ data class ConcernAnalysis(
 )
 
 @Serializable
-data class Member(val name: String, val going: Boolean = true, val consent: Boolean = false)
+data class Member(val name: String, val going: Boolean = true, val consent: Boolean = false, val userSub: String? = null)
 
 @Serializable
 data class PlaceAttachment(
@@ -258,10 +258,20 @@ data class Trip(
             "Group" -> people.map { it.name }.sorted()
             "Outing" -> location + listOf(p.outing, p.end, p.backup)
             "Budget" -> occupancy + ride + listOf(budget.toString(), p.outing) +
-                p.prices.map { it.copy(link = "", scope = emptyList()).toString() }
+                p.prices.map { price ->
+                    // Match shared computeFacts exactly, including JSON property order and null amounts.
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("label", kotlinx.serialization.json.JsonPrimitive(price.label))
+                        put("amount", kotlinx.serialization.json.JsonPrimitive(price.amount))
+                        put("unit", kotlinx.serialization.json.JsonPrimitive(price.unit))
+                        put("date", kotlinx.serialization.json.JsonPrimitive(price.date))
+                        put("item", kotlinx.serialization.json.JsonPrimitive(price.item))
+                        put("party", kotlinx.serialization.json.JsonPrimitive(price.party))
+                    }.toString()
+                }
             "Other" -> location + origin
             else -> occupancy + ride + facts("Outing", p) + facts("Group", p) +
-                listOf(p.transfer.toString(), p.buffer.toString()) + p.itinerary.map { it.toString() }
+                listOf(p.transfer.toString(), p.buffer.toString()) + p.itinerary.map { "${it.day}|${it.time}|${it.title}" }
         }
     }
 

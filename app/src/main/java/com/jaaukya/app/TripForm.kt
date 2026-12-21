@@ -101,11 +101,17 @@ fun TripForm(
 
     fun buildTrip(): Trip {
         val place = destination.trim()
-        val coords = if (destLat != null && destLng != null) GeoCoords(destLat!!, destLng!!) else t?.destinationCoords
-        val base = (t ?: Trip()).copy(
+        val coords = if (destLat != null && destLng != null) GeoCoords(destLat!!, destLng!!) else null
+        val base = (t ?: Trip(tasks = listOf(
+            Task("Where will we stay and what are the check-in rules?", "Stay"),
+            Task("How will we get home and when do we leave?", "Return"),
+            Task("Which costs still need a quote?", "Budget"),
+            Task("When will we check in with family?", "Personal"),
+        ))).copy(
             title = if (t != null && place == t.destination) t.title else place,
             destination = place,
             origin = origin.trim(),
+            originCoords = t?.takeIf { it.origin == origin.trim() }?.originCoords,
             reason = reason.trim(),
             budget = paise ?: 0L,
             art = cover,
@@ -117,7 +123,7 @@ fun TripForm(
         val dated = if (a != null && b != null) base.withDates(a, b) else base
         return if (isNew && selectedFriends.isNotEmpty()) {
             val additions = friends.filter { it.contactSub in selectedFriends }
-                .map { Member(name = it.displayName, going = true, consent = false) }
+                .map { Member(name = it.displayName, going = true, consent = false, userSub = it.contactSub) }
             dated.copy(members = dated.members + additions)
         } else dated
     }
@@ -193,7 +199,7 @@ fun TripForm(
             !isNew || step == 0 -> {
                 OutlinedTextField(
                     value = destination,
-                    onValueChange = { destination = it.take(80) },
+                    onValueChange = { destination = it.take(80); destLat = null; destLng = null },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Destination") },
                     shape = RoundedCornerShape(16.dp),

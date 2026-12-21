@@ -39,6 +39,8 @@ fun TripShelf(
     isSignedIn: Boolean,
     userName: String,
     homeCity: String = "",
+    aws: com.jaaukya.app.network.AwsGatewayClient? = null,
+    openNearby: (String) -> Unit = {},
     regions: List<IndiaRegion> = emptyList(),
     onOpenTrip: (Trip) -> Unit,
     onCreateTrip: () -> Unit,
@@ -48,6 +50,7 @@ fun TripShelf(
     onSwitchMode: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val nearby = rememberHomeLocation(aws, trips)
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
 
@@ -89,24 +92,25 @@ fun TripShelf(
             )
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = if (isSignedIn) "Signed in" else "Jaau Kya?",
+                    text = if (nearby.city != null) "Near" else if (homeCity.isNotBlank()) "Home city" else "Explore",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = JaauKyaColors.Muted,
                 )
                 Row(
-                    modifier = Modifier.clickable(onClick = onExploreRegions),
+                    modifier = Modifier.clickable(onClick = nearby.refresh),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = homeCity.ifBlank { filtered.firstOrNull()?.origin?.ifBlank { "India" } ?: "India" },
+                        text = nearby.city ?: homeCity.ifBlank { "India" },
+                        modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = JaauKyaColors.Charcoal,
                     )
                     Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
+                        Icons.Rounded.MyLocation,
+                        contentDescription = "Refresh location",
                         tint = JaauKyaColors.Charcoal,
                         modifier = Modifier.size(18.dp),
                     )
@@ -139,6 +143,8 @@ fun TripShelf(
                 }
             }
         }
+
+        NearbyHomeRow(nearby, onOpenTrip, openNearby)
 
         // Always-visible pill search bar + circular "+" quick add button
         Row(
@@ -735,7 +741,7 @@ fun TripDetailScreen(
                             context = context,
                             text = summary,
                             localPhotoPath = trip.heroPhotoUrl,
-                            chooserTitle = "Share trip",
+                            chooserTitle = "Share trip", region = trip.regionCode,
                         )
                     },
                     modifier = Modifier.weight(1f),
@@ -774,29 +780,7 @@ private fun RouteSketchCard(
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Text("Planned route", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp),
-        ) {
-            val start = Offset(10f, size.height * 0.78f)
-            val end = Offset(size.width - 10f, size.height * 0.25f)
-            val path = Path().apply {
-                moveTo(start.x, start.y)
-                quadraticTo(size.width * 0.5f, size.height * 0.05f, end.x, end.y)
-            }
-            drawPath(
-                path = path,
-                color = JaauKyaColors.Coral,
-                style = Stroke(
-                    width = 5f,
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)),
-                ),
-            )
-            drawCircle(color = JaauKyaColors.Charcoal, radius = 8f, center = start)
-            drawCircle(color = JaauKyaColors.Coral, radius = 10f, center = end)
-        }
+        Icon(Icons.Rounded.Route, null, tint = JaauKyaColors.Coral)
         Column {
             Text(
                 text = "$origin → $destination",

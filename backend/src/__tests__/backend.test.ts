@@ -172,6 +172,19 @@ function mockEvent(opts: {
 }
 
 describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
+  it("rejects malformed drafts before writing them", async () => {
+    const repo = new InMemoryTripRepo();
+    const handler = createTripsHandler(repo);
+    const trip = createSampleManaliTrip();
+    for (const patch of [{ selected: trip.options.length }, { startDate: "2027-02-29" },
+      { startDate: "2027-02-20", endDate: "2027-02-19" }, { tasks: [trip.tasks[0], trip.tasks[0]] }]) {
+      const response = await handler(mockEvent({ method: "POST", path: "/v1/trips", sub: "owner",
+        groups: ["traveler"], body: { ...trip, ...patch } })) as APIGatewayProxyStructuredResultV2;
+      expect(response.statusCode).toBe(400);
+    }
+    expect(repo.trips.size).toBe(0);
+  });
+
   it("restricts the trip room to members and rejects forged authors", async () => {
     const repo = Object.assign(new InMemoryTripRepo(), {
       recentMessages: vi.fn(async () => []),

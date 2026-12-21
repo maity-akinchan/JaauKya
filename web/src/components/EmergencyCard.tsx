@@ -1,5 +1,8 @@
 "use client";
 
+import { NearbyPins } from "./NearbyPins";
+import { appReferral } from "@/lib/share";
+
 import { useEffect, useRef, useState } from "react";
 import { activePlan, type Trip } from "@jaaukya/shared";
 
@@ -76,7 +79,7 @@ function CheckInEditor({ trip }: { trip: Trip }) {
       if (request.current !== id || document.hidden) return;
       setBusy(false);
       setFix(text);
-      setNotice(text ? "" : "Location unavailable. Check permissions or type a landmark.");
+      setNotice(text ? "" : "Location unavailable. Check permissions.");
     };
     if (!navigator.geolocation) return finish("");
     setBusy(true);
@@ -91,9 +94,10 @@ function CheckInEditor({ trip }: { trip: Trip }) {
   async function share() {
     try {
       setNotice("");
-      if (navigator.share) await navigator.share({ text: preview });
+      const text = preview + "\n" + appReferral();
+      if (navigator.share) await navigator.share({ text });
       else {
-        await navigator.clipboard.writeText(preview);
+        await navigator.clipboard.writeText(text);
         setNotice("Copied. Paste into a message to someone you trust.");
       }
     } catch (error) {
@@ -118,10 +122,9 @@ function CheckInEditor({ trip }: { trip: Trip }) {
           <input type="checkbox" checked={urgent} onChange={e => setUrgent(e.target.checked)} />
           Ask for help and include planned route, dates, stay and return
         </label>
-        <label className="block">Landmark or help needed
-          <textarea className="mt-1 block w-full rounded-xl bg-white p-3" maxLength={500} value={note} onChange={e => setNote(e.target.value)} />
-        </label>
-        <p>Optional one-time location. No background tracking. You can type a landmark offline.</p>
+        <NearbyPins load={async () => trip} pick={(label, url) => setNote(`Near ${label} · ${url}`)} />
+        {note && <button type="button" onClick={() => setNote("")} className="break-all">{note} · Remove</button>}
+        <p>Optional one-time location. No background tracking.</p>
         {fix && <p className="whitespace-pre-wrap break-words">{fix}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={action} onClick={busy || fix ? () => {

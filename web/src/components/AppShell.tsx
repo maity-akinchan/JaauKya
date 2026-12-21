@@ -7,29 +7,30 @@ import type { UserProfile } from "@jaaukya/shared";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 
 interface AppShellProps {
+  location?: string;
   session: AuthSession;
   profile: UserProfile;
   onSignOut: () => void;
   children: React.ReactNode;
 }
 
-export function AppShell({ session, profile, onSignOut, children }: AppShellProps) {
+export function AppShell({ location, session, profile, onSignOut, children }: AppShellProps) {
   const pathname = usePathname();
   const isAdmin = isAdminSession(session);
   const roleLabel = isAdmin ? "Admin" : profile.role === "parent" ? "Guardian" : "Traveller";
-  const locationLabel = profile.homeCity?.trim() || "Explore India";
+  const locationLabel = location || (profile.homeCity?.trim() ? "Home · " + profile.homeCity.trim() : "Explore India");
 
   const navItems = [
     { href: "/", label: "Home", icon: Home },
     { href: "/explore", label: "Explore", icon: Compass },
-    { href: "/community", label: "Gallery", icon: Images },
+    { href: "/community", label: "Stories", icon: Images },
     ...(profile.role === "traveler" ? [{ href: "/messages", label: "Chats", icon: MessagesSquare }] : []),
     ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : []),
     { href: "/profile", label: "Profile", icon: User },
   ];
 
   return (
-    <div className="min-h-dvh bg-[#FAF8F5] pb-24 text-[#141923] md:pb-12">
+    <div className="min-h-dvh bg-[#FAF8F5] has-[[data-conversation=true]]:pb-2 has-[[data-conversation=true]]:[&>nav]:hidden pb-24 text-[#141923] md:pb-12">
       <header className="sticky top-0 z-30 border-b border-[#EFECE6] bg-[#FAF8F5]/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">

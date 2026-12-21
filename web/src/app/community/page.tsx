@@ -16,7 +16,7 @@ import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 export default function GalleryPage() {
   return <AuthGate>{({ session, profile, signOut }) => (
     <AppShell session={session} profile={profile} onSignOut={signOut}>
-      <Suspense fallback={<p role="status" className="p-5 text-sm">Loading gallery…</p>}>
+      <Suspense fallback={<p role="status" className="p-5 text-sm">Loading stories…</p>}>
         <GalleryEntry session={session} profile={profile} />
       </Suspense>
     </AppShell>
@@ -32,6 +32,12 @@ type GalleryAlbum = { id: string; destination?: string };
 
 function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; profile: UserProfile; ownPhotos: boolean }) {
   const [regions, setRegions] = useState<readonly IndiaRegion[]>(INDIA_REGIONS);
+  const [draft, setDraft] = useState("");
+  const [q, setQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(draft.trim()), 400);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
   const [regionCode, setRegionCode] = useState("");
   const [author, setAuthor] = useState<GalleryAuthor | null>(() => ownPhotos ? { sub: profile.userSub, name: profile.displayName, avatarUrl: profile.avatarUrl } : null);
   const [album, setAlbum] = useState<GalleryAlbum | null>(null);
@@ -72,7 +78,7 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
     setLoadError("");
     setPosts([]);
     setCursor(undefined);
-    void fetchPhotoFeed(session, { regionCode, authorSub, albumId }).then((result) => {
+    void fetchPhotoFeed(session, { regionCode, authorSub, albumId, q }).then((result) => {
       if (id !== request.current) return;
       setPosts(result.threads);
       setCursor(result.nextCursor);
@@ -82,7 +88,7 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
       if (id === request.current) setLoading(false);
     });
     return () => { request.current++; };
-  }, [session, regionCode, authorSub, albumId, reload]);
+  }, [session, regionCode, authorSub, albumId, reload, q]);
 
   useEffect(() => {
     const container = feed.current;
@@ -105,6 +111,8 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
   }
 
   function selectAuthor(selected: GalleryAuthor | null) {
+    setDraft("");
+    setQuery("");
     setAuthor(selected);
     setAlbum(null);
     setRegionCode("");
@@ -124,7 +132,7 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
     setLoadingMore(true);
     setLoadError("");
     try {
-      const result = await fetchPhotoFeed(session, { regionCode, authorSub, albumId, cursor });
+      const result = await fetchPhotoFeed(session, { regionCode, authorSub, albumId, cursor, q });
       if (id !== request.current) return;
       setPosts((current) => [...current, ...result.threads.filter((post) => !current.some((item) => item.id === post.id))]);
       setCursor(result.nextCursor);
@@ -160,10 +168,10 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
     <header className="relative isolate overflow-hidden rounded-[28px] bg-[#153C33] text-white sm:rounded-[34px]">
       <img src={`/regions/${region?.slug || "ladakh"}.webp`} alt="" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover object-center" fetchPriority="high" />
       <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[#132C26] via-[#132C26]/85 to-[#132C26]/25" />
-      <div className="relative flex min-h-56 flex-col justify-end gap-5 px-5 py-7 sm:min-h-64 sm:flex-row sm:items-end sm:justify-between sm:px-8 sm:py-8">
+      <div className="relative flex min-h-32 flex-col justify-end gap-5 px-5 py-7 sm:min-h-40 sm:flex-row sm:items-end sm:justify-between sm:px-8 sm:py-8">
         <div className="max-w-md">
-          <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">Travel Gallery</h1>
-          <p className="mt-2 text-sm font-medium text-white/90 sm:text-base">See India through travelers’ photos and share a moment from your own trip.</p>
+          <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">Travel Stories</h1>
+          <p className="mt-2 text-sm font-medium text-white/90 sm:text-base">Find travelers, places and ideas for your next trip.</p>
         </div>
         <button type="button" aria-expanded={composer} onClick={() => setComposer((current) => !current)} className="inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-full bg-[#FFE2B5] px-5 py-2.5 text-sm font-extrabold text-[#332419] hover:bg-[#FFF1D7]">
           <Camera size={18} aria-hidden="true" /> Share photos
@@ -171,6 +179,20 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
       </div>
     </header>
 
+    <label className="flex items-center gap-3 rounded-full border border-[#EAE4DA] bg-white px-4 py-3 focus-within:ring-2 focus-within:ring-[#EE7A44]">
+      <Search size={19} aria-hidden />
+      <input type="search" aria-label="Search stories by people, places or keywords" placeholder="People, places or keywords" maxLength={100}
+        className="w-full min-w-0 bg-transparent outline-none" value={draft} onChange={event => { setDraft(event.target.value); setView("grid"); }} />
+    </label>
+    {q && !author && <div className="flex gap-2 overflow-x-auto">
+      {[...new Map(posts.filter(post => post.authorName.toLowerCase().includes(q.replace(/^@/, "").toLowerCase()))
+        .map(post => [post.authorSub, post] as const)).values()].slice(0, 8).map(post => (
+        <button key={post.authorSub} type="button" onClick={() => selectAuthor({ sub: post.authorSub, name: post.authorName, avatarUrl: post.authorAvatarUrl })}
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-white px-4 text-sm font-bold">
+          <UserRound size={16} aria-hidden />{post.authorName}
+        </button>
+      ))}
+    </div>}
     {composer && <PhotoComposer session={session} regions={regions} initialRegion={regionCode || profile.homeRegionCode || INDIA_REGIONS[0].code} onClose={() => setComposer(false)} onPublish={published} />}
     {notice && <p role="status" className="rounded-xl bg-[#EAF4EF] px-4 py-3 text-sm font-bold text-[#153C33]">{notice}</p>}
 
@@ -183,7 +205,7 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
           <UserRound size={16} /> My photos
         </button>}
       </div>
-      <div aria-label="Gallery view" role="group" className="flex gap-0.5 rounded-full border border-[#EAE4DA] bg-white p-1">
+      <div aria-label="Story view" role="group" className="flex gap-0.5 rounded-full border border-[#EAE4DA] bg-white p-1">
         <button type="button" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={viewStyle(view === "grid")}><Grid2X2 size={16} /> Grid</button>
         <button type="button" aria-pressed={view === "feed"} onClick={() => setView("feed")} className={viewStyle(view === "feed")}><Clapperboard size={16} /> Feed</button>
       </div>
@@ -210,8 +232,8 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
         {posts.map((post) => <PhotoPost key={post.id} post={post} region={regions.find((item) => item.code === post.regionCode)} likedPending={pendingLikes.has(post.id)} onLike={() => void like(post)} onComments={() => setCommentPost(post)} onAuthor={selectAuthor} onAlbum={openAlbum} />)}
       </div> : !loadError && <div className="rounded-[26px] border border-[#EAE4DA] bg-white px-5 py-12 text-center">
         <Images className="mx-auto text-[#39745E]" size={36} aria-hidden="true" />
-        <h2 className="mt-3 text-lg font-extrabold">{region ? `No photos from ${region.name} yet` : "No photos yet"}</h2>
-        {author && author.sub !== profile.userSub ? <p className="mt-1 text-sm text-[#505965]">This traveler has no visible photos here.</p> : <button type="button" onClick={() => setComposer(true)} className="mt-4 rounded-full bg-[#E8F0E9] px-4 py-2 text-sm font-extrabold text-[#153C33]">Share a photo</button>}
+        <h2 className="mt-3 text-lg font-extrabold">{q ? "No matching stories" : region ? `No photos from ${region.name} yet` : "No photos yet"}</h2>
+        {q ? <button type="button" className="mt-3 underline" onClick={() => setDraft("")}>Clear search</button> : author && author.sub !== profile.userSub ? <p className="mt-1 text-sm text-[#505965]">This traveler has no visible photos here.</p> : <button type="button" onClick={() => setComposer(true)} className="mt-4 rounded-full bg-[#E8F0E9] px-4 py-2 text-sm font-extrabold text-[#153C33]">Share a photo</button>}
       </div>}
       {loadError && <p role="alert" className="mt-4 rounded-xl bg-[#FFF0E5] px-4 py-3 text-sm font-bold text-[#8B3D14]">{loadError} {!cursor && <button type="button" className="underline" onClick={() => setReload((current) => current + 1)}>Retry</button>}</p>}
       {cursor && <div className="mt-4 text-center"><button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="rounded-full bg-[#E8F0E9] px-5 py-2.5 text-sm font-extrabold text-[#153C33] disabled:opacity-50">{loadingMore ? "Loading…" : "Load more photos"}</button></div>}

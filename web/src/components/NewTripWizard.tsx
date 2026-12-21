@@ -1,4 +1,5 @@
 "use client";
+import { circleReferral } from "@/lib/share";
 
 import { useState } from "react";
 import type { CircleConnection, Trip } from "@jaaukya/shared";
@@ -19,7 +20,6 @@ import {
 import type { AuthSession } from "@/lib/auth";
 import {
   addTripFriend,
-  apiFetch,
   createCustomTrip,
   searchLocationPlaces,
   type LocationSearchResult,
@@ -80,37 +80,29 @@ export function NewTripWizard({
     setSaving(true);
     setError("");
     try {
+      const budgetPaise = Math.round(Number(budget || 0) * 100);
+      if (!Number.isSafeInteger(budgetPaise) || budgetPaise < 0) {
+        setError("Enter a valid budget.");
+        return;
+      }
       const trip = await createCustomTrip(session, {
         title: destination.trim(),
+        budget: budgetPaise,
+        destinationCoords: destCoords,
         origin: origin.trim(),
         destination: destination.trim(),
         dates: dates.trim(),
         reason: reason.trim(),
         category,
       });
-      const budgetPaise = budget ? Math.round(Number(budget) * 100) : 0;
-      if (destCoords || budgetPaise > 0) {
-        const enriched: Trip = {
-          ...trip,
-          budget: budgetPaise > 0 ? budgetPaise : trip.budget,
-          destinationCoords: destCoords ?? trip.destinationCoords,
-        };
-        const putRes = await apiFetch(session, `/v1/trips/${encodeURIComponent(trip.id)}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ expectedRevision: trip.revision, trip: enriched }),
-        }).catch(() => null);
-        if (putRes?.ok) {
-          const payload = await putRes.json().catch(() => null);
-          if (payload?.trip) Object.assign(trip, payload.trip);
-        }
-      }
+      const failedInvites: string[] = [];
       for (const friendSub of selectedFriends) {
         const contact = friends.find((f) => f.contactSub === friendSub);
         if (contact) {
-          await addTripFriend(session, trip.id, contact).catch(() => {});
+          await addTripFriend(session, trip.id, contact).catch(() => failedInvites.push(contact.displayName));
         }
       }
+      if (failedInvites.length) setError("Trip saved. Invite again from chat: " + failedInvites.join(", "));
       setCreatedTrip(trip);
       setStep(4);
     } catch {
@@ -121,7 +113,7 @@ export function NewTripWizard({
   }
 
   const shareText = createdTrip
-    ? `Hey! I'm planning a trip to ${createdTrip.destination}${createdTrip.dates ? ` (${createdTrip.dates})` : ""} on Jaau Kya?. I wanted to keep you in the loop so you always know our plan, stays, and check-ins. 💛`
+    ? `Hey! I'm planning a trip to ${createdTrip.destination}${createdTrip.dates ? ` (${createdTrip.dates})` : ""} on Jaau Kya? Join my circle so I can share the plan with you.`
     : "";
 
   const headers = [
@@ -200,7 +192,7 @@ export function NewTripWizard({
             <input
               type="text"
               value={destination}
-              onChange={(e) => setDestination(e.target.value)}
+              onChange={(e) => { setDestination(e.target.value); setDestCoords(undefined); }}
               placeholder="Where to? (e.g. Manali, Goa, Jaipur)"
               className="w-full rounded-2xl bg-[#FAF8F5] px-4 py-3 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#EE7A44]/40"
             />
@@ -347,14 +339,20 @@ export function NewTripWizard({
             <div className="flex flex-wrap justify-center gap-2">
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
-                  const url = `${window.location.origin}/trips/${encodeURIComponent(createdTrip.id)}?mode=preview`;
-                  if (navigator.share) {
-                    await navigator.share({ title: createdTrip.title, text: shareText, url }).catch(() => {});
-                  } else {
-                    await navigator.clipboard.writeText(`${shareText}\n${url}`).catch(() => {});
-                    setCopied(true);
-                  }
+                  setSaving(true);
+                  setError("");
+                  try {
+                    const url = await circleReferral(session);
+                    if (navigator.share) await navigator.share({ title: createdTrip.title, text: shareText, url });
+                    else {
+                      await navigator.clipboard.writeText(shareText + "\n" + url);
+                      setCopied(true);
+                    }
+                  } catch (err) {
+                    if (!(err instanceof DOMException && err.name === "AbortError")) setError("Couldn’t share the invite. Please try again.");
+                  } finally { setSaving(false); }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#123f42] px-5 py-2.5 text-xs font-extrabold text-white"
               >

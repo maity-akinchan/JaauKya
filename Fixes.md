@@ -97,3 +97,12 @@ The repository has substantial feature code and the JS/TS baseline is healthy: a
 - Android `./gradlew :app:testDebugUnitTest`: blocked because Gradle/Android tooling attempted to write `/home/agent/.android`, a read-only sandbox path. No Android test result is claimed.
 - No AWS credentials/runtime verification or deployment was available; all runtime configuration observations are marked as needing AWS-stage confirmation.
 - Working tree had pre-existing changes in `web/next-env.d.ts` and untracked `web/AGENTS.md`; audit did not modify those files.
+
+## Trip integrity and discovery follow-up
+
+- Schema checks passed for all 36 templates, including 24 generated starters. Verify those starters against local travel knowledge before describing them as curated.
+- All 77 curated places have coordinates. Of 174 itinerary entries, 48 have exact pins. The other 126 open searches and still need verified coordinates.
+- Recheck on two signed-in devices after deployment. Create a trip with a Circle friend, verify access from their account, add and answer a family check, reopen both clients and confirm persistence.
+- Test location denial, stale and inaccurate fixes, and an authentic nearby landmark outdoors. Confirm that no manual landmark can be sent and that estimates remain distinguishable from live route results.
+- Verify the Amplify /share route after configuring the Android HTTPS origin. Test expired invites, a valid invite used twice and unauthorized access to a trip.
+- Stories matches authors of visible posts. A standalone people directory and public profile bios remain outside this change.

@@ -77,6 +77,11 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
   // Auth form state
   const [authTab, setAuthTab] = useState<AuthTab>("signin");
   const [email, setEmail] = useState("");
+  useEffect(() => {
+    if (!requireAdmin) {
+      try { setEmail(localStorage.getItem("jaaukya.lastEmail") || ""); } catch {}
+    }
+  }, [requireAdmin]);
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [confirmCode, setConfirmCode] = useState("");
@@ -186,6 +191,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
         return;
       }
       const next = await signInCognito(email.trim(), password);
+      try { localStorage.setItem("jaaukya.lastEmail", email.trim()); } catch {}
       setSession(next);
       await verifyBackendAndProfile(next);
     } catch (err) {
@@ -215,6 +221,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
       });
       if (res.userConfirmed) {
         const next = await signInCognito(email.trim(), password);
+      try { localStorage.setItem("jaaukya.lastEmail", email.trim()); } catch {}
         setSession(next);
         await verifyBackendAndProfile(next);
       } else {
@@ -241,6 +248,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
       await confirmSignUpCognito(email.trim(), confirmCode.trim());
       if (password) {
         const next = await signInCognito(email.trim(), password);
+      try { localStorage.setItem("jaaukya.lastEmail", email.trim()); } catch {}
         setSession(next);
         await verifyBackendAndProfile(next);
       } else {
@@ -401,7 +409,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
               <div>
                 <label className="text-xs font-bold text-[#141923]">Email</label>
                 <input
-                  type="email"
+                  type="email" name="email" autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -409,11 +417,15 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
                   className="mt-1.5 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-3 text-sm outline-none focus:border-[#EE7A44]"
                 />
               </div>
+              {!requireAdmin && email && <button type="button" className="text-sm font-bold text-[#994422]" onClick={() => {
+                setEmail(""); setPassword("");
+                try { localStorage.removeItem("jaaukya.lastEmail"); } catch {}
+              }}>Use another account</button>}
               <div>
                 <label className="text-xs font-bold text-[#141923]">Password</label>
                 <div className="relative mt-1.5">
                   <input
-                    type={showPassword ? "text" : "password"}
+                    type={showPassword ? "text" : "password"} name="password" autoComplete="current-password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -473,7 +485,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
               <div>
                 <label className="text-xs font-bold text-[#141923]">Email</label>
                 <input
-                  type="email"
+                  type="email" name="email" autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -484,7 +496,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
               <div>
                 <label className="text-xs font-bold text-[#141923]">Password</label>
                 <input
-                  type={showPassword ? "text" : "password"}
+                  type={showPassword ? "text" : "password"} name="password" autoComplete="new-password"
                   required
                   minLength={8}
                   value={password}
@@ -508,7 +520,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
               <div>
                 <label className="text-xs font-bold text-[#141923]">Email</label>
                 <input
-                  type="email"
+                  type="email" name="email" autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -521,7 +533,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
                 <input
                   type="text"
                   required
-                  value={confirmCode}
+                  autoComplete="one-time-code" inputMode="numeric" value={confirmCode}
                   onChange={(e) => setConfirmCode(e.target.value)}
                   placeholder="123456"
                   className="mt-1.5 w-full rounded-2xl border border-[#E7E3DC] bg-[#FAF8F5] px-4 py-3 text-sm tracking-widest outline-none focus:border-[#EE7A44]"
@@ -770,7 +782,7 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
   }
 
   return (
-    <>
+    <div data-travel-theme={profile.theme ?? "sunset"}>
       {children({
         session,
         profile,
@@ -778,6 +790,6 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
         updateProfile: (next: UserProfile) => setProfile(next),
         signOut: handleSignOut,
       })}
-    </>
+    </div>
   );
 }

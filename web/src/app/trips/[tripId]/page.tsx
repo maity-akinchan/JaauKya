@@ -110,6 +110,8 @@ function TripDetailContent({
 }) {
   const [data, setData] = useState<ProposalDetailResponse | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [savingCheck, setSavingCheck] = useState(false);
+  const [checkNotice, setCheckNotice] = useState("");
   const [slide, setSlide] = useState(0);
 
   // Voice & Q&A state
@@ -206,6 +208,38 @@ function TripDetailContent({
   const activeSlide = slideTitles[slide];
   const answeredCount = trip.tasks.filter((t) => evaluateTaskStatus(trip, t) === "Answered").length;
   const region = trip.regionCode ? getRegionByCode(trip.regionCode) : undefined;
+  async function saveCheck(form: HTMLFormElement, taskId?: string) {
+    const text = String(new FormData(form).get("text") ?? "").trim();
+    if (!text || savingCheck || !isPreviewMode) return;
+    setSavingCheck(true);
+    setCheckNotice("");
+    try {
+      const base = "/v1/trips/" + encodeURIComponent(tripId);
+      const response = await apiFetch(session, taskId ? base + "/tasks/" + encodeURIComponent(taskId) + "/answers" : base, {
+        method: taskId ? "POST" : "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedRevision: trip.revision, ...(taskId ? { text } : {
+          trip: { ...trip, tasks: [...trip.tasks, { id: crypto.randomUUID(), item: "Plan", question: text }] },
+        }) }),
+      });
+      const saved = await response.json();
+      setData(wrapTripAsPreviewVersion(saved.trip));
+      form.reset();
+      setCheckNotice(taskId ? "Answer saved" : "Check added");
+    } catch (error) {
+      setCheckNotice(toConsumerErrorMessage(error, "Couldn’t save. Try again."));
+    } finally { setSavingCheck(false); }
+  }
+
+  function checkForm(taskId?: string) {
+    if (!isPreviewMode) return null;
+    const label = taskId ? "Record an answer" : "New check";
+    return <form className="mt-2 flex gap-2" onSubmit={e => { e.preventDefault(); void saveCheck(e.currentTarget, taskId); }}>
+      <input required name="text" disabled={savingCheck} maxLength={taskId ? 600 : 240} aria-label={label} placeholder={label}
+        className="min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-3 text-sm" />
+      <button disabled={savingCheck} className="min-h-11 rounded-full bg-[#141923] px-4 text-sm font-bold text-white">{taskId ? "Save" : "Add"}</button>
+    </form>;
+  }
   const canSendFeedback = !isPreviewMode && !isSharedSnapshot && !version.revoked && version.recipientSub === session.sub;
 
   return (
@@ -395,7 +429,11 @@ function TripDetailContent({
                       Day {stop.day} · {stop.time}
                     </span>
                     <span className="h-2 w-2 rounded-full bg-[#EE7A44]" />
-                    <span className="flex-1 font-semibold text-[#141923]">{stop.title}</span>
+                    <a className="min-w-0 flex-1 break-words font-semibold text-[#145653] underline decoration-dotted underline-offset-4"
+                      target="_blank" rel="noopener noreferrer" aria-label={`Open ${stop.title} in Maps`}
+                      href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(
+                        stop.latitude != null && stop.longitude != null ? [stop.latitude, stop.longitude].join(",")
+                          : [stop.title, trip.destination].join(", "))}>{stop.title}</a>
                     {stop.cost != null && stop.cost > 0 && (
                       <span className="text-xs font-bold text-[#6B7280]">{formatMoney(stop.cost)}</span>
                     )}
@@ -450,6 +488,8 @@ function TripDetailContent({
               <p className="text-xs font-bold uppercase text-[#EE7A44]">
                 Group checklist ({answeredCount} of {trip.tasks.length} answered)
               </p>
+              {checkForm()}
+              {checkNotice && <p role="status" className="text-sm">{checkNotice}</p>}
               {trip.tasks.map((task) => {
                 const st = evaluateTaskStatus(trip, task);
                 const ans = task.answers[task.answers.length - 1];
@@ -467,6 +507,7 @@ function TripDetailContent({
                         {st}
                       </span>
                     </div>
+                    {checkForm(task.id)}
                     {ans && (
                       <p className="mt-1.5 text-xs text-[#6B7280]">
                         {ans.text} · <strong className="text-[#141923]">{ans.owner}</strong> ({ans.date})

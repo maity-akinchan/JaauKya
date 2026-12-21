@@ -153,8 +153,26 @@ object AndroidIntegrations {
             "No calendar app installed",
         )
 
-    fun shareSpotOrTrip(context: Context, text: String, localPhotoPath: String? = null, chooserTitle: String = "Share") {
-        val intent = buildShareIntent(context, text, localPhotoPath)
+    // Only explicit circle invitations carry a redeemable credential.
+    // Check-ins must still work offline, including when the APK has no web host.
+    fun referralLink(invite: String? = null, region: String? = null, version: Version? = null): String {
+        val base = BuildConfig.WEB_APP_URL.trim().trimEnd('/')
+        val host = Uri.parse(base)
+        if (host.scheme != "https" || host.host.isNullOrBlank()) return invite.orEmpty()
+        val params = when {
+            invite != null -> "invite=" + Uri.encode(invite)
+            version != null -> "trip=" + Uri.encode(version.trip.id) + "&v=" + version.number
+            region != null -> "region=" + Uri.encode(region)
+            else -> "home=1"
+        }
+        return "$base/share#$params&ref=" + java.util.UUID.randomUUID()
+    }
+
+    fun withReferral(text: String, region: String? = null, version: Version? = null): String =
+        listOf(text, referralLink(region = region, version = version)).filter { it.isNotBlank() }.joinToString("\n")
+
+    fun shareSpotOrTrip(context: Context, text: String, localPhotoPath: String? = null, chooserTitle: String = "Share", region: String? = null) {
+        val intent = buildShareIntent(context, withReferral(text, region), localPhotoPath)
         safeStart(context, Intent.createChooser(intent, chooserTitle), "No sharing app found")
     }
 

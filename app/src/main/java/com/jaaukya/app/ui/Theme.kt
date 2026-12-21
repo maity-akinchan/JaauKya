@@ -81,9 +81,16 @@ private val JaauKyaTypography = BaseType.copy(
 )
 
 @Composable
-fun JaauKyaTheme(content: @Composable () -> Unit) {
+fun JaauKyaTheme(theme: String = "sunset", content: @Composable () -> Unit) {
+    val palette = when (theme) {
+        "forest" -> JaauKyaScheme.copy(primary = Color(0xFF14634D),
+            primaryContainer = Color(0xFFD6EFE2), background = Color(0xFFF1F8F4))
+        "ocean" -> JaauKyaScheme.copy(primary = Color(0xFF225C95),
+            primaryContainer = Color(0xFFDDEDFC), background = Color(0xFFF2F7FD))
+        else -> JaauKyaScheme
+    }
     MaterialTheme(
-        colorScheme = JaauKyaScheme,
+        colorScheme = palette,
         typography = JaauKyaTypography,
         content = content,
     )

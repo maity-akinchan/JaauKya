@@ -171,7 +171,7 @@ fun JaauKya(
         }
     }
 
-    fun createNewTrip(candidate: Trip, openTab: Int = 0) {
+    fun createNewTrip(candidate: Trip, openTab: Int = 0, inviteSelected: Boolean = false) {
         syncNotice = ""
         scope.launch {
             val payload = candidate.copy(id = newId(), revision = 0)
@@ -182,6 +182,15 @@ fun JaauKya(
                     selectedRegionCode = ""
                     selectedTripId = created.id
                     activeTab = openTab
+                    if (inviteSelected) {
+                        val failed = candidate.members.distinctBy { it.userSub }.mapNotNull { person ->
+                            val sub = person.userSub ?: return@mapNotNull null
+                            if (sub == awsSession?.sub) return@mapNotNull null
+                            val member = com.jaaukya.app.network.TripChatMember(sub, person.name)
+                            if (aws.changeTripAccess(created.id, member, true).isFailure) person.name else null
+                        }
+                        if (failed.isNotEmpty()) syncNotice = "Trip saved. Retry in chat for " + failed.joinToString()
+                    }
                 }
                 .onFailure { err ->
                     syncNotice = handleApiFailure(err, "Couldn't save your changes, try again later")
@@ -278,7 +287,7 @@ fun JaauKya(
         }
     }
 
-    JaauKyaTheme {
+    JaauKyaTheme(profile?.theme ?: "sunset") {
         val activeSession = awsSession
         val activeProfile = profile
 
@@ -335,13 +344,13 @@ fun JaauKya(
 
             // Gate 5: Hydrating verified backend profile
             loadingBackend || activeProfile == null -> {
-                Surface(Modifier.fillMaxSize(), color = JaauKyaColors.Canvas) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            CircularProgressIndicator(color = JaauKyaColors.Coral)
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Text("Verifying your account…", fontSize = 14.sp, color = JaauKyaColors.Muted)
                         }
                     }
@@ -357,7 +366,7 @@ fun JaauKya(
             !activeProfile.onboardingCompleted -> {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = JaauKyaColors.Canvas,
+                    color = MaterialTheme.colorScheme.background,
                 ) {
                     Box(
                         modifier = Modifier
@@ -418,11 +427,14 @@ fun JaauKya(
                 val maxHomeTab = if (isAdmin) 5 else 4
                 val safeHomeTab = homeTab.coerceIn(0, maxHomeTab)
 
+                var inConversation by remember(activeSession.sub) { mutableStateOf(false) }
                 var openMyPhotos by remember(activeSession.sub) { mutableStateOf(false) }
                 Scaffold(
-                    containerColor = JaauKyaColors.Canvas,
+                    containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
                         when {
+                            currentTrip != null && activeTab == 4 -> Unit
+                            currentTrip == null && safeHomeTab == 3 && inConversation -> Unit
                             currentTrip != null -> TripBottomBar(
                                 selectedTab = activeTab,
                                 onSelectTab = { activeTab = it },
@@ -440,7 +452,7 @@ fun JaauKya(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(JaauKyaColors.Canvas)
+                            .background(MaterialTheme.colorScheme.background)
                             .padding(pad),
                         contentAlignment = Alignment.TopCenter,
                     ) {
@@ -513,11 +525,10 @@ fun JaauKya(
                                                     onInvite = {
                                                         scope.launch {
                                                             aws.createCircleInvite().onSuccess { code ->
-                                                                val base = BuildConfig.WEB_APP_URL.trimEnd('/')
-                                                                val invitation = if (base.startsWith("https://")) "$base/profile/#invite=$code" else code
+                                                                val invitation = AndroidIntegrations.referralLink(invite = code)
                                                                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                                                     type = "text/plain"
-                                                                    putExtra(android.content.Intent.EXTRA_TEXT, "Join my trip \"${currentTrip.title}\" on Jaau Kya! $invitation")
+                                                                    putExtra(android.content.Intent.EXTRA_TEXT, "Connect on Jaau Kya? to plan \"${currentTrip.title}\" together. $invitation")
                                                                 }
                                                                 context.startActivity(android.content.Intent.createChooser(intent, "Invite a friend"))
                                                             }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t create invite.") }
@@ -542,7 +553,20 @@ fun JaauKya(
                                                         .padding(bottom = 28.dp),
                                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                                 ) {
-                                                    Checks(currentTrip, ::updateTrip)
+                                                    Checks(currentTrip) { next ->
+                                                        val answered = next.tasks.singleOrNull { task ->
+                                                            val before = currentTrip.tasks.find { it.id == task.id }
+                                                            before != null && task.answers.size == before.answers.size + 1
+                                                        }
+                                                        if (answered == null) updateTrip(next)
+                                                        else scope.launch {
+                                                            aws.recordCheck(currentTrip, answered.id, answered.answers.last())
+                                                                .onSuccess { saved ->
+                                                                    trips = trips.map { if (it.id == saved.id && it.revision < saved.revision) saved else it }
+                                                                }
+                                                                .onFailure { syncNotice = handleApiFailure(it, "Couldn’t save answer.") }
+                                                        }
+                                                    }
                                                 }
                                                 4 -> key(activeSession.sub, currentTrip.id) {
                                                     TripChatScreen(
@@ -622,6 +646,8 @@ fun JaauKya(
                                             isSignedIn = true,
                                             userName = activeProfile.displayName.ifBlank { activeSession.name },
                                             homeCity = activeProfile.homeCity,
+                                            aws = aws,
+                                            openNearby = { selectedRegionCode = it },
                                             regions = regions,
                                             onOpenTrip = { trip ->
                                                 selectedTripId = trip.id
@@ -651,6 +677,7 @@ fun JaauKya(
                                         aws = aws,
                                     )
                                     3 -> SocialScreen(
+                                        onConversation = { inConversation = it },
                                         aws = aws,
                                         self = activeSession.sub,
                                         circle = circle,
@@ -707,8 +734,7 @@ fun JaauKya(
                                             onInvite = {
                                                 scope.launch {
                                                     aws.createCircleInvite().onSuccess { code ->
-                                                        val base = BuildConfig.WEB_APP_URL.trimEnd('/')
-                                                        val invitation = if (base.startsWith("https://")) "$base/profile/#invite=$code" else code
+                                                        val invitation = AndroidIntegrations.referralLink(invite = code)
                                                         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                                             type = "text/plain"
                                                             putExtra(android.content.Intent.EXTRA_TEXT, "Join my travel circle on Jaau Kya? $invitation")
@@ -772,8 +798,7 @@ fun JaauKya(
                                             onInvite = {
                                                 scope.launch {
                                                     aws.createCircleInvite().onSuccess { code ->
-                                                        val base = BuildConfig.WEB_APP_URL.trimEnd('/')
-                                                        val invitation = if (base.startsWith("https://")) "$base/profile/#invite=$code" else code
+                                                        val invitation = AndroidIntegrations.referralLink(invite = code)
                                                         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                                             type = "text/plain"
                                                             putExtra(android.content.Intent.EXTRA_TEXT, "Join my travel circle on Jaau Kya? $invitation")
@@ -840,7 +865,7 @@ fun JaauKya(
                         aws = aws,
                         save = { next ->
                             if (currentTrip == null) {
-                                createNewTrip(next, openTab = 0)
+                                createNewTrip(next, openTab = 0, inviteSelected = true)
                             } else {
                                 updateTrip(next)
                                 editingTrip = false
@@ -968,7 +993,7 @@ private fun HomeBottomBar(
     val entries = buildList {
         add(if (isParentOnly) "Family" to Icons.Rounded.Favorite else "Home" to Icons.Rounded.Home)
         add("Explore" to Icons.Rounded.Explore)
-        add("Gallery" to Icons.Rounded.PhotoLibrary)
+        add("Stories" to Icons.Rounded.PhotoLibrary)
         add("Messages" to Icons.Rounded.ChatBubbleOutline)
         if (isAdmin) {
             add("Admin" to Icons.Rounded.AdminPanelSettings)
@@ -1046,7 +1071,7 @@ private fun BottomTabItem(
     onClick: () -> Unit,
     compact: Boolean = false,
 ) {
-    val tint = if (selected) JaauKyaColors.Coral else JaauKyaColors.Muted
+    val tint = if (selected) MaterialTheme.colorScheme.primary else JaauKyaColors.Muted
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
@@ -1067,7 +1092,7 @@ private fun BottomTabItem(
             modifier = Modifier
                 .size(4.dp)
                 .clip(CircleShape)
-                .background(if (selected) JaauKyaColors.Coral else Color.Transparent),
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
         )
     }
 }
@@ -1080,7 +1105,7 @@ internal fun ModeToggleSwitch(
 ) {
     val label = if (isGuardianMode) "Switch to Traveller Mode" else "Switch to Guardian Mode"
     val travelerBg by animateColorAsState(
-        targetValue = if (!isGuardianMode) JaauKyaColors.Coral else Color.Transparent,
+        targetValue = if (!isGuardianMode) MaterialTheme.colorScheme.primary else Color.Transparent,
         animationSpec = tween(200),
         label = "travelerModeBg",
     )
@@ -1150,8 +1175,8 @@ internal fun ModeToggleSwitch(
 @Composable
 private fun ModeSwitchScreen(isGuardianMode: Boolean) {
     val bgColor = if (isGuardianMode) JaauKyaColors.PastelSky else JaauKyaColors.PastelCream
-    val haloColor = if (isGuardianMode) JaauKyaColors.SurfaceWhite.copy(alpha = 0.85f) else JaauKyaColors.CoralSoft
-    val badgeColor = if (isGuardianMode) JaauKyaColors.Charcoal else JaauKyaColors.Coral
+    val haloColor = if (isGuardianMode) JaauKyaColors.SurfaceWhite.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primaryContainer
+    val badgeColor = if (isGuardianMode) JaauKyaColors.Charcoal else MaterialTheme.colorScheme.primary
     val icon = if (isGuardianMode) Icons.Rounded.Shield else Icons.Rounded.Backpack
     val title = if (isGuardianMode) "Guardian Mode" else "Traveller Mode"
     val subtitle = if (isGuardianMode) {

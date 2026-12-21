@@ -464,12 +464,11 @@ function RegionDetailPageContent({
 
             <div className="mt-3 flex flex-wrap justify-center gap-1.5 sm:justify-start">
               {activeRegion.highlights.map((hl) => (
-                <span
-                  key={hl}
-                  className="rounded-full bg-[#FAF8F5] px-3 py-1 text-xs font-semibold text-[#141923]"
-                >
-                  {hl}
-                </span>
+                <a key={hl} target="_blank" rel="noopener noreferrer"
+                  href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent([hl, activeRegion.name, "India"].join(", "))}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#FAF8F5] px-3 py-2 text-xs font-semibold text-[#141923] hover:underline">
+                  <MapPin size={14} aria-hidden />{hl}
+                </a>
               ))}
             </div>
           </div>
@@ -738,6 +737,13 @@ function RegionDetailPageContent({
                 </div>
 
                 <h3 className="mt-2 text-base font-extrabold text-[#141923]">{spot.name}</h3>
+                <a target="_blank" rel="noopener noreferrer"
+                  href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(spot.coordinates
+                    ? [spot.coordinates.lat, spot.coordinates.lng].join(",")
+                    : [spot.name, spot.city, activeRegion.name, "India"].join(", "))}
+                  className="inline-flex items-center gap-1 py-2 text-xs font-bold text-[#145653] hover:underline">
+                  <MapPin size={14} aria-hidden />{spot.coordinates ? "View on map" : "Search Maps"}
+                </a>
                 <p className="text-xs font-semibold text-[#6B7280]">
                   {spot.city}
                   {spot.address ? ` · ${spot.address}` : ""}

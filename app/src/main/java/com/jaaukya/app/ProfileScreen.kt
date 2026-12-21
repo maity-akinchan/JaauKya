@@ -42,8 +42,10 @@ fun ProfileScreen(
     var displayName by rememberSaveable(profile.displayName) { mutableStateOf(profile.displayName.ifBlank { "Traveler" }) }
     var homeCity by rememberSaveable(profile.homeCity) { mutableStateOf(profile.homeCity) }
     var role by rememberSaveable(profile.role) { mutableStateOf(profile.role) }
-    var homeRegionCode by rememberSaveable(profile.homeRegionCode) { mutableStateOf(profile.homeRegionCode ?: "IN-DL") }
+    var homeRegionCode by rememberSaveable(profile.homeRegionCode) { mutableStateOf(profile.homeRegionCode.orEmpty()) }
     var language by rememberSaveable(profile.preferredLanguage) { mutableStateOf(profile.preferredLanguage) }
+    var bio by rememberSaveable(profile.userSub, profile.bio) { mutableStateOf(profile.bio) }
+    var theme by rememberSaveable(profile.userSub, profile.theme) { mutableStateOf(profile.theme) }
     var showRegionMenu by remember { mutableStateOf(false) }
 
     var lookupPhone by rememberSaveable { mutableStateOf("") }
@@ -78,8 +80,10 @@ fun ProfileScreen(
                 displayName = nextName.trim().ifBlank { "Traveler" },
                 role = nextRole,
                 homeCity = nextCity.trim(),
-                homeRegionCode = nextRegionCode,
+                homeRegionCode = nextRegionCode.ifBlank { null },
                 preferredLanguage = nextLanguage,
+                bio = if (editingProfile) bio.trim() else profile.bio,
+                theme = if (editingProfile) theme else profile.theme,
                 onboardingCompleted = true,
                 updatedAt = now(),
             )
@@ -104,7 +108,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(56.dp)
                         .clip(CircleShape)
-                        .background(JaauKyaColors.CoralSoft),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -141,6 +145,10 @@ fun ProfileScreen(
                     contentDescription = "Edit profile",
                     onClick = { editingProfile = true },
                 )
+            }
+            if (profile.bio.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(profile.bio, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -184,7 +192,7 @@ fun ProfileScreen(
                 if (onInvite == null) CircleIconButton(
                     icon = Icons.Rounded.PersonAdd,
                     contentDescription = "Add circle contact",
-                    containerColor = JaauKyaColors.Coral,
+                    containerColor = MaterialTheme.colorScheme.primary,
                     iconTint = JaauKyaColors.SurfaceWhite,
                     onClick = { showAddContact = true },
                 )
@@ -211,7 +219,7 @@ fun ProfileScreen(
                     value = inviteCode, onValueChange = { inviteCode = it },
                     label = { Text("Invite link or code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(onClick = { onRedeem(inviteCode.trim().substringAfter("#invite=")); inviteCode = "" }, enabled = inviteCode.isNotBlank()) {
+                TextButton(onClick = { onRedeem(inviteCode.trim().substringAfter("#invite=").substringBefore("&")); inviteCode = "" }, enabled = inviteCode.isNotBlank()) {
                     Text("Accept invitation")
                 }
                 Text("One person can accept each invitation within seven days. No trip details are shared.", fontSize = 12.sp, color = JaauKyaColors.Muted)
@@ -257,7 +265,7 @@ fun ProfileScreen(
                         }
                         if (!contact.phone.isNullOrBlank()) {
                             IconButton(onClick = { AndroidIntegrations.openDialer(context, contact.phone) }) {
-                                Icon(Icons.Rounded.Call, "Call ${contact.displayName}", tint = JaauKyaColors.Coral, modifier = Modifier.size(19.dp))
+                                Icon(Icons.Rounded.Call, "Call ${contact.displayName}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
                             }
                             IconButton(onClick = { AndroidIntegrations.openSms(context, contact.phone, "Hi from Jaau Kya?!") }) {
                                 Icon(Icons.Rounded.Sms, "Message ${contact.displayName}", tint = JaauKyaColors.Charcoal, modifier = Modifier.size(19.dp))
@@ -297,7 +305,14 @@ fun ProfileScreen(
     if (editingProfile) {
         Editor(
             title = "Edit profile",
-            onDismiss = { editingProfile = false },
+            onDismiss = {
+                bio = profile.bio
+                theme = profile.theme
+                displayName = profile.displayName
+                homeCity = profile.homeCity
+                homeRegionCode = profile.homeRegionCode.orEmpty()
+                editingProfile = false
+            },
             confirmLabel = "Save",
             onSave = {
                 persistProfile()
@@ -312,6 +327,32 @@ fun ProfileScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedTextField(
+                value = bio,
+                onValueChange = { bio = it.take(160) },
+                label = { Text("Travel bio") },
+                placeholder = { Text("Weekend hikes and old bookstores") },
+                supportingText = { Text("${bio.length}/160") },
+                maxLines = 4,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Colour theme", fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("sunset", "forest", "ocean").forEach { key ->
+                    JaauKyaTheme(key) {
+                        FilterChip(
+                            selected = theme == key,
+                            onClick = { theme = key },
+                            label = { Text(key.replaceFirstChar { it.uppercase() }) },
+                            leadingIcon = {
+                                Box(Modifier.size(16.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                            },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer),
+                        )
+                    }
+                }
+            }
             OutlinedTextField(
                 value = homeCity,
                 onValueChange = { homeCity = it.take(80) },

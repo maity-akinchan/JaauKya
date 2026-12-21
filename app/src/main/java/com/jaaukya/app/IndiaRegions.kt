@@ -33,97 +33,14 @@ object SeedRepository {
 
     fun templatesForRegion(context: Context, regionCode: String): List<PredefinedTripTemplate> {
         val normalized = regionCode.trim().uppercase(Locale.ROOT)
-        val exact = load(context).tripTemplates.filter { it.regionCode.equals(normalized, ignoreCase = true) }
-        if (exact.isNotEmpty()) return exact
-        val region = getRegionByCode(context, normalized) ?: return emptyList()
-        return listOf(
-            PredefinedTripTemplate(
-                templateId = "tpl-${region.code.lowercase(Locale.ROOT)}",
-                regionCode = region.code,
-                tagline = region.tagline,
-                trip = createTripFromRegionTemplate(context, region.code),
-            )
-        )
+        return load(context).tripTemplates.filter { it.regionCode.equals(normalized, ignoreCase = true) }
     }
 
     fun createTripFromRegionTemplate(context: Context, regionCode: String): Trip {
-        val normalized = regionCode.trim().uppercase(Locale.ROOT)
-        val exact = load(context).tripTemplates.firstOrNull { it.regionCode.equals(normalized, ignoreCase = true) }
-        if (exact != null) {
-            return exact.trip.copy(
-                id = java.util.UUID.randomUUID().toString(),
-                revision = 0,
-                isPredefined = true,
-                templateId = exact.templateId,
-                regionCode = exact.regionCode,
-            )
+        val template = requireNotNull(templatesForRegion(context, regionCode).firstOrNull()) {
+            "Unknown region: $regionCode"
         }
-        val region = getRegionByCode(context, normalized)
-            ?: return Trip(title = "India Trip", destination = "India")
-        val first = region.highlights.getOrElse(0) { region.capital }
-        val second = region.highlights.getOrElse(1) { region.capital }
-        val third = region.highlights.getOrElse(2) { "Local Craft Bazaar" }
-
-        val category = when (region.macroZone) {
-            "North" -> "Hills"
-            "Northeast" -> "Nature"
-            "Islands" -> "Island"
-            else -> "Heritage"
-        }
-
-        val starterPlan = Plan(
-            name = "${region.capital} Option",
-            stay = "$first Courtyard Stay",
-            rooms = 1,
-            nights = 2,
-            bus = "${region.capital} Return Express",
-            departure = "17:30",
-            outing = "$first & $second",
-            backup = "$third and regional lunch spot",
-            itinerary = listOf(
-                Stop(1, "10:30", "Arrive in ${region.capital} & check in"),
-                Stop(1, "16:00", "Explore $first"),
-                Stop(2, "09:30", "Morning visit to $second"),
-                Stop(3, "11:00", "$third & local lunch"),
-                Stop(3, "17:30", "Depart ${region.capital}"),
-            ),
-            prices = listOf(
-                Price("Rooms", 200000L, "Per room/night", item = "Stay", party = 0),
-                Price("Return travel", 120000L, "Per person", item = "Return"),
-                Price("Outbound travel", 120000L, "Per person"),
-                Price("Food and local travel", 180000L, "Per person"),
-            ),
-            end = "15:45",
-        )
-
-        val base = Trip(
-            id = java.util.UUID.randomUUID().toString(),
-            title = "${region.name} Explorer",
-            origin = "Home City",
-            destination = "$first, ${region.name}",
-            dates = "2 nights · ${region.bestMonths}",
-            budget = 760000L,
-            reason = region.tagline,
-            art = region.artIndex % 4,
-            category = category,
-            regionCode = region.code,
-            isPredefined = true,
-            templateId = "tpl-${region.code.lowercase(Locale.ROOT)}",
-            members = listOf(
-                Member("You", going = true, consent = true),
-            ),
-            options = listOf(starterPlan),
-            selected = 0,
-            tasks = listOf(
-                Task("Does the ${region.capital} stay include breakfast and luggage storage?", "Stay", "You"),
-                Task("Will these rooms fit everyone at the quoted rate?", "Occupancy", "You"),
-                Task("How far is the stay from the main ${region.capital} transit hub?", "Pickup"),
-                Task("What is the confirmed return departure timing and fare?", "Return"),
-                Task("Are local entry timings confirmed for $first and $second?", "Outing"),
-            ),
-            revision = 0,
-        )
-        return base.withPlan(starterPlan)
+        return template.trip.copy(id = newId(), revision = 0)
     }
 
     fun spotsForRegion(

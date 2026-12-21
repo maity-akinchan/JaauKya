@@ -78,7 +78,7 @@ fun CoralPillButton(
     soft: Boolean = false,
     leadingIcon: ImageVector? = null,
 ) {
-    val bg = if (soft) JaauKyaColors.CoralSoft else JaauKyaColors.Coral
+    val bg = if (soft) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
     val fg = if (soft) JaauKyaColors.Charcoal else Color.White
     Button(
         onClick = onClick,
@@ -140,7 +140,7 @@ fun IconTagPill(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    iconTint: Color = JaauKyaColors.Coral,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
 ) {
     Surface(
         onClick = onClick,
@@ -269,7 +269,7 @@ fun Editor(
                     onClick = onSave,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = JaauKyaColors.Coral,
+                        containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White,
                     ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
@@ -277,7 +277,7 @@ fun Editor(
                     Text(confirmLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
-            HorizontalDivider(color = JaauKyaColors.Canvas)
+            HorizontalDivider(color = MaterialTheme.colorScheme.background)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

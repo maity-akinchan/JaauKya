@@ -50,15 +50,23 @@ fun GalleryScreen(
     var composing by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
-    var selectedPage by remember(region, author, sharedAlbum, revision) { mutableStateOf<Int?>(null) }
+    var draft by remember(author, sharedAlbum) { mutableStateOf("") }
+    var query by remember(author, sharedAlbum) { mutableStateOf("") }
+    LaunchedEffect(draft) {
+        if (draft.isNotBlank()) kotlinx.coroutines.delay(400)
+        query = draft.trim()
+    }
+    var selectedPage by remember(region, author, sharedAlbum, revision, query) { mutableStateOf<Int?>(null) }
     val width = Modifier.widthIn(max = 640.dp).fillMaxSize()
 
     if (composing) {
         GalleryComposer(
             regions, region, trips, circle, aws, width,
             onDismiss = { composing = false },
-            onCreated = { post ->
-                region = regions.find { it.code == post.regionCode }
+            onCreated = { _ ->
+                draft = ""
+                query = ""
+                region = null
                 sharedAlbum = null
                 author = owner
                 composing = false
@@ -80,168 +88,196 @@ fun GalleryScreen(
     val snack = remember { SnackbarHostState() }
     fun notice(message: String) { scope.launch { snack.showSnackbar(message) } }
 
-    key(region?.code, author?.id, sharedAlbum, revision) {
-        val grid = rememberLazyGridState()
-        val posts = remember { mutableStateListOf<CommunityThread>() }
-        var error by remember { mutableStateOf<String?>(null) }
-        var loading by remember { mutableStateOf(true) }
-        var cursor by remember { mutableStateOf<String?>(null) }
-        var request by remember { mutableIntStateOf(0) }
-        val actions = rememberCoroutineScope()
-        val pendingLikes = remember { mutableStateListOf<String>() }
-        var comments by remember { mutableStateOf<CommunityThread?>(null) }
-        var plan by remember { mutableStateOf<CommunityThread?>(null) }
-        fun loadMore() {
-            if (loading) return
-            loading = true
-            error = null
-            request++
-        }
-        LaunchedEffect(request) {
-            aws.fetchGallery(region?.code, author?.id, sharedAlbum, cursor)
-                .onSuccess { page ->
-                    val known = posts.mapTo(mutableSetOf()) { it.id }
-                    posts.addAll(page.threads.filter { it.photoUrls.isNotEmpty() && known.add(it.id) })
-                    cursor = page.nextCursor?.takeUnless { it == cursor }
+    Column(width) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (author != null || sharedAlbum != null) {
+                CircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to stories", { author = null; sharedAlbum = null })
+                author?.let { Avatar(it) }
+            }
+            Text(author?.name ?: if (sharedAlbum != null) "Trip album" else "Travel Stories", Modifier.weight(1f), fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (author == null && sharedAlbum == null) {
+                IconButton({ region = null; author = owner }) {
+                    Icon(Icons.Rounded.AccountCircle, "My photos")
                 }
-                .onFailure { error = it.message ?: "Couldn’t load photos." }
-            loading = false
-        }
-        fun like(post: CommunityThread) {
-            if (post.id in pendingLikes) return
-            pendingLikes.add(post.id)
-            actions.launch {
-                aws.toggleThreadHelpful(post.id).onSuccess { (count, liked) ->
-                    val index = posts.indexOfFirst { it.id == post.id }
-                    if (index >= 0) posts[index] = posts[index].copy(liked = liked, likeCount = count)
-                }.onFailure { notice(it.message ?: "Couldn’t update your like.") }
-                pendingLikes.remove(post.id)
             }
+            CoralPillButton("Post", { composing = true }, leadingIcon = Icons.Rounded.AddAPhoto)
         }
-        plan?.let { post ->
-            TripSummarySheet(requireNotNull(post.tripSummary), post.albumId != null, {
-                plan = null
-                author = null
-                region = null
-                selectedPage = null
-                sharedAlbum = post.albumId
-            }) { plan = null }
+        if (selectedPage == null) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(100) },
+                singleLine = true,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp),
+                leadingIcon = { Icon(Icons.Rounded.Search, "Search stories") },
+                placeholder = { Text("People, places or keywords", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingIcon = { if (draft.isNotEmpty()) IconButton({ draft = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
+            )
         }
-        comments?.let { thread ->
-            CommentSheet(thread, aws, { comments = null }) {
-                val index = posts.indexOfFirst { it.id == thread.id }
-                if (index >= 0) posts[index] = posts[index].copy(commentCount = posts[index].commentCount + 1)
+        key(region?.code, author?.id, sharedAlbum, revision, query) {
+            val grid = rememberLazyGridState()
+            val posts = remember { mutableStateListOf<CommunityThread>() }
+            var error by remember { mutableStateOf<String?>(null) }
+            var loading by remember { mutableStateOf(true) }
+            var cursor by remember { mutableStateOf<String?>(null) }
+            var request by remember { mutableIntStateOf(0) }
+            val actions = rememberCoroutineScope()
+            val pendingLikes = remember { mutableStateListOf<String>() }
+            var comments by remember { mutableStateOf<CommunityThread?>(null) }
+            var plan by remember { mutableStateOf<CommunityThread?>(null) }
+            fun loadMore() {
+                if (loading) return
+                loading = true
+                error = null
+                request++
             }
-        }
-        Box(width) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (author != null || sharedAlbum != null) {
-                        CircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to gallery", { author = null; sharedAlbum = null })
-                        author?.let { Avatar(it) }
+            LaunchedEffect(request) {
+                aws.fetchGallery(region?.code, author?.id, sharedAlbum, cursor, query)
+                    .onSuccess { page ->
+                        val known = posts.mapTo(mutableSetOf()) { it.id }
+                        posts.addAll(page.threads.filter { it.photoUrls.isNotEmpty() && known.add(it.id) })
+                        cursor = page.nextCursor?.takeUnless { it == cursor }
                     }
-                    Text(author?.name ?: if (sharedAlbum != null) "Trip album" else "Gallery", Modifier.weight(1f), fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (author == null && sharedAlbum == null) {
-                        IconButton({ region = null; author = owner }) {
-                            Icon(Icons.Rounded.AccountCircle, "My photos")
+                    .onFailure { error = it.message ?: "Couldn’t load photos." }
+                loading = false
+            }
+            fun like(post: CommunityThread) {
+                if (post.id in pendingLikes) return
+                pendingLikes.add(post.id)
+                actions.launch {
+                    aws.toggleThreadHelpful(post.id).onSuccess { (count, liked) ->
+                        val index = posts.indexOfFirst { it.id == post.id }
+                        if (index >= 0) posts[index] = posts[index].copy(liked = liked, likeCount = count)
+                    }.onFailure { notice(it.message ?: "Couldn’t update your like.") }
+                    pendingLikes.remove(post.id)
+                }
+            }
+            plan?.let { post ->
+                TripSummarySheet(requireNotNull(post.tripSummary), post.albumId != null, {
+                    plan = null
+                    author = null
+                    region = null
+                    selectedPage = null
+                    sharedAlbum = post.albumId
+                }) { plan = null }
+            }
+            comments?.let { thread ->
+                CommentSheet(thread, aws, { comments = null }) {
+                    val index = posts.indexOfFirst { it.id == thread.id }
+                    if (index >= 0) posts[index] = posts[index].copy(commentCount = posts[index].commentCount + 1)
+                }
+            }
+            Box(width) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(onClick = { selecting = true }, shape = CircleShape,
+                            modifier = Modifier.weight(1f), color = JaauKyaColors.PastelSky) {
+                            Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.FilterList, "Choose region", Modifier.size(20.dp))
+                                Text(region?.name ?: "All India", Modifier.weight(1f).padding(start = 6.dp),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
+                            }
+                        }
+                        IconButton({ revision++ }) { Icon(Icons.Rounded.Refresh, "Refresh photos") }
+                        IconToggleButton(selectedPage == null, { selectedPage = null }) {
+                            Icon(Icons.Rounded.GridView, "Photo grid")
+                        }
+                        IconToggleButton(selectedPage != null, {
+                            if (posts.isNotEmpty()) selectedPage = grid.firstVisibleItemIndex.coerceAtMost(posts.lastIndex)
+                        }, enabled = posts.isNotEmpty()) {
+                            Icon(Icons.Rounded.ViewAgenda, "Swipe feed")
                         }
                     }
-                    CoralPillButton("Post", { composing = true }, leadingIcon = Icons.Rounded.AddAPhoto)
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(onClick = { selecting = true }, shape = CircleShape,
-                        modifier = Modifier.weight(1f), color = JaauKyaColors.PastelSky) {
-                        Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Search, "Choose region", Modifier.size(20.dp))
-                            Text(region?.name ?: "All India", Modifier.weight(1f).padding(start = 6.dp),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
+                    if (query.isNotBlank() && author == null && selectedPage == null) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            posts.filter { it.authorName.contains(query.trimStart('@'), ignoreCase = true) }
+                                .distinctBy { it.authorSub }.take(8).forEach { post ->
+                                    AssistChip(onClick = {
+                                        region = null
+                                        sharedAlbum = null
+                                        author = Author(post.authorSub, post.authorName, post.authorAvatarUrl)
+                                    }, label = { Text(post.authorName) },
+                                        leadingIcon = { Icon(Icons.Rounded.Person, null) })
+                                }
                         }
                     }
-                    IconButton({ revision++ }) { Icon(Icons.Rounded.Refresh, "Refresh photos") }
-                    IconToggleButton(selectedPage == null, { selectedPage = null }) {
-                        Icon(Icons.Rounded.GridView, "Photo grid")
+                    if (error != null) {
+                        TextButton(::loadMore, Modifier.fillMaxWidth()) { Text("$error  Retry") }
                     }
-                    IconToggleButton(selectedPage != null, {
-                        if (posts.isNotEmpty()) selectedPage = grid.firstVisibleItemIndex.coerceAtMost(posts.lastIndex)
-                    }, enabled = posts.isNotEmpty()) {
-                        Icon(Icons.Rounded.ViewAgenda, "Swipe feed")
-                    }
-                }
-                if (error != null) {
-                    TextButton(::loadMore, Modifier.fillMaxWidth()) { Text("$error  Retry") }
-                }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (posts.isEmpty() && !loading && error == null && cursor == null) {
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Icon(Icons.Rounded.Collections, null, Modifier.size(52.dp), tint = JaauKyaColors.CoralDeep)
-                        Text("No photos here yet", Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
-                        CoralPillButton("Share a photo", { composing = true }, soft = true)
-                    }
-                } else if (selectedPage == null) {
-                    LazyVerticalGrid(GridCells.Fixed(3), state = grid,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
-                            Box(Modifier.aspectRatio(.8f).clickable { selectedPage = index }) {
-                                GalleryPhoto(post.photoUrls.first(), post.title, Modifier.fillMaxSize(), thumbnail = true)
-                                if (post.moderationStatus == "pending") Text("In review", Modifier.background(Color.Black).padding(6.dp), color = Color.White)
-                                else if (post.photoUrls.size > 1 || post.visibility != "public") {
-                                    Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
-                                        .background(Color.Black.copy(.55f), CircleShape).padding(5.dp)) {
-                                        if (post.visibility != "public") Icon(Icons.Rounded.Lock,
-                                            audiences[post.visibility], Modifier.size(15.dp), Color.White)
-                                        if (post.photoUrls.size > 1) Icon(Icons.Rounded.Collections,
-                                            "Album", Modifier.size(15.dp), Color.White)
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (posts.isEmpty() && !loading && error == null && cursor == null) {
+                        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Rounded.Collections, null, Modifier.size(52.dp), tint = JaauKyaColors.CoralDeep)
+                            Text(if (query.isNotBlank()) "No matching stories" else "No photos here yet", Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
+                            CoralPillButton("Share a photo", { composing = true }, soft = true)
+                        }
+                    } else if (selectedPage == null) {
+                        LazyVerticalGrid(GridCells.Fixed(3), state = grid,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
+                                Box(Modifier.aspectRatio(.8f).clickable { selectedPage = index }) {
+                                    GalleryPhoto(post.photoUrls.first(), post.title, Modifier.fillMaxSize(), thumbnail = true)
+                                    if (post.moderationStatus == "pending") Text("In review", Modifier.background(Color.Black).padding(6.dp), color = Color.White)
+                                    else if (post.photoUrls.size > 1 || post.visibility != "public") {
+                                        Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                            .background(Color.Black.copy(.55f), CircleShape).padding(5.dp)) {
+                                            if (post.visibility != "public") Icon(Icons.Rounded.Lock,
+                                                audiences[post.visibility], Modifier.size(15.dp), Color.White)
+                                            if (post.photoUrls.size > 1) Icon(Icons.Rounded.Collections,
+                                                "Album", Modifier.size(15.dp), Color.White)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (cursor != null && !loading && error == null) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                LaunchedEffect(cursor) { loadMore() }
-                                Spacer(Modifier.height(1.dp))
+                            if (cursor != null && !loading && error == null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    LaunchedEffect(cursor) { loadMore() }
+                                    Spacer(Modifier.height(1.dp))
+                                }
                             }
                         }
-                    }
-                } else if (posts.isNotEmpty()) {
-                    val pager = rememberPagerState(initialPage = selectedPage!!.coerceAtMost(posts.lastIndex)) { posts.size }
-                    LaunchedEffect(pager.settledPage, cursor, loading, error) {
-                        grid.requestScrollToItem(pager.settledPage)
-                        if (cursor != null && error == null && pager.settledPage >= posts.size - 3) loadMore()
-                    }
-                    VerticalPager(pager, Modifier.fillMaxSize(), key = { posts[it].id }) { index ->
-                        val post = posts[index]
-                        GallerySlide(post, regions.find { it.code == post.regionCode }?.name ?: post.regionCode,
-                            onProfile = {
-                                region = null
-                                sharedAlbum = null
-                                author = Author(post.authorSub, post.authorName, post.authorAvatarUrl)
-                                selectedPage = null
-                            },
-                            onLike = { like(post) }, onComments = { comments = post },
-                            onPlan = { plan = post },
-                            onReport = {
-                                actions.launch {
-                                    aws.submitReport(CreateReportRequest(targetType = "thread", targetId = post.id,
-                                        regionCode = post.regionCode, reason = "Photo flagged for review"))
-                                        .onSuccess { notice("Sent for review.") }
-                                        .onFailure { notice(it.message ?: "Couldn’t report photo.") }
-                                }
-                            })
+                    } else if (posts.isNotEmpty()) {
+                        val pager = rememberPagerState(initialPage = selectedPage!!.coerceAtMost(posts.lastIndex)) { posts.size }
+                        LaunchedEffect(pager.settledPage, cursor, loading, error) {
+                            grid.requestScrollToItem(pager.settledPage)
+                            if (cursor != null && error == null && pager.settledPage >= posts.size - 3) loadMore()
+                        }
+                        VerticalPager(pager, Modifier.fillMaxSize(), key = { posts[it].id }) { index ->
+                            val post = posts[index]
+                            GallerySlide(post, regions.find { it.code == post.regionCode }?.name ?: post.regionCode,
+                                onProfile = {
+                                    region = null
+                                    sharedAlbum = null
+                                    author = Author(post.authorSub, post.authorName, post.authorAvatarUrl)
+                                    selectedPage = null
+                                },
+                                onLike = { like(post) }, onComments = { comments = post },
+                                onPlan = { plan = post },
+                                onReport = {
+                                    actions.launch {
+                                        aws.submitReport(CreateReportRequest(targetType = "thread", targetId = post.id,
+                                            regionCode = post.regionCode, reason = "Photo flagged for review"))
+                                            .onSuccess { notice("Sent for review.") }
+                                            .onFailure { notice(it.message ?: "Couldn’t report photo.") }
+                                    }
+                                })
+                        }
                     }
                 }
+                SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
             }
-            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
         }
     }
 }

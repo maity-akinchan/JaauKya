@@ -1,5 +1,11 @@
 package com.jaaukya.app
 
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -46,7 +52,7 @@ fun FailClosedGateScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
+                .safeDrawingPadding().imePadding()
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -120,8 +126,8 @@ fun AuthGateScreen(
     val scope = rememberCoroutineScope()
     var mode by rememberSaveable { mutableStateOf("signin") } // signin | signup | confirm
     var displayName by rememberSaveable { mutableStateOf("") }
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf(aws.lastEmail()) }
+    var password by remember { mutableStateOf("") }
     var verificationCode by rememberSaveable { mutableStateOf("") }
     var busy by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable(initialError) { mutableStateOf(initialError) }
@@ -134,7 +140,7 @@ fun AuthGateScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
+                .safeDrawingPadding().imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             contentAlignment = Alignment.Center,
@@ -244,23 +250,30 @@ fun AuthGateScreen(
                     }
 
                     OutlinedTextField(
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         value = email,
                         onValueChange = { email = it },
                         label = { Text("Email") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
                     )
+                    if (mode == "signin" && email.isNotBlank() && email == aws.lastEmail()) {
+                        TextButton(onClick = { aws.forgetEmail(); email = ""; password = "" }) { Text("Use another account") }
+                    }
 
                     if (mode == "signin" || mode == "signup") {
                         OutlinedTextField(
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             value = password,
                             onValueChange = { password = it },
                             label = { Text("Password") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().semantics {
+                                contentType = if (mode == "signin") ContentType.Password else ContentType.NewPassword
+                            },
                         )
                     }
 

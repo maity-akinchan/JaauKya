@@ -358,6 +358,7 @@ private fun StopsStep(trip: Trip, aws: AwsGatewayClient?, onUpdate: (Trip) -> Un
         StopCard(
             number = pos + 1,
             stop = stop,
+            destination = trip.destination,
             canUp = pos > 0,
             canDown = pos < dayStops.lastIndex,
             onMove = { dir ->
@@ -404,12 +405,14 @@ private fun StopsTotal(trip: Trip) {
 private fun StopCard(
     number: Int,
     stop: Stop,
+    destination: String,
     canUp: Boolean,
     canDown: Boolean,
     onMove: (Int) -> Unit,
     onRemove: () -> Unit,
     onChange: (Stop) -> Unit,
 ) {
+    val context = LocalContext.current
     var time by remember(stop.time) { mutableStateOf(stop.time) }
     var cost by remember(stop.cost) { mutableStateOf(stop.cost?.let { (it / 100).toString() }.orEmpty()) }
     Panel(padding = 14.dp) {
@@ -420,7 +423,13 @@ private fun StopCard(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(stop.title, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = JaauKyaColors.Charcoal, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (stop.latitude == null) Text("Not pinned on map", fontSize = 11.sp, color = JaauKyaColors.StatusAmber)
+                val pin = if (stop.latitude != null && stop.longitude != null) Coordinates(stop.latitude, stop.longitude) else null
+                Text(if (pin == null) "Search Maps" else "View on map",
+                    modifier = Modifier.clickable {
+                        AndroidIntegrations.openInMaps(context, "${stop.title}, $destination", pin)
+                    }.padding(vertical = 8.dp),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.CoralDeep)
+
             }
             IconButton(onClick = { onMove(-1) }, enabled = canUp, modifier = Modifier.size(34.dp)) { Icon(Icons.Rounded.KeyboardArrowUp, "Move up") }
             IconButton(onClick = { onMove(1) }, enabled = canDown, modifier = Modifier.size(34.dp)) { Icon(Icons.Rounded.KeyboardArrowDown, "Move down") }
@@ -497,43 +506,18 @@ private fun ReviewStep(trip: Trip, onUpdate: (Trip) -> Unit) {
     }
 }
 
-/** Lightweight offline route map: pinned origin, stops (numbered) and destination connected in order. */
 @Composable
 private fun RoutePreview(trip: Trip, stops: List<Stop>) {
-    data class Pt(val c: GeoCoords, val label: String, val color: Color)
-    val pts = buildList {
-        trip.originCoords?.let { add(Pt(it, "S", JaauKyaColors.StatusGreen)) }
-        stops.forEachIndexed { i, s -> if (s.latitude != null && s.longitude != null) add(Pt(GeoCoords(s.latitude, s.longitude), "${i + 1}", JaauKyaColors.Coral)) }
-        trip.destinationCoords?.let { add(Pt(it, "D", JaauKyaColors.Charcoal)) }
+    val pins = tripWaypoints(trip).filter { it.kind != "stay" }
+    var selected by remember(trip.id) { mutableStateOf("dest") }
+    val current = pins.find { it.id == selected } ?: pins.firstOrNull()
+    if (current == null) {
+        Text("Pin a stop to see it on the map", color = JaauKyaColors.Muted)
+        return
     }
-    Box(
-        Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(22.dp)).background(JaauKyaColors.PastelMint),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (pts.isEmpty()) {
-            Text("Pinned places will appear on this route map", fontSize = 12.sp, color = JaauKyaColors.Muted)
-        } else {
-            val line = JaauKyaColors.Charcoal
-            Canvas(Modifier.fillMaxSize().padding(24.dp)) {
-                val minLat = pts.minOf { it.c.lat }; val maxLat = pts.maxOf { it.c.lat }
-                val minLng = pts.minOf { it.c.lng }; val maxLng = pts.maxOf { it.c.lng }
-                val dLat = (maxLat - minLat).coerceAtLeast(0.002); val dLng = (maxLng - minLng).coerceAtLeast(0.002)
-                fun pos(c: GeoCoords) = Offset(
-                    ((c.lng - minLng) / dLng * size.width).toFloat(),
-                    (size.height - (c.lat - minLat) / dLat * size.height).toFloat(),
-                )
-                for (i in 1 until pts.size) drawLine(line.copy(alpha = 0.5f), pos(pts[i - 1].c), pos(pts[i].c), strokeWidth = 4f)
-                val paint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.WHITE; textSize = 26f; isFakeBoldText = true; textAlign = android.graphics.Paint.Align.CENTER
-                }
-                pts.forEach { p ->
-                    val o = pos(p.c)
-                    drawCircle(p.color, 22f, o)
-                    drawCircle(Color.White, 22f, o, style = Stroke(3f))
-                    drawIntoCanvas { it.nativeCanvas.drawText(p.label, o.x, o.y + 9f, paint) }
-                }
-            }
-        }
+    TripMapView(current.coords, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(20.dp)))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        pins.forEach { pin -> DarkFilterPill(pin.label, current.id == pin.id, { selected = pin.id }) }
     }
 }
 

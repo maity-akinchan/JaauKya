@@ -94,7 +94,7 @@ private fun EmergencyEditor(trip: Trip, close: () -> Unit) {
     var preview by remember { mutableStateOf<String?>(null) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (it[ACCESS_COARSE_LOCATION] == true || it[ACCESS_FINE_LOCATION] == true) locating = true
-        else notice = "Location permission declined. You can type a landmark below."
+        else notice = "Location permission declined."
     }
 
     if (locating) {
@@ -107,13 +107,13 @@ private fun EmergencyEditor(trip: Trip, close: () -> Unit) {
                         if (!signal.isCanceled && locating) {
                             snapshot = result
                             locating = false
-                            if (result == null) notice = "No recent location available. Check location settings or type a landmark."
+                            if (result == null) notice = "No recent location available. Check location settings."
                         }
                     }
                 } else if (event == Lifecycle.Event.ON_PAUSE) {
                     signal.cancel()
                     locating = false
-                    notice = "Location request stopped. Try again or type a landmark."
+                    notice = "Location request stopped. Try again."
                 }
             }
             lifecycle.addObserver(observer)
@@ -125,7 +125,7 @@ private fun EmergencyEditor(trip: Trip, close: () -> Unit) {
         LaunchedEffect(Unit) {
             delay(15_000)
             locating = false
-            notice = "Location timed out. Try again or type a landmark."
+            notice = "Location timed out. Try again."
         }
     }
 
@@ -143,7 +143,7 @@ private fun EmergencyEditor(trip: Trip, close: () -> Unit) {
         Editor("Check-in", close, {
             locating = false
             if (!urgent && note.isBlank() && snapshot == null) {
-                notice = "Type a note or add your location first."
+                notice = "Choose a nearby place or add your location."
             } else preview = emergencyMessage(trip, note, snapshot, urgent)
         }, "Preview") {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -152,7 +152,7 @@ private fun EmergencyEditor(trip: Trip, close: () -> Unit) {
             }
             if (urgent) Text("In immediate danger in India? Open the dialer and press call.")
             OutlinedButton({ AndroidIntegrations.openDialer(context, "112") }) { Text("Dial 112") }
-            Text("Include one location reading if you wish. There’s no background tracking. You can also type a landmark offline.")
+            Text("Include one location reading if you wish. There’s no background tracking.")
             snapshot?.let { Text(it) }
             when {
                 locating -> TextButton({ locating = false }) { Text("Finding location… Cancel") }
@@ -165,8 +165,8 @@ private fun EmergencyEditor(trip: Trip, close: () -> Unit) {
                 }) { Text("Add my location once") }
             }
             if (notice.isNotBlank()) Text(notice)
-            OutlinedTextField(note, { note = it.take(500) }, Modifier.fillMaxWidth(),
-                label = { Text("Landmark or help needed (optional)") })
+            NearbyPins(trip, "Choose nearby landmark") { pin -> note = "Near ${pin.label} · ${googleMapsUrl(pin.coords)}" }
+            if (note.isNotBlank()) TextButton({ note = "" }) { Text("$note · Remove") }
             if (urgent) Text("Preview includes your planned route, dates, stay and return when available.")
         }
     }
