@@ -3,6 +3,7 @@ import { circleReferral } from "@/lib/share";
 
 import { useEffect, useState } from "react";
 import {
+  CIRCLE_RELATIONS,
   INDIA_REGIONS,
   PREFERRED_LANGUAGES,
   SELF_ASSIGNABLE_ROLES,
@@ -110,6 +111,22 @@ function ProfilePageContent({
       });
   }, [session]);
 
+  useEffect(() => {
+    if (savingContact) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const latest = await fetchCircle(session);
+        if (!active) return;
+        if (latest.some(c => !circle.some(old => old.connectionId === c.connectionId)))
+          setCircleNotice("New connection in your Circle");
+        setCircle(latest);
+      } catch { /* Keep the existing list when offline. */ }
+    };
+    window.addEventListener("focus", refresh);
+    return () => { active = false; window.removeEventListener("focus", refresh); };
+  }, [session, circle, savingContact]);
+
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
     if (!displayName.trim()) return;
@@ -164,7 +181,24 @@ function ProfilePageContent({
     finally { setSavingContact(false); }
   }
 
+  async function updateLabel(connectionId: string, label: string) {
+    setSavingContact(true);
+    setCircleError("");
+    setCircleNotice("");
+    try {
+      const closeFriend = label === "close";
+      const response = await apiFetch(session, "/v1/circle/" + encodeURIComponent(connectionId), {
+        method: "POST", body: JSON.stringify({ relation: closeFriend ? "friend" : label, closeFriend }),
+      });
+      const { connection } = await response.json();
+      setCircle(prev => prev.map(c => c.connectionId === connectionId ? connection : c));
+    } catch (err) {
+      setCircleError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
+    } finally { setSavingContact(false); }
+  }
+
   async function handleRemoveContact(connectionId: string) {
+    if (!window.confirm("Remove from your Circle? Existing trip and family access must be managed separately.")) return;
     setCircleError("");
     try {
       await removeCircleContact(session, connectionId);
@@ -182,7 +216,7 @@ function ProfilePageContent({
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <p className="text-xs font-extrabold uppercase tracking-wider text-[#EE7A44]">
-              Profile & Circle
+              <a href="#circle" className="underline underline-offset-4">Friends &amp; family · {circle.length}</a>
             </p>
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
               {profile.displayName || "Your Profile"}
@@ -337,7 +371,7 @@ function ProfilePageContent({
         </section>
 
         {/* Family & Friends Circle */}
-        <section className="rounded-[28px] bg-white p-5 shadow-xs sm:p-6">
+        <section id="circle" className="scroll-mt-24 rounded-[28px] bg-white p-5 shadow-xs sm:p-6">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-lg font-extrabold text-[#141923]">
               <Users className="h-5 w-5 text-[#EE7A44]" aria-hidden="true" />
@@ -348,7 +382,7 @@ function ProfilePageContent({
             </span>
           </div>
           <p className="mt-1 text-xs text-[#6B7280]">
-            Keep travel companions and family members in one circle for easy plan sharing.
+            Friends see Friends posts. Close friends are preselected for new posts. Share family reviews separately from each trip.
           </p>
 
           <div className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
@@ -385,11 +419,15 @@ function ProfilePageContent({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-sm font-extrabold text-[#141923]">{conn.displayName}</p>
-                      <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold capitalize text-[#EE7A44]">
-                        {conn.relation}
-                      </span>
+                      <select aria-label={`Relationship with ${conn.displayName}`} disabled={savingContact}
+                        className="rounded-full bg-white px-3 py-2 text-xs font-bold capitalize"
+                        value={conn.closeFriend ? "close" : conn.relation}
+                        onChange={e => void updateLabel(conn.connectionId, e.target.value)}>
+                        {CIRCLE_RELATIONS.map(label => <option key={label} value={label}>{label}</option>)}
+                        <option value="close">★ Close friend</option>
+                      </select>
                       <span className="rounded-full bg-[#EAF4F4] px-2.5 py-0.5 text-[10px] font-bold capitalize text-[#141923]">
-                        {conn.role}
+                        {conn.status === "active" ? conn.role : "Unlinked"}
                       </span>
                     </div>
                     {conn.email && (

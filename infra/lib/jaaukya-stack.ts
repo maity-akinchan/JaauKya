@@ -731,7 +731,7 @@ export class JaauKyaStack extends cdk.Stack {
     });
     httpApi.addRoutes({
       path: "/v1/circle/{connectionId}",
-      methods: [apigwv2.HttpMethod.DELETE],
+      methods: [apigwv2.HttpMethod.POST, apigwv2.HttpMethod.DELETE],
       integration: profileIntegration,
     });
 

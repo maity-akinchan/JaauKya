@@ -11,6 +11,7 @@ import {
   GetUserAttributeVerificationCodeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import {
+  CircleRelationSchema,
   CreateCircleConnectionRequestSchema,
   normalizeIndianPhone,
   MatchContactsRequestSchema,
@@ -330,6 +331,17 @@ export function createProfileHandler(
           resolvedContactSub: Boolean(saved.contactSub),
         });
         return jsonResponse(201, { connection: saved });
+      }
+
+      if (method === "POST" && connectionId) {
+        const labels = parseJsonBody(event, z.object({
+          relation: CircleRelationSchema, closeFriend: z.boolean(),
+        }).strict());
+        const connection = await repo.updateCircleLabels(auth.sub, connectionId, {
+          relation: labels.relation, closeFriend: labels.relation === "friend" && labels.closeFriend,
+        });
+        if (!connection) throw new HttpError(404, "CIRCLE_CONNECTION_NOT_FOUND", "Contact not found.");
+        return jsonResponse(200, { connection });
       }
 
       // DELETE /v1/circle/{connectionId}

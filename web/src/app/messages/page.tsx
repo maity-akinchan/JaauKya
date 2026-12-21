@@ -60,6 +60,7 @@ import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 type Kind = "direct" | "group" | "invite";
 type FilterTab = "all" | "direct" | "group" | "trips";
 type Room = {
+  unread?: boolean;
   id: string;
   title: string;
   kind: Kind;
@@ -570,7 +571,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
           title: r.title,
           subtitle,
           kind: r.kind,
-          badge: r.requests.length ? String(r.requests.length) : undefined,
+          badge: r.requests.length ? String(r.requests.length) : r.unread ? "New" : undefined,
           rightLabel: r.kind === "group" ? "Group" : "DM",
           avatarSeed: r.id,
         });
@@ -788,7 +789,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                     <span className="truncate text-xs text-[#6B7280]">
                       {r.ownerName} · {r.slots} open
                     </span>
-                    {(r.requests.length > 0 || r.status === "invited") && (
+                    {(r.unread || r.requests.length > 0 || r.status === "invited") && (
                       <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#EE7A44] px-1.5 text-[10px] font-extrabold text-white">
                         {r.requests.length > 0 ? r.requests.length : "New"}
                       </span>

@@ -106,3 +106,23 @@ The repository has substantial feature code and the JS/TS baseline is healthy: a
 - Test location denial, stale and inaccurate fixes, and an authentic nearby landmark outdoors. Confirm that no manual landmark can be sent and that estimates remain distinguishable from live route results.
 - Verify the Amplify /share route after configuring the Android HTTPS origin. Test expired invites, a valid invite used twice and unauthorized access to a trip.
 - Stories matches authors of visible posts. A standalone people directory and public profile bios remain outside this change.
+
+## Circle and sharing audit
+
+| Action | Who gets access |
+| --- | --- |
+| Profile → Family & Friends → Share invitation | The first eligible account to redeem the link within seven days. Send privately. A mobile lookup finds a profile but does not bind the link to that person. Both accounts get a Circle entry. |
+| Change a relationship in Profile | Updates only your labels. Parent, guardian, sibling and other are outside the Friends story audience. Account mode remains separate. |
+| Stories → Friends | Linked friends selected at publication, including close friends. A verified active friend connection is checked again on read. |
+| Stories → Close friends | Saved close friends are preselected. Review and adjust the recipients on each post. Changing this default leaves historical recipient lists intact. |
+| Stories → Only me or Public | Author only or the general Stories audience, respectively. Tags do not grant access. |
+| Trip → Family review | The organiser chooses a linked recipient and shares a version. Revoke each previously shared version separately. |
+| Trip membership and chats | Managed separately. Removing someone from your own Circle does not remove them from existing trips or chat rooms. |
+
+### Updates and open risks
+
+- The Circle refreshes when returning to Profile. There is no durable invite acceptance inbox or per-device notification for every connection change.
+- Social messages and the room unread marker are written together. Only joined members and owners receive markers. Fetching the matching history clears the current account's marker across devices. This measures retrieval, not whether the person read it. Separate trip planner chat has no such marker.
+- Android and web refresh open chat inboxes. Background push for chats is still outstanding. The SNS family topic and local Android check-in notifications do not guarantee a specific recipient saw the event.
+- Legacy contact creation can resolve verified email without reciprocal acceptance. Removing a Circle entry is one-sided. A future mutual connection model needs migration of existing email links and a review of chat and access revocation.
+- Deploy the API and infrastructure before releasing clients. Existing contacts without a closeFriend field default to unselected. Verify invitation acceptance, separate labels, story access and family revocation using two real accounts.

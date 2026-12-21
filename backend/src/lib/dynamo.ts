@@ -201,6 +201,7 @@ export interface ProfileRepositoryPort {
   getProfileByEmail(email: string): Promise<UserProfile | null>;
   listCircleConnections(ownerSub: string): Promise<CircleConnection[]>;
   putCircleConnection(connection: CircleConnection): Promise<CircleConnection>;
+  updateCircleLabels(ownerSub: string, id: string, labels: Pick<CircleConnection, "relation" | "closeFriend">): Promise<CircleConnection | null>;
   deleteCircleConnection(ownerSub: string, connectionId: string): Promise<boolean>;
 }
 
@@ -1105,8 +1106,11 @@ export class DynamoTripRepository implements FullRepositoryPort {
         { Delete: { TableName: this.tableName, Key: { PK: "INVITE#" + digest, SK: "CIRCLE" },
           ConditionExpression: "ownerSub = :owner AND expiresAt > :now",
           ExpressionAttributeValues: { ":owner": invite.ownerSub, ":now": Math.floor(Date.now() / 1000) } } },
-        ...[connection, reciprocal].map((c) => ({ Put: {
-          TableName: this.tableName, Item: { PK: "USER#" + c.ownerSub, SK: "CIRCLE#" + c.connectionId, entityType: "CIRCLE", connection: c },
+        ...[connection, reciprocal].map((c) => ({ Update: {
+          TableName: this.tableName, Key: { PK: "USER#" + c.ownerSub, SK: "CIRCLE#" + c.connectionId },
+          UpdateExpression: "SET entityType = :type, #c = if_not_exists(#c, :contact)",
+          ExpressionAttributeNames: { "#c": "connection" },
+          ExpressionAttributeValues: { ":type": "CIRCLE", ":contact": c },
         } })),
       ] }));
       return true;
@@ -1144,6 +1148,23 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return connection;
+  }
+
+  async updateCircleLabels(ownerSub: string, id: string, labels: Pick<CircleConnection, "relation" | "closeFriend">) {
+    try {
+      const result = await this.doc.send(new UpdateCommand({
+        TableName: this.tableName, Key: { PK: "USER#" + ownerSub, SK: "CIRCLE#" + id },
+        ConditionExpression: "attribute_exists(PK)",
+        UpdateExpression: "SET #c.#r = :relation, #c.closeFriend = :close",
+        ExpressionAttributeNames: { "#c": "connection", "#r": "relation" },
+        ExpressionAttributeValues: { ":relation": labels.relation, ":close": !!labels.closeFriend },
+        ReturnValues: "ALL_NEW",
+      }));
+      return result.Attributes!.connection as CircleConnection;
+    } catch (err) {
+      if ((err as Error).name === "ConditionalCheckFailedException") return null;
+      throw err;
+    }
   }
 
   async deleteCircleConnection(ownerSub: string, connectionId: string): Promise<boolean> {

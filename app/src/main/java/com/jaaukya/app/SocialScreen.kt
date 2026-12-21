@@ -727,7 +727,7 @@ internal fun SocialScreen(
                                     seed = item.id,
                                     kind = "invite",
                                     trailingLabel = item.status.replaceFirstChar { it.uppercase() },
-                                    badge = item.requests.size.takeIf { it > 0 }?.toString()
+                                    badge = item.requests.size.takeIf { it > 0 }?.toString() ?: "New".takeIf { item.unread }
                                         ?: if (item.status == "invited") "New" else null,
                                     onClick = { requestsOpen = false; selected = item.id; error = "" },
                                 )
@@ -837,7 +837,7 @@ internal fun SocialScreen(
                                     seed = item.id,
                                     kind = item.kind,
                                     trailingLabel = if (item.kind == "group") "Group" else "DM",
-                                    badge = item.requests.size.takeIf { it > 0 }?.toString(),
+                                    badge = item.requests.size.takeIf { it > 0 }?.toString() ?: "New".takeIf { item.unread },
                                     onClick = { selected = item.id; error = "" },
                                     trailingAction = {
                                         IconButton(

@@ -68,7 +68,11 @@ internal fun GalleryComposer(
     var choosingRegion by remember { mutableStateOf(false) }
     var trip by remember { mutableStateOf<Trip?>(null) }
     var visibility by remember { mutableStateOf("private") }
-    val close = remember { mutableStateListOf<String>() }
+    val close = remember(circle) {
+        mutableStateListOf<String>().apply {
+            addAll(linkedGalleryFriends(circle).filter { it.closeFriend }.mapNotNull { it.contactSub }.distinct())
+        }
+    }
     val tags = remember { mutableStateListOf<String>() }
     val linked = linkedGalleryFriends(circle)
     var error by remember { mutableStateOf<String?>(null) }
@@ -89,7 +93,7 @@ internal fun GalleryComposer(
             IconButton(onDismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "Cancel") }
             Text("New post", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             Button(enabled = !busy && photos.isNotEmpty() && region != null &&
-                (visibility != "close_friends" || close.isNotEmpty()) &&
+                (visibility != "close_friends" || close.size in 1..100) &&
                 (visibility != "friends" || linked.size in 1..100),
                 onClick = {
                     val selected = region ?: return@Button

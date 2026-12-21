@@ -49,7 +49,10 @@ it.skipIf(!port)("isolates room messages and prevents oversubscribed invitations
     const {room} = await call("owner",undefined,direct);
     expect((await call("owner",undefined,direct)).room.id).toBe(room.id);
     await call("one",room.id,{action:"message",text:"hello"});
+    expect((await call("owner")).rooms[0].unread).toBe(true);
+    expect((await call("one")).rooms[0].unread).toBe(false);
     expect((await call("owner",room.id)).messages[0].authorSub).toBe("one");
+    expect((await call("owner")).rooms[0].unread).toBe(false);
     await expect(call("two",room.id)).rejects.toMatchObject({statusCode:403});
     const {room:invite} = await call("owner",undefined,{kind:"invite",title:"Hills",memberSubs:["one","two"],slots:1,tripId:trip.id});
     const inbox = await call("one");

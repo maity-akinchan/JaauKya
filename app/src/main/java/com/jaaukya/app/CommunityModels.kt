@@ -80,6 +80,7 @@ data class UserProfile(
 
 @Serializable
 data class CircleContact(
+    val closeFriend: Boolean = false,
     val connectionId: String = UUID.randomUUID().toString(),
     val ownerSub: String = "",
     val displayName: String,

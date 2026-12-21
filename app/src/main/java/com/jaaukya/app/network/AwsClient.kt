@@ -1021,6 +1021,11 @@ class AwsGatewayClient(
         }
     }
 
+    suspend fun updateCircleLabels(id: String, relation: String, close: Boolean) = runSafeCall("Couldn’t update contact.") {
+        val payload = org.json.JSONObject().put("relation", relation).put("closeFriend", close)
+        json.decodeFromString<SingleCircleEnvelope>(authenticatedRequest("circle/$id", payload.toString())).connection
+    }
+
     suspend fun removeCircleContact(connectionId: String): Result<Boolean> =
         runSafeCall("Couldn't save your changes, try again later") {
             val token = requireConfiguredToken()

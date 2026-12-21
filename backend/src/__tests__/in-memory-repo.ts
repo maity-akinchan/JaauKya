@@ -220,6 +220,11 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return connection;
   }
 
+  async updateCircleLabels(ownerSub: string, id: string, labels: Pick<CircleConnection, "relation" | "closeFriend">) {
+    const current = this.circle.get(ownerSub + "#" + id);
+    return current ? this.putCircleConnection({ ...current, ...labels }) : null;
+  }
+
   async deleteCircleConnection(ownerSub: string, connectionId: string): Promise<boolean> {
     return this.circle.delete(`${ownerSub}#${connectionId}`);
   }

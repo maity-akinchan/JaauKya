@@ -15,6 +15,7 @@ internal data class SocialRoom(
     val status: String,
     val slots: Int = 0,
     val tripId: String? = null,
+    val unread: Boolean = false,
     val requests: List<JoinRequest> = emptyList(),
 ) {
     val canChat get() = status == "joined" || status == "owner"

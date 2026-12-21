@@ -50,7 +50,9 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
     let active = true;
     void fetchCircle(session).then((data) => {
       if (!active) return;
-      setContacts(data.filter((contact) => contact.status === "active" && contact.relation === "friend" && contact.contactSub && contact.contactSub !== session.sub));
+      const linked = data.filter((contact) => contact.status === "active" && contact.relation === "friend" && contact.contactSub && contact.contactSub !== session.sub);
+      setContacts(linked);
+      setAudienceSubs(linked.filter(c => c.closeFriend).map(c => c.contactSub!));
       setCircleStatus("ready");
     }).catch(() => { if (active) setCircleStatus("error"); });
     void fetchTrips(session).then((data) => {
@@ -110,7 +112,7 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
       }
       const post = await createThread(session, {
         regionCode, title: title.trim(), body: body.trim(), postType: "spot_highlight", mediaIds, visibility,
-        audienceSubs: visibility === "close_friends" ? audienceSubs : undefined,
+        audienceSubs: visibility === "friends" ? contacts.map(c => c.contactSub!) : visibility === "close_friends" ? audienceSubs : undefined,
         taggedSubs,
         tripId: tripId || undefined,
       });

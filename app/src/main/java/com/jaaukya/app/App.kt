@@ -214,6 +214,14 @@ fun JaauKya(
         }
     }
 
+    fun updateCircleLabels(id: String, relation: String, close: Boolean) {
+        scope.launch {
+            aws.updateCircleLabels(id, relation, close)
+                .onSuccess { updated -> circle = circle.map { if (it.connectionId == id) updated else it } }
+                .onFailure { syncNotice = handleApiFailure(it, "Couldn’t update contact.") }
+        }
+    }
+
     fun saveUserProfile(next: UserProfile) {
         syncNotice = ""
         scope.launch {
@@ -427,6 +435,19 @@ fun JaauKya(
                 val maxHomeTab = if (isAdmin) 5 else 4
                 val safeHomeTab = homeTab.coerceIn(0, maxHomeTab)
 
+                val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(activeSession.sub, safeHomeTab, windowFocused) {
+                    if (windowFocused && safeHomeTab == maxHomeTab) {
+                        val previous = circle
+                        aws.fetchCircle().onSuccess { latest ->
+                            if (circle == previous) {
+                                circle = latest
+                                if (latest.any { added -> previous.none { it.connectionId == added.connectionId } })
+                                    syncNotice = "New connection in your Circle"
+                            }
+                        }
+                    }
+                }
                 var inConversation by remember(activeSession.sub) { mutableStateOf(false) }
                 var openMyPhotos by remember(activeSession.sub) { mutableStateOf(false) }
                 Scaffold(
@@ -698,7 +719,7 @@ fun JaauKya(
                                         language = activeProfile.preferredLanguage,
                                         onUpdateTrip = ::updateTrip,
                                     )
-                                    4 -> if (isAdmin) {
+                                    4, 5 -> if (isAdmin && safeHomeTab == 4) {
                                         AdminPortalScreen(
                                             aws = aws,
                                             session = activeSession,
@@ -751,7 +772,7 @@ fun JaauKya(
                                                     }.onFailure { syncNotice = handleApiFailure(it, "This invitation is invalid or expired.") }
                                                 }
                                             },
-                                                                                        onSaveProfile = ::saveUserProfile,
+                                            onSaveProfile = ::saveUserProfile,
                                             onAddCircleContact = { name, email, phone, relation, role ->
                                                 scope.launch {
                                                     aws.addCircleContact(name, email, phone, relation, role)
@@ -764,6 +785,7 @@ fun JaauKya(
                                                         }
                                                 }
                                             },
+                                            onUpdateContact = ::updateCircleLabels,
                                             onRemoveCircleContact = { id ->
                                                 scope.launch {
                                                     aws.removeCircleContact(id)
@@ -773,73 +795,10 @@ fun JaauKya(
                                                         }
                                                 }
                                             },
-                                            onOpenAdminPortal = null,
+                                            onOpenAdminPortal = if (isAdmin) ({ homeTab = 4 }) else null,
                                             onSignOut = { handleSignOut() },
                                         )
                                     }
-                                    5 -> ProfileScreen(
-                                        profile = activeProfile,
-                                        circle = circle,
-                                        regions = regions,
-                                        session = activeSession,
-                                        statusNotice = syncNotice,
-                                        onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
-                                            onFindMobile = { number, result ->
-                                                scope.launch {
-                                                    aws.matchContacts(listOf(hashIndianPhone(number)))
-                                                        .onSuccess { matches ->
-                                                            result(matches.firstOrNull()?.let {
-                                                                "Found ${it.displayName}. Send them an invitation to connect."
-                                                            } ?: "No verified profile found.")
-                                                        }
-                                                        .onFailure { result(it.message ?: "Couldn’t find this person.") }
-                                                }
-                                            },
-                                            onInvite = {
-                                                scope.launch {
-                                                    aws.createCircleInvite().onSuccess { code ->
-                                                        val invitation = AndroidIntegrations.referralLink(invite = code)
-                                                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                                            type = "text/plain"
-                                                            putExtra(android.content.Intent.EXTRA_TEXT, "Join my travel circle on Jaau Kya? $invitation")
-                                                        }
-                                                        context.startActivity(android.content.Intent.createChooser(intent, "Share invitation"))
-                                                    }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t create invite.") }
-                                                }
-                                            },
-                                            onRedeem = { code ->
-                                                scope.launch {
-                                                    aws.redeemCircleInvite(code).onSuccess {
-                                                        aws.fetchCircle().onSuccess { remote -> circle = remote }
-                                                        syncNotice = "You are now connected."
-                                                    }.onFailure { syncNotice = handleApiFailure(it, "This invitation is invalid or expired.") }
-                                                }
-                                            },
-                                                                                    onSaveProfile = ::saveUserProfile,
-                                        onAddCircleContact = { name, email, phone, relation, role ->
-                                            scope.launch {
-                                                aws.addCircleContact(name, email, phone, relation, role)
-                                                    .onSuccess { remote ->
-                                                        circle = listOf(remote.copy(phone = remote.phone ?: phone)) + circle
-                                                        syncNotice = ""
-                                                    }
-                                                    .onFailure { err ->
-                                                        syncNotice = handleApiFailure(err, "Couldn't save your changes, try again later")
-                                                    }
-                                            }
-                                        },
-                                        onRemoveCircleContact = { id ->
-                                            scope.launch {
-                                                aws.removeCircleContact(id)
-                                                    .onSuccess { circle = circle.filterNot { it.connectionId == id } }
-                                                    .onFailure { err ->
-                                                        syncNotice = handleApiFailure(err, "Couldn't save your changes, try again later")
-                                                    }
-                                            }
-                                        },
-                                        onOpenAdminPortal = { homeTab = 4 },
-                                        onSignOut = { handleSignOut() },
-                                    )
                                 }
                             }
                         }

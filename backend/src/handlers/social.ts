@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand, PutCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { applyReactionToggle, CHAT_REACTION_KEYS, extractChatTags } from "@jaaukya/shared";
 import { z } from "zod";
 import type { AuthContext } from "../lib/auth.js";
@@ -71,7 +71,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
     if (!room || !me || me.status === "declined") return;
     if (room.tripId && !await repo.getMemberGrant(room.tripId,
       me.status === "joined" ? sub : room.people[0].sub)) return;
-    return { room, me };
+    return { room, me, unreadId: res.Item?.unread?.[sub] as string | undefined };
   };
   const view = (room: Room, me: Person) => ({
     id: room.id, kind: room.kind, slots: room.slots, status: me.status,
@@ -90,7 +90,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
         ExpressionAttributeValues: { ":pk": "USER#" + sub, ":prefix": "INBOX#" },
         ScanIndexForward: false, Limit: 25, ExclusiveStartKey: cursor }));
       const entries = await Promise.all((page.Items ?? []).map(i => load(i.roomId)));
-      for (const entry of entries) if (entry) rooms.push(view(entry.room, entry.me));
+      for (const entry of entries) if (entry) rooms.push({ ...view(entry.room, entry.me), unread: !!entry.unreadId });
       cursor = page.LastEvaluatedKey;
     } while (cursor);
     return jsonResponse(200, { rooms });
@@ -147,7 +147,17 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
     const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
       KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
       ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" }, Limit: 100, ScanIndexForward: false }));
-    return jsonResponse(200, { messages: (page.Items ?? []).map(item => item.message).reverse() });
+    const messages = (page.Items ?? []).map(item => item.message).reverse();
+    if (current.unreadId && messages.some(m => m.id === current.unreadId)) {
+      // A newer delivery must survive a racing history fetch.
+      await db.send(new UpdateCommand({
+        TableName, Key: key(id), UpdateExpression: "REMOVE #u.#me",
+        ConditionExpression: "#u.#me = :seen",
+        ExpressionAttributeNames: { "#u": "unread", "#me": sub },
+        ExpressionAttributeValues: { ":seen": current.unreadId },
+      })).catch(() => { /* Retry on the next history refresh. */ });
+    }
+    return jsonResponse(200, { messages });
   }
   const input = parseJsonBody(event, action);
   if (input.action === "message") {
@@ -171,7 +181,18 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       authorName: auth.name,
       createdAt: new Date().toISOString(),
     };
-    await db.send(new PutCommand({ TableName, Item: { PK: key(id).PK, SK: "MSG#" + message.createdAt + "#" + message.id, message } }));
+    async function deliver(item: { id: string; createdAt: string; authorSub: string }) {
+      const recipients = room.people.filter(p => p.sub !== item.authorSub && ["joined", "owner"].includes(p.status));
+      const unread = Object.fromEntries(recipients.map(p => [p.sub, item.id]));
+      await db.send(new TransactWriteCommand({ TransactItems: [
+        { Put: { TableName, Item: { PK: key(room.id).PK, SK: "MSG#" + item.createdAt + "#" + item.id, message: item } } },
+        { Update: { TableName, Key: key(room.id), UpdateExpression: "SET #u = :unread",
+          ConditionExpression: "#room.#rev = :rev",
+          ExpressionAttributeNames: { "#u": "unread", "#room": "room", "#rev": "revision" },
+          ExpressionAttributeValues: { ":unread": unread, ":rev": room.revision } } },
+      ] }));
+    }
+    await deliver(message);
     if (room.kind === "group" && /@safar\s*saathi\b/i.test(message.text)) {
       const question = message.text.replace(/@safar\s*saathi\b/gi, "").trim();
       let text = "Ask me a travel planning question. To work on a saved trip, DM me and type #trip.";
@@ -185,9 +206,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       }
       const reply = { id: randomUUID(), text: text.slice(0, 1600), authorSub: "assistant:safarsaathi",
         authorName: "Safar Saathi", createdAt: new Date(Math.max(Date.now(), Date.parse(message.createdAt) + 1)).toISOString() };
-      await db.send(new PutCommand({ TableName, Item: {
-        PK: key(id).PK, SK: "MSG#" + reply.createdAt + "#" + reply.id, message: reply,
-      } })).catch(() => {});
+      await deliver(reply).catch(() => {});
       return jsonResponse(201, { ok: true, message });
     }
     return jsonResponse(201, { ok: true, message });
@@ -245,9 +264,9 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       );
     }
   }
-  writes.push({ Put: { TableName, Item: { ...key(id), room },
-    ConditionExpression: "#room.revision = :old", ExpressionAttributeNames: { "#room": "room" },
-    ExpressionAttributeValues: { ":old": previous } } });
+  writes.push({ Update: { TableName, Key: key(id), UpdateExpression: "SET #room = :room",
+    ConditionExpression: "#room.#rev = :old", ExpressionAttributeNames: { "#room": "room", "#rev": "revision" },
+    ExpressionAttributeValues: { ":old": previous, ":room": room } } });
   try { await db.send(new TransactWriteCommand({ TransactItems: writes })); }
   catch (error) {
     if ((error as Error).name === "TransactionCanceledException") throw conflict();

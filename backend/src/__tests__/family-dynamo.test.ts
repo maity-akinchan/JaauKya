@@ -46,6 +46,13 @@ it.skipIf(!port)("persists family versions and concurrent replies atomically", a
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(await repo.getCircleInvite("test-digest")).toBeNull();
     expect(await repo.listCircleConnections("inviter")).toHaveLength(1);
+    const [saved] = await repo.listCircleConnections("inviter");
+    const labels = { relation: "friend" as const, closeFriend: true };
+    expect(await repo.updateCircleLabels("outsider", saved.connectionId, labels)).toBeNull();
+    expect(await repo.updateCircleLabels("inviter", saved.connectionId, labels)).toMatchObject(labels);
+    await repo.createCircleInvite("repeat", invite);
+    expect(await repo.redeemCircleInvite("repeat", invite, saved, connect(saved.contactSub!, "inviter"))).toBe(true);
+    expect(await repo.listCircleConnections("inviter")).toEqual([{ ...saved, ...labels }]);
     const sample = createSampleManaliTrip();
     const tripId = sample.id;
     const owner = { tripId, userSub: "owner", role: "OWNER" as const };

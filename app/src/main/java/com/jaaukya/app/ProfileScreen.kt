@@ -28,6 +28,7 @@ fun ProfileScreen(
     statusNotice: String,
     onSaveProfile: (UserProfile) -> Unit,
     onAddCircleContact: (displayName: String, email: String?, phone: String?, relation: String, role: String) -> Unit,
+    onUpdateContact: (String, String, Boolean) -> Unit,
     onRemoveCircleContact: (String) -> Unit,
     onOpenAdminPortal: (() -> Unit)? = null,
     onSignOut: () -> Unit,
@@ -51,6 +52,14 @@ fun ProfileScreen(
     var lookupPhone by rememberSaveable { mutableStateOf("") }
     var lookupNotice by remember { mutableStateOf("") }
     var lookupBusy by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<CircleContact?>(null) }
+    removing?.let { contact ->
+        AlertDialog(onDismissRequest = { removing = null },
+            title = { Text("Remove ${contact.displayName}?") },
+            text = { Text("This removes them from your Circle. Manage trip and family access separately.") },
+            confirmButton = { TextButton(onClick = { removing = null; onRemoveCircleContact(contact.connectionId) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
+    }
     var inviteCode by rememberSaveable { mutableStateOf("") }
     var showAddContact by rememberSaveable { mutableStateOf(false) }
     var newContactName by rememberSaveable { mutableStateOf("") }
@@ -226,8 +235,9 @@ fun ProfileScreen(
                 Spacer(Modifier.height(10.dp))
             }
             if (circle.isEmpty()) {
-                Text("Add family or travel friends to keep them updated.", fontSize = 13.sp, color = JaauKyaColors.Muted)
+                Text("Share an invitation to connect.", fontSize = 13.sp, color = JaauKyaColors.Muted)
             } else {
+                Text("Friends see Friends posts. Close friends are preselected for new posts. Share family reviews separately from each trip.", style = MaterialTheme.typography.bodySmall)
                 circle.forEach { contact ->
                     Row(
                         modifier = Modifier
@@ -253,15 +263,30 @@ fun ProfileScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
+                            var expanded by remember(contact.connectionId) { mutableStateOf(false) }
                             Text(contact.displayName, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
                             Text(
                                 listOfNotNull(
-                                    contact.relation.replaceFirstChar { it.uppercase() },
+                                    if (contact.status != "active") "Unlinked" else null,
                                     contact.phone ?: contact.email,
                                 ).joinToString(" · "),
                                 fontSize = 11.sp,
                                 color = JaauKyaColors.Muted,
                             )
+                            Box {
+                                TextButton(onClick = { expanded = true }) {
+                                    Text(if (contact.closeFriend) "★ Close friend ▾" else contact.relation.replaceFirstChar { it.uppercase() } + " ▾")
+                                }
+                                DropdownMenu(expanded, { expanded = false }) {
+                                    (circleRelations + "close friend").forEach { label ->
+                                        DropdownMenuItem(text = { Text(label.replaceFirstChar { it.uppercase() }) }, onClick = {
+                                            expanded = false
+                                            val close = label == "close friend"
+                                            onUpdateContact(contact.connectionId, if (close) "friend" else label, close)
+                                        })
+                                    }
+                                }
+                            }
                         }
                         if (!contact.phone.isNullOrBlank()) {
                             IconButton(onClick = { AndroidIntegrations.openDialer(context, contact.phone) }) {
@@ -271,7 +296,7 @@ fun ProfileScreen(
                                 Icon(Icons.Rounded.Sms, "Message ${contact.displayName}", tint = JaauKyaColors.Charcoal, modifier = Modifier.size(19.dp))
                             }
                         }
-                        IconButton(onClick = { onRemoveCircleContact(contact.connectionId) }) {
+                        IconButton(onClick = { removing = contact }) {
                             Icon(Icons.Rounded.DeleteOutline, "Remove ${contact.displayName}", tint = JaauKyaColors.Muted)
                         }
                     }

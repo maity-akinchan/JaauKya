@@ -339,6 +339,15 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
     expect(invitedConn.contactSub).toBeUndefined();
     expect(invitedConn.status).toBe("invited");
 
+    const label = async (sub: string, relation: string) => await profileHandler(mockEvent({
+      method: "POST", path: "/v1/circle/" + invitedConn.connectionId, sub,
+      pathParameters: { connectionId: invitedConn.connectionId }, body: { relation, closeFriend: true },
+    })) as APIGatewayProxyStructuredResultV2;
+    expect((await label("other", "friend")).statusCode).toBe(404);
+    expect(JSON.parse((await label("self-user-1", "friend")).body!).connection.closeFriend).toBe(true);
+    expect(JSON.parse((await label("self-user-1", "sibling")).body!).connection.closeFriend).toBe(false);
+    expect((await label("self-user-1", "admin")).statusCode).toBe(400);
+
     // Delete circle connection
     const delRes = (await profileHandler(
       mockEvent({
