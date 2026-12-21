@@ -1,4 +1,4 @@
-import type { Trip } from "@jaaukya/shared";
+import type { SafetyRouteEstimate, Trip } from "@jaaukya/shared";
 import { apiFetch } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 
@@ -34,11 +34,7 @@ export type SafetyData = {
   sharing: Sharing;
   checkIns: TripCheckIn[];
 };
-export type RouteEstimate = {
-  distanceMeters: number;
-  durationSeconds?: number;
-  source: "aws-location" | "straight-line";
-};
+export type RouteEstimate = SafetyRouteEstimate;
 
 export async function safetyRequest<T>(
   session: AuthSession,
