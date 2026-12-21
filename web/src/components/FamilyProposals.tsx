@@ -154,8 +154,8 @@ export function FamilyProposals({
         <p className="mt-3 text-xs text-[#6B7280]">Loading circle contacts…</p>
       ) : recipients.length === 0 ? (
         <p className="mt-3 text-xs text-[#6B7280]">
-          Add someone who has a Jaau Kya? account using their account email in{" "}
-          <Link href="/profile" className={linkClass}>Family &amp; Friends Circle</Link>.
+          Connect with a reviewer in{" "}
+          <Link href="/profile#circle" className={linkClass}>My Circle</Link> first.
         </p>
       ) : (
         <form onSubmit={handlePublish} className="mt-3 space-y-3 text-xs font-bold text-[#374151]">
@@ -185,9 +185,10 @@ export function FamilyProposals({
             </label>
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={costs} onChange={(event) => setCosts(event.target.checked)} />
-              Include costs
+              Include costs and check answers
             </label>
           </div>
+          <p className="text-sm">Reviewers can see past and new check-ins and any locations shared with the trip.</p>
           <button
             type="submit"
             disabled={!recipient || publishing || needsReview}

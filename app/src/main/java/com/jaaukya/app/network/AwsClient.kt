@@ -127,6 +127,13 @@ private data class AskRequestPayload(
 private data class AskResponseEnvelope(val analysis: ConcernAnalysis)
 
 @Serializable
+internal data class FamilyUpdate(val message: String, val createdAt: String, val kind: String,
+    val nextUpdateAtIso: String? = null, val mediaId: String? = null)
+
+@Serializable
+private data class FamilyUpdates(val updates: List<FamilyUpdate> = emptyList())
+
+@Serializable
 private data class QuickUpdatePayload(
     val message: String,
     val kind: String = "custom",
@@ -924,6 +931,11 @@ class AwsGatewayClient(
         }
     }
 
+    internal suspend fun familyUpdates(id: String) = runSafeCall("Couldn’t load check-ins.") {
+        json.decodeFromString<FamilyUpdates>(tripRequest("$id/updates")).updates
+            .filter { it.kind != "live_location" && it.mediaId == null }.take(20)
+    }
+
     suspend fun postQuickUpdate(
         tripId: String,
         message: String,
@@ -939,7 +951,7 @@ class AwsGatewayClient(
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't send update right now, try again later")
-            true
+            nextUpdateAtIso == null || !org.json.JSONObject(body).isNull("reminderId")
         }
     }
 

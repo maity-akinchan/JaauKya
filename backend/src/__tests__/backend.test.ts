@@ -568,6 +568,19 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
     await repo.createTrip(manali, { tripId: manali.id, userSub: "aanya-1", role: "OWNER" });
 
     const scheduled: string[] = [];
+    const failedScheduler = createUpdatesHandler(repo, {
+      scheduleCheckInReminder:async()=>{throw new Error("unavailable");}
+    },{publishUpdate:async()=>{}});
+    const send = async(message:string,nextUpdateAtIso:string)=>await failedScheduler(mockEvent({
+      method:"POST",path:"/v1/trips/"+manali.id+"/updates",pathParameters:{tripId:manali.id},
+      sub:"aanya-1",groups:["traveler"],body:{message,nextUpdateAtIso}
+    })) as APIGatewayProxyStructuredResultV2;
+    expect((await send("Late","2000-01-01T00:00:00Z")).statusCode).toBe(400);
+    expect((await send("   ",new Date(Date.now()+3600000).toISOString())).statusCode).toBe(400);
+    const partial=await send("  Arrived  ",new Date(Date.now()+3600000).toISOString());
+    expect(partial.statusCode).toBe(201);
+    expect(JSON.parse(partial.body!)).toMatchObject({reminderId:null,update:{message:"Arrived"}});
+    expect(await repo.listQuickUpdates(manali.id)).toHaveLength(1);
     const notifications: string[] = [];
     const updatesHandler = createUpdatesHandler(
       repo,
@@ -589,12 +602,13 @@ describe("Jaau Kya? AWS Lambda Backend Handlers", () => {
         body: {
           kind: "away",
           message: "Going for snow activities, will check in around 4 PM.",
-          nextUpdateAtIso: "2026-12-27T10:30:00Z",
+          nextUpdateAtIso: new Date(Date.now()+7200000).toISOString(),
         },
       })
     )) as APIGatewayProxyStructuredResultV2;
     expect(postRes.statusCode).toBe(201);
     const { update, reminderId } = JSON.parse(postRes.body!);
+    expect(reminderId).toBeTruthy();
     expect(scheduled).toHaveLength(1);
     expect(notifications[0]).toBe("Jaau Kya? · Trip update Open Jaau Kya? to check for updates.");
 
@@ -669,6 +683,26 @@ describe("Family proposal access", () => {
     }
     return { repo, trip, publishFamilyEvent, askGrounded, request, publish };
   }
+
+  it("uses the linked name and keeps live updates separate from an immutable proposal", async () => {
+    const { request, repo, trip } = await setup();
+    const result = await request("owner","POST","versions",{recipient:"Wrong person",recipientSub:"one",expectedRevision:1});
+    expect(result.data.version.recipient).toBe("Parent");
+    await repo.putQuickUpdate({tripId:trip.id,id:"u",kind:"custom",authorName:"Owner",authorSub:"owner",message:"Arrived",createdAt:new Date().toISOString()});
+    const updates=createUpdatesHandler(repo);
+    const read=async (sub:string)=>await updates(mockEvent({sub,groups:["parent"],method:"GET",path:"/v1/trips/"+trip.id+"/updates",pathParameters:{tripId:trip.id}})) as APIGatewayProxyStructuredResultV2;
+    expect((await request("one","GET","versions/1")).data.updates).toEqual([]);
+    const checkIn = JSON.parse((await read("one")).body!).updates[0];
+    expect(checkIn).toMatchObject({message:"Arrived",authorName:"Trip member"});
+    expect(checkIn.authorSub).toBeUndefined();
+    const grant = await repo.getParentGrant(trip.id,"one");
+    grant!.latestVersion = 999;
+    expect((await read("one")).statusCode).toBe(403);
+    grant!.latestVersion = 1;
+    expect((await read("two")).statusCode).toBe(403);
+    await request("owner","DELETE","versions/1");
+    expect((await read("one")).statusCode).toBe(403);
+  });
 
   it("requires a reviewed revision and an active connection before granting access", async () => {
     const { repo, trip, request, publishFamilyEvent } = await setup();

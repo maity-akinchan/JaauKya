@@ -1170,7 +1170,7 @@ export async function estimateLocationRoute(
 export interface TripQuickUpdate {
   id: string;
   tripId: string;
-  authorSub: string;
+  authorSub?: string;
   authorName: string;
   kind: string;
   message: string;

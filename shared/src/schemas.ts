@@ -321,7 +321,7 @@ export const ConcernAnalysisSchema = z.object({
 export type ConcernAnalysis = z.infer<typeof ConcernAnalysisSchema>;
 
 export const QuickUpdateRequestSchema = z.object({
-  message: z.string().min(1).max(300),
+  message: z.string().trim().min(1).max(300),
   kind: z
     .enum([
       "departed",

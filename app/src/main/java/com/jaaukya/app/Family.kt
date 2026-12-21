@@ -68,7 +68,6 @@ private fun Version.summaryText(draft: Boolean): String = buildString {
 fun Family(
     t: Trip,
     aws: AwsGatewayClient,
-    update: (Trip) -> Unit,
     openFirstDeckOnStart: Boolean = false,
     circle: List<CircleContact> = emptyList(),
     onReload: (Trip) -> Unit = {},
@@ -81,6 +80,8 @@ fun Family(
     }
     var selected by remember(t.id) { mutableStateOf<FamilyReview?>(null) }
     var forwarding by remember(t.id) { mutableStateOf<Pair<Int, Feedback>?>(null) }
+    var sending by remember(t.id) { mutableStateOf(false) }
+    var sentUpdates by remember(t.id) { mutableStateOf(emptyList<String>()) }
     var checkIn by rememberSaveable(t.id) { mutableStateOf(false) }
     var restricted by remember(t.id) { mutableStateOf(false) }
     var versions by remember(t.id) { mutableStateOf(emptyList<Version>()) }
@@ -98,6 +99,9 @@ fun Family(
                 if (it is ConsumerApiException && it.statusCode == 403) restricted = true
                 else notice = it.message ?: "Couldn’t load history."
             }
+        if (!restricted && !sending) aws.familyUpdates(t.id).onSuccess { updates ->
+            if (!sending) sentUpdates = updates.take(3).map { "${it.message} · ${localTime(it.createdAt)}" }
+        }
         busy = false
     }
     LaunchedEffect(t.id) {
@@ -229,12 +233,12 @@ fun Family(
             CoralPillButton(
                 text = "Send",
                 leadingIcon = Icons.AutoMirrored.Rounded.Send,
-                onClick = { checkIn = true },
+                onClick = { if (!busy) checkIn = true },
             )
         }
-        if (t.checkIns.isNotEmpty()) {
+        if (sentUpdates.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            t.checkIns.asReversed().take(3).forEach { line ->
+            sentUpdates.take(3).forEach { line ->
                 Row(
                     modifier = Modifier.padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -292,7 +296,7 @@ fun Family(
                 }
             }
         }, confirmLabel = if (publishing) "Sharing…" else "Share") {
-            if (contacts.isEmpty()) Text("Add a registered family member by email in Profile → Family & Friends to publish.")
+            if (contacts.isEmpty()) Text("Connect in Profile → My Circle, then choose a reviewer.")
             contacts.forEach { person ->
                 FilterChip(
                     selected = person == contact,
@@ -304,6 +308,7 @@ fun Family(
             FamilyField("Any check-in plans? (optional)", promise) { promise = it.take(200) }
             FamilyToggle("Include consented names", names) { names = it }
             FamilyToggle("Include quotes & answers", costs) { costs = it }
+            Text("Reviewers can see past and new check-ins and any locations shared with the trip.")
             TextButton(enabled = !publishing, onClick = {
                 preview = t.publish(contact?.displayName ?: "Family", note.trim(), names, costs, promise.trim()).versions.last()
             }) { Text("Preview draft") }
@@ -316,33 +321,38 @@ fun Family(
         val presets = listOf("We’ve departed", "We’ve arrived", "Checked into hotel", "Away — back in 2h")
         var value by rememberSaveable { mutableStateOf(presets.first()) }
         var scheduleReminder by rememberSaveable { mutableStateOf(false) }
-        Editor("Quick update", { checkIn = false }, {
+        Editor("Quick update", { if (!sending) checkIn = false }, {
+            if (sending) return@Editor
             if (value.isBlank()) {
                 context.tell("Write an update")
             } else {
-                val message = "${value.trim()} · ${now()}"
-                update(t.copy(checkIns = t.checkIns + message))
+                val message = value.trim()
                 val nextIso = if (scheduleReminder) Instant.now().plus(2, ChronoUnit.HOURS).toString() else null
+                val kind = when (message) {
+                    presets[0] -> "departed"
+                    presets[1] -> "arrived"
+                    presets[2] -> "hotel_checkin"
+                    presets[3] -> "away"
+                    else -> "custom"
+                }
+                sending = true
                 scope.launch {
-                    aws.postQuickUpdate(t.id, value.trim(), if (scheduleReminder) "away" else "custom", nextIso)
-                        .onSuccess {
-                            update(t.copy(checkIns = t.checkIns + message))
-                            if (scheduleReminder) {
-                                AndroidIntegrations.postCheckInNotification(
-                                    context = context,
-                                    title = "Check-in reminder set",
-                                    body = "Remember to send an update home about ${t.title} in 2 hours.",
-                                )
-                            }
+                    aws.postQuickUpdate(t.id, message, kind, nextIso)
+                        .onSuccess { scheduled ->
+                            sentUpdates = listOf("$message · ${now()}") + sentUpdates
                             checkIn = false
-                            context.shareNote(message)
+                            context.tell(when {
+                                !scheduled -> "Check-in saved. Reminder unavailable."
+                                nextIso != null -> "Check-in saved. Reminder scheduled."
+                                else -> "Check-in saved."
+                            })
                         }
-                        .onFailure { err ->
-                            context.tell(err.message ?: "Couldn't send update right now, try again later")
-                        }
+                        .onFailure { context.tell(it.message ?: "Couldn’t send update.") }
+                    sending = false
                 }
             }
-        }, confirmLabel = "Send") {
+        }, confirmLabel = if (sending) "Sending…" else "Send") {
+            Text("Trip members and active family reviewers can see check-ins.")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 presets.forEach { preset ->
                     DarkFilterPill(
@@ -355,8 +365,8 @@ fun Family(
                     )
                 }
             }
-            FamilyField("Message", value) { value = it }
-            FamilyToggle("Remind me in 2 hrs", scheduleReminder) { scheduleReminder = it }
+            FamilyField("Message", value) { if (!sending) value = it.take(300) }
+            FamilyToggle("Schedule a check-in reminder in 2 hrs", scheduleReminder) { if (!sending) scheduleReminder = it }
         }
     }
 
@@ -458,6 +468,7 @@ internal fun FamilySwipeDeckDialog(
     val version = review.version
     val slideLabels = buildList {
         addAll(listOf("Why", "Group", "Plan", "Quotes", "Checks"))
+        if (!draft && !version.revoked) add("Updates")
         if (!draft && !version.revoked) add(if (reviewer) "Ask & give feedback" else "Ask")
     }
     val pagerState = rememberPagerState(pageCount = { slideLabels.size })
@@ -679,6 +690,8 @@ internal fun FamilySwipeDeckDialog(
                         4 -> {
                             StatusPill("$answered of ${trip.tasks.size} answered", JaauKyaColors.PastelMint, JaauKyaColors.StatusGreen)
                             Spacer(Modifier.height(12.dp))
+                            if (!draft && trip.tasks.isNotEmpty()) Text("As shared in v${version.number}", style = MaterialTheme.typography.bodySmall)
+                            if (trip.tasks.isEmpty()) Text("No checks shared in this version.")
                             trip.tasks.forEach { task ->
                                 val st = trip.status(task)
                                 Column(
@@ -692,14 +705,15 @@ internal fun FamilySwipeDeckDialog(
                                     Text(task.question, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = task.answer?.let { "${it.text} · ${it.owner} (${it.date})" } ?: st,
+                                        text = task.answer?.takeUnless { st == "Check again" }?.let { "$st · ${it.text} · ${it.owner} (${it.date})" } ?: st,
                                         fontSize = 12.sp,
                                         color = if (st == "Answered") JaauKyaColors.StatusGreen else JaauKyaColors.StatusAmber,
                                     )
                                 }
                             }
                         }
-                        5 -> {
+                        5 -> FamilyUpdatesPanel(aws,trip.id,pagerState.currentPage == page,onClose)
+                        6 -> {
                             if (reviewer) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     DarkFilterPill("Ask about the plan", !feedbackOpen, { feedbackOpen = false })
@@ -797,4 +811,47 @@ private fun FamilyFeedbackForm(aws: AwsGatewayClient, version: Version, question
         }) { Text("Let’s talk") }
     }
     if (status.isNotEmpty()) Text(status)
+}
+
+private fun localTime(iso: String) = runCatching {
+    java.time.format.DateTimeFormatter.ofPattern("d MMM · h:mm a").withZone(java.time.ZoneId.systemDefault()).format(Instant.parse(iso))
+}.getOrDefault(iso)
+
+@Composable
+private fun FamilyUpdatesPanel(aws: AwsGatewayClient, tripId: String, active: Boolean, close: () -> Unit) {
+    val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    var entries by remember(tripId) { mutableStateOf<List<com.jaaukya.app.network.FamilyUpdate>?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    LaunchedEffect(tripId,active,focused,retry) {
+        if (!active || !focused) return@LaunchedEffect
+        while (true) {
+            aws.familyUpdates(tripId).onSuccess { entries = it; failed = false }.onFailure {
+                entries = null
+                failed = true
+                if ((it as? ConsumerApiException)?.statusCode in listOf(403,404)) {
+                    context.tell("This trip is no longer shared.")
+                    close()
+                    return@LaunchedEffect
+                }
+            }
+            kotlinx.coroutines.delay(30000)
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Recent check-ins", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        TextButton(onClick = { retry++ }) { Text("Refresh") }
+    }
+    when {
+        failed -> Text("Couldn’t refresh check-ins. Try again.")
+        entries == null -> LinearProgressIndicator()
+        entries.isNullOrEmpty() -> Text("No check-ins yet.")
+        else -> entries.orEmpty().forEach { entry ->
+            Text(entry.message, fontWeight = FontWeight.SemiBold)
+            Text(localTime(entry.createdAt), style = MaterialTheme.typography.bodySmall)
+            entry.nextUpdateAtIso?.let { Text("Planned check-in · ${localTime(it)}", style = MaterialTheme.typography.bodySmall) }
+            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+        }
+    }
 }

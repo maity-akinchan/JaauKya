@@ -639,7 +639,6 @@ fun JaauKya(
                                                     Family(
                                                         t = currentTrip,
                                                         aws = aws,
-                                                        update = ::updateTrip,
                                                         openFirstDeckOnStart = openFamilyDeckOnStart,
                                                         circle = circle,
                                                         onReload = { latest ->

@@ -5,7 +5,7 @@ import { TripMapCard } from "@/components/TripMapCard";
 import { EmergencyCard } from "@/components/EmergencyCard";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   activePlan,
   calculateCost,
@@ -34,11 +34,13 @@ import type { AuthSession } from "@/lib/auth";
 import {
   apiFetch,
   fetchProposalDetail,
+  fetchTripUpdates,
+  type TripQuickUpdate,
   fetchTripPlanForPreview,
   submitParentFeedback,
   type ProposalDetailResponse,
 } from "@/lib/api";
-import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
+import { ApiClientError, CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
 
 const SLIDE_TITLES = [
@@ -113,6 +115,39 @@ function TripDetailContent({
   const [savingCheck, setSavingCheck] = useState(false);
   const [checkNotice, setCheckNotice] = useState("");
   const [slide, setSlide] = useState(0);
+  const [records, setRecords] = useState<TripQuickUpdate[] | null>(null);
+  const [updateError, setUpdateError] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const addUpdate = useCallback((saved: TripQuickUpdate) => {
+    setRecords(prev => [saved, ...(prev ?? []).filter(u => u.id !== saved.id)]);
+    setUpdateError(false);
+  }, []);
+  const authorized = !!data && !data.version.revoked;
+  useEffect(() => {
+    if (!authorized) return;
+    let closed = false;
+    let loading = false;
+    async function load() {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const latest = await fetchTripUpdates(session, tripId);
+        if (!closed) { setRecords(latest); setUpdateError(false); }
+      } catch (error) {
+        if (closed) return;
+        setRecords(null);
+        setUpdateError(true);
+        if (error instanceof ApiClientError && [401,403,404].includes(error.statusCode)) {
+          setData(null);
+          setLoadError("Trip access unavailable. Return home to refresh.");
+        }
+      } finally { loading = false; }
+    }
+    void load();
+    const timer = window.setInterval(load, 30000);
+    document.addEventListener("visibilitychange", load);
+    return () => { closed = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+  }, [authorized, session, tripId, refresh]);
 
   // Voice & Q&A state
   const [draft, setDraft] = useState("");
@@ -200,7 +235,8 @@ function TripDetailContent({
     );
   }
 
-  const { version, previousVersionNumber, diffSincePrevious, updates } = data;
+  const { version, previousVersionNumber, diffSincePrevious } = data;
+  const updates = (records ?? []).filter(u => u.kind !== "live_location" && !u.mediaId).slice(0,20);
   const trip = version.trip;
   const plan = activePlan(trip);
   const cost = version.costs ? calculateCost(trip) : null;
@@ -287,6 +323,8 @@ function TripDetailContent({
 
         <div className="mt-4">
           <TripMapCard
+            updates={records ?? []}
+            onUpdate={addUpdate}
             session={session}
             trip={trip}
             canEdit={isPreviewMode}
@@ -486,10 +524,11 @@ function TripDetailContent({
           {activeSlide === "Checks" && (
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase text-[#EE7A44]">
-                Group checklist ({answeredCount} of {trip.tasks.length} answered)
+                {isPreviewMode ? "Group checklist" : "Checks at v" + version.number} ({answeredCount} of {trip.tasks.length} answered)
               </p>
               {checkForm()}
               {checkNotice && <p role="status" className="text-sm">{checkNotice}</p>}
+              {!trip.tasks.length && !isPreviewMode && <p>No checks shared in this version.</p>}
               {trip.tasks.map((task) => {
                 const st = evaluateTaskStatus(trip, task);
                 const ans = task.answers[task.answers.length - 1];
@@ -508,7 +547,7 @@ function TripDetailContent({
                       </span>
                     </div>
                     {checkForm(task.id)}
-                    {ans && (
+                    {ans && st !== "Check again" && (
                       <p className="mt-1.5 text-xs text-[#6B7280]">
                         {ans.text} · <strong className="text-[#141923]">{ans.owner}</strong> ({ans.date})
                       </p>
@@ -521,17 +560,24 @@ function TripDetailContent({
 
           {activeSlide === "Updates" && (
             <div className="space-y-3">
-              <p className="text-xs font-bold uppercase text-[#EE7A44]">Recent updates</p>
-              {updates.length === 0 ? (
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase text-[#EE7A44]">Recent check-ins</p>
+                {!version.revoked && <button className="rounded-full bg-white px-4 py-2 text-sm font-bold" onClick={()=>setRefresh(n=>n+1)}>Refresh</button>}
+              </div>
+              {version.revoked ? <p>Sharing ended for this version.</p>
+                : updateError ? <p role="alert">Couldn’t refresh check-ins. Try again.</p>
+                : !records ? <p role="status">Loading check-ins…</p>
+                : updates.length === 0 ? (
                 <p className="text-sm text-[#6B7280]">No travel check-ins posted yet.</p>
               ) : (
                 updates.map((u) => (
                   <div key={u.id} className="rounded-2xl bg-[#EAF4F4] p-3.5 text-sm">
-                    <p className="font-bold text-[#141923]">{u.authorName}</p>
+                    {isPreviewMode && <p className="font-bold text-[#141923]">{u.authorName}</p>}
                     <p className="mt-0.5 text-[#141923]">{u.message}</p>
                     <p className="mt-1 inline-flex items-center gap-1 text-xs text-[#6B7280]">
                       <Clock className="h-3 w-3" aria-hidden="true" /> {new Date(u.createdAt).toLocaleString()}
                     </p>
+                    {u.nextUpdateAtIso && <p className="text-xs">Planned check-in · {new Date(u.nextUpdateAtIso).toLocaleString()}</p>}
                   </div>
                 ))
               )}

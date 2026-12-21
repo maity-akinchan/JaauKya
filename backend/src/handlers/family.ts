@@ -159,7 +159,7 @@ export function createFamilyHandler(
           tasks: current.tasks.map((task) => ({ ...task, frozenStatus: null })),
         };
         const { version } = projectFamilyVersion(hydratedTrip, {
-          recipient: body.recipient,
+          recipient: recipient.displayName,
           recipientSub: body.recipientSub,
           note: body.note,
           promise: body.promise,
@@ -220,6 +220,7 @@ export function createFamilyHandler(
           version,
           previousVersionNumber: previous?.number ?? null,
           diffSincePrevious,
+          // Live check-ins use the separately authorized updates endpoint.
           updates: isMember ? await repo.listQuickUpdates(tripId) : [],
         });
       }

@@ -37,7 +37,7 @@ class AwsSchedulerPort implements SchedulerPort {
     dueAtIso: string;
     payload: { tripId: string; reminderId: string; authorName: string; createdAt: string };
   }): Promise<void> {
-    if (!this.targetArn || !this.roleArn) return;
+    if (!this.targetArn || !this.roleArn) throw new Error("Scheduler is not configured");
     // EventBridge at() expression uses YYYY-MM-DDThh:mm:ss without trailing Z
     const atTimestamp = input.dueAtIso.replace(/\.\d{3}Z$/, "").replace(/Z$/, "");
     await this.client.send(
@@ -90,12 +90,16 @@ export function createUpdatesHandler(
 
       if (method === "GET") {
         const isMember = (await repo.getMemberGrant(tripId, auth.sub)) !== null;
-        const parentGrant = await repo.getParentGrant(tripId, auth.sub);
-        const isGuardian = parentGrant !== null && !parentGrant.revoked;
-        if (!isMember && !isGuardian) {
+        if (isMember) return jsonResponse(200, { updates: await repo.listQuickUpdates(tripId) });
+        const grant = await repo.getParentGrant(tripId, auth.sub);
+        const version = grant && !grant.revoked ? await repo.getFamilyVersion(tripId, grant.latestVersion) : null;
+        if (!version || version.revoked || version.recipientSub !== auth.sub) {
           throw new HttpError(403, "ACCESS_DENIED", "Not authorized to read updates for this trip.");
         }
-        return jsonResponse(200, { updates: await repo.listQuickUpdates(tripId) });
+        // Don't reveal member identities or view-once receipts through a family review.
+        const updates = (await repo.listQuickUpdates(tripId)).map(({ authorSub, authorName, viewedBy, ...update }) =>
+          ({ ...update, authorName: "Trip member" }));
+        return jsonResponse(200, { updates });
       }
 
       if (method === "POST") {
@@ -104,6 +108,8 @@ export function createUpdatesHandler(
 
         const body = parseJsonBody(event, QuickUpdateRequestSchema);
         const nowIso = new Date().toISOString();
+        if (body.nextUpdateAtIso && Date.parse(body.nextUpdateAtIso) <= Date.parse(nowIso))
+          throw new HttpError(400, "INVALID_REMINDER", "Choose a future check-in time.");
         const update = {
           id: `upd-${crypto.randomUUID()}`,
           tripId,
@@ -134,27 +140,33 @@ export function createUpdatesHandler(
 
         let reminderId: string | null = null;
         if (body.nextUpdateAtIso) {
-          reminderId = `rem-${crypto.randomUUID().slice(0, 12)}`;
-          const scheduleName = `jk-${reminderId}`;
-          await repo.putReminder({
-            id: reminderId,
-            tripId,
-            scheduleName,
-            dueAtIso: body.nextUpdateAtIso,
-            createdAt: nowIso,
-            authorName: auth.name,
-            cancelled: false,
-          });
-          await scheduler.scheduleCheckInReminder({
-            scheduleName,
-            dueAtIso: body.nextUpdateAtIso,
-            payload: {
+          try {
+            reminderId = `rem-${crypto.randomUUID().slice(0, 12)}`;
+            const scheduleName = `jk-${reminderId}`;
+            await repo.putReminder({
+              id: reminderId,
               tripId,
-              reminderId,
-              authorName: auth.name,
+              scheduleName,
+              dueAtIso: body.nextUpdateAtIso,
               createdAt: nowIso,
-            },
-          });
+              authorName: auth.name,
+              cancelled: false,
+            });
+            await scheduler.scheduleCheckInReminder({
+              scheduleName,
+              dueAtIso: body.nextUpdateAtIso,
+              payload: {
+                tripId,
+                reminderId,
+                authorName: auth.name,
+                createdAt: nowIso,
+              },
+            });
+          } catch {
+            // The update is already durable. A retry would duplicate the check-in.
+            logStructured("WARN","reminder_schedule_failed",{tripId,updateId:update.id});
+            reminderId = null;
+          }
         }
 
         logStructured("INFO", "quick_update_recorded", { tripId, updateId: update.id, reminderId });

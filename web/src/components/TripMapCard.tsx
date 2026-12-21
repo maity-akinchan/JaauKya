@@ -23,7 +23,6 @@ import {
 import type { AuthSession } from "@/lib/auth";
 import {
   estimateLocationRoute,
-  fetchTripUpdates,
   postTripUpdate,
   searchLocationPlaces,
   type LocationSearchResult,
@@ -41,7 +40,11 @@ export function TripMapCard({
   trip,
   canEdit,
   onSaveTrip,
+  updates,
+  onUpdate,
 }: {
+  updates: TripQuickUpdate[];
+  onUpdate: (update: TripQuickUpdate) => void;
   session: AuthSession;
   trip: Trip;
   canEdit: boolean;
@@ -98,7 +101,6 @@ export function TripMapCard({
   const [sharingLive, setSharingLive] = useState(false);
   const [autoCheckIn, setAutoCheckIn] = useState(false);
   const [routeSummary, setRouteSummary] = useState<{ distanceKm: number; etaLabel: string; label: string } | null>(null);
-  const [updates, setUpdates] = useState<TripQuickUpdate[]>([]);
   const [statusMsg, setStatusMsg] = useState("");
   const [sendingCheckIn, setSendingCheckIn] = useState(false);
 
@@ -113,23 +115,6 @@ export function TripMapCard({
 
   const activeWaypoint = waypoints.find((w) => w.id === selectedId) ?? waypoints.find(w => w.kind === "destination") ?? waypoints[0] ?? null;
 
-
-  useEffect(() => {
-    if (canEdit) return;
-    let closed = false;
-    async function refresh() {
-      if (document.hidden) return;
-      try {
-        const records = await fetchTripUpdates(session, trip.id);
-        if (!closed) setUpdates(records);
-      } catch {
-        if (!closed) setUpdates([]);
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(refresh, 30000);
-    return () => { closed = true; window.clearInterval(timer); };
-  }, [session, trip.id, canEdit]);
 
   const latestSharedFix = useMemo(
     () => updates.find((u) => u.latitude !== undefined && u.longitude !== undefined) ?? null,
@@ -160,15 +145,15 @@ export function TripMapCard({
           checkpointName: opts.checkpointName,
           autoDetected: opts.autoDetected,
         });
-        setUpdates((prev) => [saved, ...prev]);
-        setStatusMsg(opts.checkpointName ? `Update sent: ${opts.checkpointName}` : "Check-in shared with your dear ones.");
+        onUpdate(saved);
+        setStatusMsg(opts.checkpointName ? `Update sent: ${opts.checkpointName}` : "Check-in saved.");
       } catch {
         setStatusMsg("Couldn’t share this update right now. Try again.");
       } finally {
         setSendingCheckIn(false);
       }
     },
-    [sendingCheckIn, session, trip.id]
+    [sendingCheckIn, session, trip.id, onUpdate]
   );
 
   // Live location tracking & automatic ETA / arrival check
