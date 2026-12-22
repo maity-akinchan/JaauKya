@@ -381,6 +381,10 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return clone;
   }
 
+  async deleteThread(threadId: string): Promise<boolean> {
+    return this.threads.delete(threadId);
+  }
+
   async materializeThread(thread: CommunityThread): Promise<CommunityThread> {
     const existing = this.threads.get(thread.id);
     if (existing) return existing;

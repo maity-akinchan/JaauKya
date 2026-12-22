@@ -232,6 +232,7 @@ export interface CommunityRepositoryPort {
   listRegionThreads(regionCode: string): Promise<CommunityThread[]>;
   getThread(threadId: string): Promise<CommunityThread | null>;
   putThread(thread: CommunityThread): Promise<CommunityThread>;
+  deleteThread?(threadId: string): Promise<boolean>;
   materializeThread(thread: CommunityThread): Promise<CommunityThread>;
   listThreadComments(threadId: string): Promise<CommunityComment[]>;
   addThreadComment(
@@ -1655,6 +1656,21 @@ export class DynamoTripRepository implements FullRepositoryPort {
       })
     );
     return thread;
+  }
+
+  async deleteThread(threadId: string): Promise<boolean> {
+    const existing = await this.getThread(threadId);
+    if (!existing) return false;
+    await this.doc.send(
+      new DeleteCommand({
+        TableName: this.tableName,
+        Key: {
+          PK: `REGION#${existing.regionCode}`,
+          SK: `THREAD#${existing.createdAt}#${existing.id}`,
+        },
+      })
+    );
+    return true;
   }
 
   async materializeThread(thread: CommunityThread): Promise<CommunityThread> {

@@ -57,6 +57,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
+private data class GuideTurn(
+    val id: String,
+    val fromUser: Boolean,
+    val text: String,
+    val analysis: ConcernAnalysis? = null,
+)
+
 @Composable
 internal fun SocialScreen(
     onOpenCircle: () -> Unit = {},
@@ -70,6 +77,11 @@ internal fun SocialScreen(
     onOpenTrip: (Trip) -> Unit,
     language: String,
     onUpdateTrip: (Trip) -> Unit,
+    onConnected: () -> Unit = {},
+    onInvite: (() -> Unit)? = null,
+    onRedeem: ((String) -> Unit)? = null,
+    onUpdateContact: ((String, String, Boolean) -> Unit)? = null,
+    onRemoveCircleContact: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,6 +89,12 @@ internal fun SocialScreen(
     var selected by remember { mutableStateOf<String?>(null) }
     var selectedTripChat by remember { mutableStateOf<Trip?>(null) }
     var inboxFilter by rememberSaveable { mutableStateOf("all") }
+    var connectSection by rememberSaveable { mutableStateOf("chats") } // "chats" | "people"
+    var peopleCategory by rememberSaveable { mutableStateOf("All") }
+    var inviteCode by rememberSaveable { mutableStateOf("") }
+    var blockVersion by remember { mutableIntStateOf(0) }
+    var blockingPeer by remember { mutableStateOf<String?>(null) }
+    var removingContact by remember { mutableStateOf<CircleContact?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var requestsOpen by remember { mutableStateOf(false) }
     var roomMenuId by remember { mutableStateOf<String?>(null) }
@@ -98,7 +116,11 @@ internal fun SocialScreen(
     var guideJob by remember { mutableStateOf<Job?>(null) }
     val guideTurns = remember {
         mutableStateListOf(
-            Triple("welcome", false, "Namaste! Ask me directly in voice or text. Say a trip name like “check my Manali trip” or tap Live voice for hands-free chat."),
+            GuideTurn(
+                id = "welcome",
+                fromUser = false,
+                text = "Namaste! Ask me directly in voice or text. Say a trip name like “check my Manali trip” or tap Talk live for hands-free chat.",
+            ),
         )
     }
 
@@ -382,14 +404,13 @@ internal fun SocialScreen(
                     selectedTripChat != null -> selectedTripChat?.title ?: "Trip chat"
                     room != null -> room.title
                     creating -> "New chat"
-                    else -> "Chats"
+                    else -> "Connect"
                 },
                 Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.ExtraBold,
             )
             if (showingInbox) {
-                IconButton(onClick = onOpenCircle) { Icon(Icons.Rounded.People, "My Circle") }
                 Surface(
                     onClick = { requestsOpen = true; error = "" },
                     shape = CircleShape,
@@ -476,7 +497,7 @@ internal fun SocialScreen(
                     cancelGuideJob()
                     guideDraft = ""
                     guideNotice = ""
-                    guideTurns.add(Triple(newId(), true, text))
+                    guideTurns.add(GuideTurn(newId(), true, text))
 
                     val matched = matchTripsFromUtterance(text, trips, taggedTrip?.id)
                     var activeTrip = taggedTrip
@@ -491,7 +512,7 @@ internal fun SocialScreen(
                             } else {
                                 "You don't have any trips available yet. Create or open a trip first, then ask me here."
                             }
-                            guideTurns.add(Triple("pick-${newId()}", false, reply))
+                            guideTurns.add(GuideTurn("pick-${newId()}", false, reply))
                             guideVoice.speak(reply, guideLang)
                             return
                         }
@@ -499,7 +520,7 @@ internal fun SocialScreen(
                             showTripPicker = true
                             val names = matched.matches.joinToString(" or ") { it.title }
                             val reply = "I found more than one match: $names. Which trip did you mean?"
-                            guideTurns.add(Triple("amb-${newId()}", false, reply))
+                            guideTurns.add(GuideTurn("amb-${newId()}", false, reply))
                             guideVoice.speak(reply, guideLang)
                             return
                         }
@@ -508,7 +529,7 @@ internal fun SocialScreen(
                             taggedTrip = matched.trip
                             if (matched.question.isBlank()) {
                                 val reply = "Switched to ${matched.trip.title}. What would you like to check or plan?"
-                                guideTurns.add(Triple("ctx-${newId()}", false, reply))
+                                guideTurns.add(GuideTurn("ctx-${newId()}", false, reply))
                                 guideVoice.speak(reply, guideLang)
                                 return
                             }
@@ -529,7 +550,7 @@ internal fun SocialScreen(
                         } else {
                             "Create or open a trip first, then ask me here."
                         }
-                        guideTurns.add(Triple("pick-${newId()}", false, reply))
+                        guideTurns.add(GuideTurn("pick-${newId()}", false, reply))
                         guideVoice.speak(reply, guideLang)
                         return
                     }
@@ -540,13 +561,13 @@ internal fun SocialScreen(
                         aws.askConcern(targetTrip, questionToAsk, guideLang, allowTripEdits = true)
                             .onSuccess { ans ->
                                 val reply = "$autoSelectedPrefix${ans.answerSummary}"
-                                guideTurns.add(Triple(newId(), false, reply))
+                                guideTurns.add(GuideTurn(newId(), false, reply, analysis = ans))
                                 guideVoice.speak(reply, guideLang)
                             }
                             .onFailure {
                                 val fallback = matchConcernLocally(targetTrip, questionToAsk, guideLang)
                                 val reply = "$autoSelectedPrefix${fallback.answerSummary}"
-                                guideTurns.add(Triple(newId(), false, reply))
+                                guideTurns.add(GuideTurn(newId(), false, reply, analysis = fallback))
                                 guideVoice.speak(reply, guideLang)
                             }
                         guideBusy = false
@@ -579,7 +600,13 @@ internal fun SocialScreen(
                             )
                         }
                     }
-                    LiveVoiceButton(aws, guideLang, taggedTrip?.id) { if (guideHandsFree) guideVoice.toggleHandsFree() else guideVoice.interruptNow(false) }
+                    LiveVoiceButton(
+                        aws = aws,
+                        language = guideLang,
+                        tripId = taggedTrip?.id,
+                        onFallbackHandsFree = { if (!guideHandsFree) guideVoice.toggleHandsFree() },
+                        onStart = { if (guideHandsFree) guideVoice.toggleHandsFree() else guideVoice.interruptNow(false) },
+                    )
                     Surface(
                         onClick = { guideVoice.toggleHandsFree() },
                         shape = CircleShape,
@@ -606,7 +633,7 @@ internal fun SocialScreen(
                     }
                 }
 
-                if (guideHandsFree || guideListening || guideSpeaking || guideBusy) {
+                if (guideHandsFree || guideListening || guideSpeaking) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -672,7 +699,7 @@ internal fun SocialScreen(
                                                 guideDraft = pendingTripQuestion
                                                 pendingTripQuestion = ""
                                                 val reply = "Selected ${trip.title}."
-                                                guideTurns.add(Triple(newId(), false, reply))
+                                                guideTurns.add(GuideTurn(newId(), false, reply))
                                                 guideVoice.speak(reply, guideLang)
                                             }) { Text(trip.title.ifBlank { trip.destination }) }
                                         }
@@ -684,16 +711,88 @@ internal fun SocialScreen(
                         },
                     )
                 }
+                if (taggedTrip != null && guideTurns.size <= 3) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("Stay & Plan B", "Return timing", "Budget per person", "Open checks").forEach { chip ->
+                            Surface(
+                                onClick = { sendGuide(chip) },
+                                shape = CircleShape,
+                                color = JaauKyaColors.SurfaceWhite,
+                            ) {
+                                Text(
+                                    chip,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = JaauKyaColors.Charcoal,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (guideBusy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = JaauKyaColors.Coral)
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     reverseLayout = true,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(guideTurns.asReversed(), key = { it.first }) { (_, fromUser, body) ->
-                        Panel(containerColor = if (fromUser) JaauKyaColors.PastelMint else JaauKyaColors.SurfaceWhite) {
-                            Text(if (fromUser) "You" else "SafarSaathi", style = MaterialTheme.typography.labelLarge)
-                            Text(body)
+                    items(guideTurns.asReversed(), key = { it.id }) { turn ->
+                        Panel(containerColor = if (turn.fromUser) JaauKyaColors.PastelMint else JaauKyaColors.SurfaceWhite) {
+                            Text(if (turn.fromUser) "You" else "SafarSaathi", style = MaterialTheme.typography.labelLarge)
+                            Text(turn.text, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                            turn.analysis?.let { analysis ->
+                                Spacer(Modifier.height(6.dp))
+                                val badgeText = when (analysis.groundingStatus) {
+                                    "RECORDED" -> "From trip record"
+                                    "NEEDS_RECHECK" -> "Needs recheck"
+                                    "TIMING_CONFLICT" -> "Timing overlap"
+                                    else -> "Not confirmed yet"
+                                }
+                                StatusPill(
+                                    text = badgeText,
+                                    backgroundColor = if (analysis.groundingStatus == "RECORDED") JaauKyaColors.PastelMint else JaauKyaColors.PastelCream,
+                                    contentColor = if (analysis.groundingStatus == "RECORDED") JaauKyaColors.StatusGreen else JaauKyaColors.CoralDeep,
+                                )
+                                analysis.backupOptionHighlight?.let { backup ->
+                                    Spacer(Modifier.height(6.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(JaauKyaColors.PastelMint)
+                                            .padding(10.dp),
+                                    ) {
+                                        Text(backup.label, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.StatusGreen)
+                                        Text(backup.detail, fontSize = 12.sp, color = JaauKyaColors.Charcoal)
+                                    }
+                                }
+                                if (analysis.followUpPrompts.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        analysis.followUpPrompts.take(3).forEach { prompt ->
+                                            Surface(
+                                                onClick = { sendGuide(prompt) },
+                                                shape = CircleShape,
+                                                color = JaauKyaColors.Canvas,
+                                            ) {
+                                                Text(
+                                                    prompt,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = JaauKyaColors.Charcoal,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -795,6 +894,174 @@ internal fun SocialScreen(
                 }
             }
             room == null -> {
+                blockingPeer?.let { peer ->
+                    AlertDialog(
+                        onDismissRequest = { blockingPeer = null },
+                        title = { Text("Block person?") },
+                        text = { Text("Removes both Circle entries and stops DMs. Shared groups and trips remain.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                blockingPeer = null
+                                scope.launch {
+                                    aws.circleActivity("block", mapOf("peer" to peer)).onSuccess {
+                                        blockVersion++
+                                        onConnected()
+                                    }.onFailure { error = "Couldn’t block this account." }
+                                }
+                            }) { Text("Block", color = JaauKyaColors.StatusRed) }
+                        },
+                        dismissButton = { TextButton(onClick = { blockingPeer = null }) { Text("Cancel") } },
+                    )
+                }
+                removingContact?.let { contact ->
+                    AlertDialog(
+                        onDismissRequest = { removingContact = null },
+                        title = { Text("Remove ${contact.displayName}?") },
+                        text = { Text("This removes both Circle entries. Trip access is managed separately.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                removingContact = null
+                                onRemoveCircleContact?.invoke(contact.connectionId)
+                            }) { Text("Remove", color = JaauKyaColors.StatusRed) }
+                        },
+                        dismissButton = { TextButton(onClick = { removingContact = null }) { Text("Cancel") } },
+                    )
+                }
+
+                // Segmented Connect Switcher: Chats | People (Friends, Close Friends, Family, Invites)
+                Surface(
+                    shape = CircleShape,
+                    color = JaauKyaColors.SurfaceWhite,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("chats" to "Chats", "people" to "Friends & Circle (${circle.size})").forEach { (id, label) ->
+                            val active = connectSection == id
+                            Surface(
+                                onClick = { connectSection = id },
+                                shape = CircleShape,
+                                color = if (active) JaauKyaColors.Charcoal else Color.Transparent,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (active) Color.White else JaauKyaColors.Muted,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (connectSection == "people") {
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                            key(blockVersion) { CircleInbox(aws, onConnected) }
+                        }
+                        if (onInvite != null && onRedeem != null) {
+                            Panel(containerColor = JaauKyaColors.PastelCream) {
+                                Text("Invite friends & family", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = JaauKyaColors.Charcoal)
+                                Spacer(Modifier.height(8.dp))
+                                CoralPillButton("Share invitation link", onInvite, Modifier.fillMaxWidth(), leadingIcon = Icons.Rounded.Share)
+                                Spacer(Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = inviteCode, onValueChange = { inviteCode = it },
+                                        placeholder = { Text("Paste invite link or code") }, singleLine = true,
+                                        shape = CircleShape, modifier = Modifier.weight(1f),
+                                    )
+                                    Button(
+                                        onClick = { onRedeem(inviteCode.trim().substringAfter("#invite=").substringBefore("&")); inviteCode = "" },
+                                        enabled = inviteCode.isNotBlank(),
+                                        shape = CircleShape,
+                                    ) { Text("Join") }
+                                }
+                            }
+                        }
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                            Text("Your Circle", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = JaauKyaColors.Charcoal)
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("All", "Friends", "Close friends", "Family").forEach { label ->
+                                    FilterChip(peopleCategory == label, { peopleCategory = label }, label = { Text(label) })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            val visibleCircle = circle.filter {
+                                when (peopleCategory) {
+                                    "Friends" -> it.relation == "friend"
+                                    "Close friends" -> it.closeFriend
+                                    "Family" -> it.relation in listOf("guardian", "parent", "sibling")
+                                    else -> true
+                                }
+                            }
+                            if (visibleCircle.isEmpty()) {
+                                Text("No connections in this group yet.", fontSize = 13.sp, color = JaauKyaColors.Muted, modifier = Modifier.padding(vertical = 8.dp))
+                            }
+                            visibleCircle.forEach { contact ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(JaauKyaColors.Canvas)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(38.dp).clip(CircleShape).background(JaauKyaColors.PastelSky),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(contact.displayName.take(1).uppercase(), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        var relMenu by remember(contact.connectionId) { mutableStateOf(false) }
+                                        Text(contact.displayName, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                                        Box {
+                                            Text(
+                                                if (contact.closeFriend) "★ Close friend ▾" else "${contact.relation.replaceFirstChar { it.uppercase() }} ▾",
+                                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Coral,
+                                                modifier = Modifier.clickable { relMenu = true }.padding(vertical = 2.dp),
+                                            )
+                                            DropdownMenu(relMenu, { relMenu = false }) {
+                                                if (contact.contactSub != null) {
+                                                    DropdownMenuItem(text = { Text("Block person") }, onClick = {
+                                                        relMenu = false
+                                                        blockingPeer = contact.contactSub
+                                                    })
+                                                }
+                                                (circleRelations + "close friend").forEach { label ->
+                                                    DropdownMenuItem(text = { Text(label.replaceFirstChar { it.uppercase() }) }, onClick = {
+                                                        relMenu = false
+                                                        val close = label == "close friend"
+                                                        onUpdateContact?.invoke(contact.connectionId, if (close) "friend" else label, close)
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (!contact.phone.isNullOrBlank()) {
+                                        IconButton(onClick = { AndroidIntegrations.openDialer(context, contact.phone) }) {
+                                            Icon(Icons.Rounded.Call, "Call", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    IconButton(onClick = { removingContact = contact }) {
+                                        Icon(Icons.Rounded.DeleteOutline, "Remove", tint = JaauKyaColors.Muted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 val query = searchQuery.trim().lowercase()
                 OutlinedTextField(
                     value = searchQuery,
@@ -930,6 +1197,7 @@ internal fun SocialScreen(
                             }
                         }
                     }
+                }
                 }
             }
             else -> {

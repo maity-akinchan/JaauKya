@@ -211,7 +211,7 @@ export class CircleStore {
       return {};
     }
     const me = await repo.getProfile(sub);
-    if (!isVerifiedContact(me, me?.email) || !me.mobileVerified)
+    if (!isVerifiedContact(me, me?.email))
       throw new HttpError(403, "VERIFY", "Verify your profile.");
     try {
       if (input.action === "block" || input.action === "unblock") {
@@ -285,7 +285,7 @@ export class CircleStore {
             : null;
         return {
           matches:
-            isVerifiedContact(profile, profile?.email) && profile.mobileVerified
+            isVerifiedContact(profile, profile?.email)
               ? [{ userSub: profile.userSub, displayName: profile.displayName }]
               : [],
         };
@@ -298,9 +298,8 @@ export class CircleStore {
         const other = await repo.getProfile(peer);
         if (
           !isVerifiedContact(other, other?.email) ||
-          !other.mobileVerified ||
           (input.lookup.length === 64
-            ? other.phoneHash !== input.lookup
+            ? !other.mobileVerified || other.phoneHash !== input.lookup
             : (await get(directory(input.lookup)))?.sub !== peer)
         )
           throw conflict();
@@ -366,7 +365,7 @@ export class CircleStore {
         return {};
       }
       const other = await repo.getProfile(peer);
-      if (!isVerifiedContact(other, other?.email) || !other.mobileVerified)
+      if (!isVerifiedContact(other, other?.email))
         throw conflict();
       await this.db.send(
         new TransactWriteCommand({

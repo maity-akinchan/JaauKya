@@ -9,26 +9,44 @@ import android.os.Looper
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.jaaukya.app.network.AwsGatewayClient
-import kotlinx.coroutines.launch
+import com.jaaukya.app.ui.JaauKyaColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.*
 import okio.ByteString
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private class LiveCall(private val ticket: JSONObject, private val onState: (String) -> Unit) {
     private val running = AtomicBoolean(true)
+    private val muted = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
     private val audioQueue = LinkedBlockingQueue<ByteArray>(64)
     private val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
@@ -37,6 +55,9 @@ private class LiveCall(private val ticket: JSONObject, private val onState: (Str
     @Volatile private var track: AudioTrack? = null
     private val connected = AtomicBoolean(false)
     private fun state(s: String) { handler.post { onState(s) } }
+
+    fun setMuted(value: Boolean) { muted.set(value) }
+
     fun start() {
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=" +
             android.net.Uri.encode(ticket.getString("token"))
@@ -76,6 +97,7 @@ private class LiveCall(private val ticket: JSONObject, private val onState: (Str
             }
         })
     }
+
     @SuppressLint("MissingPermission")
     private fun startAudio(ws: WebSocket) {
         Thread {
@@ -90,7 +112,7 @@ private class LiveCall(private val ticket: JSONObject, private val onState: (Str
                 val data = ByteArray(1600)
                 while (running.get()) {
                     val n = input.read(data, 0, data.size)
-                    if (n > 0 && ws.queueSize() < 256000) {
+                    if (n > 0 && !muted.get() && ws.queueSize() < 256000) {
                         val audio = JSONObject().put("data", Base64.encodeToString(data, 0, n, Base64.NO_WRAP)).put("mimeType", "audio/pcm;rate=16000")
                         ws.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString())
                     } else if (n < 0) break
@@ -114,6 +136,7 @@ private class LiveCall(private val ticket: JSONObject, private val onState: (Str
             finally { runCatching { output?.release() }; track = null }
         }.start()
     }
+
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         audioQueue.clear()
@@ -124,57 +147,187 @@ private class LiveCall(private val ticket: JSONObject, private val onState: (Str
 }
 
 @Composable
-internal fun LiveVoiceButton(aws: AwsGatewayClient, language: String, tripId: String? = null, version: Int? = null, onStart: () -> Unit) {
+internal fun LiveVoiceButton(
+    aws: AwsGatewayClient,
+    language: String,
+    tripId: String? = null,
+    version: Int? = null,
+    onFallbackHandsFree: (() -> Unit)? = null,
+    onStart: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var call by remember { mutableStateOf<LiveCall?>(null) }
     var state by remember { mutableStateOf("") }
+    var muted by remember { mutableStateOf(false) }
+    var elapsedSec by remember { mutableIntStateOf(0) }
     var consent by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
-    fun end() { generation++; call?.stop(); call = null; state = "" }
+
+    fun end() {
+        generation++
+        call?.stop()
+        call = null
+        muted = false
+        elapsedSec = 0
+        state = ""
+    }
+
+    fun failToHandsFreeOrNotice(message: String) {
+        call?.stop()
+        call = null
+        muted = false
+        elapsedSec = 0
+        if (onFallbackHandsFree != null) {
+            state = "Switched to hands-free voice"
+            onFallbackHandsFree()
+        } else {
+            state = message
+        }
+    }
+
     fun begin() {
-        onStart(); state = "Connecting"; val run = ++generation
+        onStart()
+        state = "Connecting"
+        muted = false
+        elapsedSec = 0
+        val run = ++generation
         scope.launch {
             val ticket = aws.liveVoiceTicket(language, tripId, version).getOrNull()
             if (run != generation) return@launch
-            if (ticket == null) { state = "Live voice unavailable"; return@launch }
+            if (ticket == null) {
+                failToHandsFreeOrNotice("Live audio unavailable")
+                return@launch
+            }
             val session = LiveCall(ticket) { next ->
                 if (run == generation) {
-                    state = next
-                    if (next != "Listening") { call?.stop(); call = null }
+                    if (next == "Live voice unavailable") {
+                        failToHandsFreeOrNotice(next)
+                    } else {
+                        state = next
+                        if (next != "Listening") { call?.stop(); call = null }
+                    }
                 }
             }
-            call = session; session.start()
+            call = session
+            session.start()
             delay(15000)
-            if (run == generation && state == "Connecting") { end(); state = "Live voice unavailable"; return@launch }
+            if (run == generation && state == "Connecting") {
+                failToHandsFreeOrNotice("Live audio unavailable")
+                return@launch
+            }
             delay(285000)
             if (run == generation) end()
         }
     }
+
+    LaunchedEffect(state) {
+        if (state == "Listening") {
+            elapsedSec = 0
+            while (state == "Listening") {
+                delay(1000)
+                elapsedSec++
+            }
+        }
+    }
+
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) begin() else state = "Microphone permission needed"
     }
+
     DisposableEffect(language, tripId, version) {
         val owner = context as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) end() }
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer); end() }
     }
-    Column {
-        Button(onClick = { if (call != null || state == "Connecting") end() else consent = true }) {
-            Text(if (call != null || state == "Connecting") "End live voice" else "Live voice")
+
+    val active = call != null || state == "Connecting"
+    if (active) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(JaauKyaColors.Charcoal)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column {
+                val timer = "%02d:%02d".format(Locale.ROOT, elapsedSec / 60, elapsedSec % 60)
+                Text(
+                    text = if (state == "Connecting") "Connecting live audio…" else if (muted) "Muted · $timer" else "Listening live · $timer",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Speak naturally to interrupt",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 10.sp,
+                )
+            }
+            if (state == "Listening") {
+                IconButton(
+                    onClick = {
+                        muted = !muted
+                        call?.setMuted(muted)
+                    },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (muted) JaauKyaColors.CoralDeep else Color.White.copy(alpha = 0.14f)),
+                ) {
+                    Icon(
+                        if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        contentDescription = if (muted) "Unmute" else "Mute",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Button(
+                onClick = { end() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC0392B)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Icon(Icons.Rounded.CallEnd, null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("End", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
         }
-        if (state.isNotBlank()) Text(if (state == "Listening") "Listening · interrupt anytime" else state, style = MaterialTheme.typography.labelSmall)
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Surface(
+                onClick = { consent = true },
+                shape = CircleShape,
+                color = JaauKyaColors.Charcoal,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Rounded.Call, null, tint = JaauKyaColors.Coral, modifier = Modifier.size(15.dp))
+                    Text("Live audio", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (state.isNotBlank()) {
+                Text(state, fontSize = 10.sp, color = JaauKyaColors.StatusAmber)
+            }
+        }
     }
+
     if (consent) AlertDialog(
         onDismissRequest = { consent = false },
-        title = { Text("Start live voice?") },
-        text = { Text("Microphone audio is sent to the voice service during this conversation. End the call anytime.") },
-        confirmButton = { TextButton(onClick = {
-            consent = false
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
-            else permission.launch(Manifest.permission.RECORD_AUDIO)
-        }) { Text("Start") } },
+        title = { Text("Start live audio call?") },
+        text = { Text("Microphone audio streams while connected. You can mute or end anytime.") },
+        confirmButton = {
+            TextButton(onClick = {
+                consent = false
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
+                else permission.launch(Manifest.permission.RECORD_AUDIO)
+            }) { Text("Start") }
+        },
         dismissButton = { TextButton(onClick = { consent = false }) { Text("Cancel") } },
     )
 }

@@ -26,7 +26,8 @@ import {
 import { isVerifiedContact, verifiedIdentityEmail, type DirectoryProfile } from "../lib/identity.js";
 import { requireActiveAuth } from "../lib/auth.js";
 import { enforceUserQuota } from "../lib/quota.js";
-import { defaultRepo, type ProfileRepositoryPort, type TripRepositoryPort } from "../lib/dynamo.js";
+import { defaultRepo, type MediaRepositoryPort, type ProfileRepositoryPort, type TripRepositoryPort } from "../lib/dynamo.js";
+import { AwsMediaStorageService, hydrateAvatarUrl, validateMediaIds, type MediaStoragePort } from "../services/media.js";
 import {
   assertValidRegionCode,
   handleHttp,
@@ -101,9 +102,10 @@ function extractCognitoUsername(event: APIGatewayProxyEventV2, fallbackSub: stri
 const mobileClient = new CognitoIdentityProviderClient({});
 
 export function createProfileHandler(
-  repo: ProfileRepositoryPort & Partial<Pick<TripRepositoryPort, "consumeUserQuota">> = defaultRepo(),
+  repo: ProfileRepositoryPort & Partial<Pick<TripRepositoryPort, "consumeUserQuota">> & Partial<MediaRepositoryPort> = defaultRepo(),
   groupSync: CognitoGroupSyncPort = new AwsCognitoGroupSyncService(),
-  cognito: Pick<CognitoIdentityProviderClient, "send"> = mobileClient
+  cognito: Pick<CognitoIdentityProviderClient, "send"> = mobileClient,
+  mediaStorage: MediaStoragePort = new AwsMediaStorageService()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
@@ -130,8 +132,10 @@ export function createProfileHandler(
       if (method === "GET" && path === "/v1/profile") {
         const existing = await repo.getProfile(auth.sub);
         if (existing) {
+          const hydratedAvatar = await hydrateAvatarUrl(existing, repo, mediaStorage);
           const effectiveProfile: UserProfile = {
             ...existing,
+            avatarUrl: hydratedAvatar ?? existing.avatarUrl,
             email: verifiedIdentityEmail(event),
             role: auth.isAdmin ? "admin" : existing.role === "admin" ? "traveler" : existing.role,
             accountStatus: existing.accountStatus ?? "active",
@@ -168,6 +172,15 @@ export function createProfileHandler(
         // Never allow self-escalation to admin or self-unsuspension.
         const effectiveRole: UserRole = auth.isAdmin ? "admin" : body.role;
         const verifiedEmail = verifiedIdentityEmail(event);
+        let nextAvatarMediaId = existing?.avatarMediaId;
+        if (body.avatarMediaId === null) {
+          nextAvatarMediaId = undefined;
+        } else if (body.avatarMediaId) {
+          if (repo.getMediaRecord) {
+            await validateMediaIds([body.avatarMediaId], auth.sub, repo as MediaRepositoryPort, "profile");
+          }
+          nextAvatarMediaId = body.avatarMediaId;
+        }
         const profile: DirectoryProfile = {
           userSub: auth.sub,
           displayName: body.displayName,
@@ -180,7 +193,8 @@ export function createProfileHandler(
           homeRegionCode: normalizedRegionCode,
           preferredLanguage: body.preferredLanguage,
           onboardingCompleted: body.onboardingCompleted,
-          avatarUrl: body.avatarUrl ?? existing?.avatarUrl,
+          avatarUrl: body.avatarMediaId === null ? undefined : (body.avatarUrl ?? existing?.avatarUrl),
+          avatarMediaId: nextAvatarMediaId,
           bio: body.bio ?? existing?.bio,
           theme: body.theme ?? existing?.theme,
           mobileVerified: existing?.mobileVerified === true,
@@ -188,6 +202,7 @@ export function createProfileHandler(
           updatedAt: new Date().toISOString(),
         };
         const saved = await repo.putProfile(profile);
+        const hydratedAvatar = await hydrateAvatarUrl(saved, repo, mediaStorage);
         if (!auth.isAdmin) {
           await groupSync.syncUserRoleGroup({
             username: extractCognitoUsername(event, auth.sub),
@@ -199,10 +214,13 @@ export function createProfileHandler(
           role: saved.role,
           onboardingCompleted: saved.onboardingCompleted,
         });
-        return jsonResponse(200, { profile: saved });
+        return jsonResponse(200, { profile: { ...saved, avatarUrl: hydratedAvatar ?? saved.avatarUrl } });
       }
 
       if (method === "POST" && path === "/v1/profile/mobile") {
+        if (process.env.ENABLE_MOBILE_OTP !== "true") {
+          throw new HttpError(503, "SMS_UNAVAILABLE", "Mobile verification is currently disabled.");
+        }
         if (auth.isAdmin) throw new HttpError(403, "ACCESS_DENIED", "This option is for traveler and family accounts.");
         const body = parseJsonBody(event, z.object({
           accessToken: z.string().min(1).max(20000),
@@ -259,6 +277,11 @@ export function createProfileHandler(
           if (name === "TransactionCanceledException" || name === "AliasExistsException") {
             throw new HttpError(409, "MOBILE_IN_USE", "That number is already linked to an account.");
           }
+          logStructured("WARN", "mobile_verification_failed", {
+            userSub: auth.sub,
+            errorName: name,
+            reason: error instanceof Error ? error.message : String(error),
+          });
           throw new HttpError(503, "SMS_UNAVAILABLE", "Mobile verification is unavailable. Try again later.");
         }
       }

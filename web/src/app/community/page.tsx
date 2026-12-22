@@ -228,8 +228,30 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
       {loading ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" role="status"><span className="sr-only">Loading photos</span>{[0, 1, 2].map((item) => <div key={item} className="aspect-[4/5] animate-pulse rounded-[22px] bg-[#EAE4DA] motion-reduce:animate-none" />)}</div>
       : posts.length ? view === "grid" ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
         {posts.map((post) => <PhotoGridCard key={post.id} post={post} regionName={regions.find((item) => item.code === post.regionCode)?.name ?? post.regionCode} onOpen={() => { setJumpTo(post.id); setView("feed"); }} />)}
-      </div> : <div ref={feed} tabIndex={0} aria-label="Vertical photo feed" className="relative mx-auto h-[min(690px,70dvh)] min-h-[370px] max-w-xl snap-y snap-mandatory space-y-3 overflow-y-auto overscroll-contain rounded-[26px] bg-[#132C26]">
-        {posts.map((post) => <PhotoPost key={post.id} post={post} region={regions.find((item) => item.code === post.regionCode)} likedPending={pendingLikes.has(post.id)} onLike={() => void like(post)} onComments={() => setCommentPost(post)} onAuthor={selectAuthor} onAlbum={openAlbum} />)}
+      </div> : <div ref={feed} tabIndex={0} aria-label="Vertical story feed" className="relative mx-auto h-[min(710px,74dvh)] min-h-[380px] max-w-xl snap-y snap-mandatory space-y-4 overflow-y-auto overscroll-contain rounded-[28px] bg-[#FAF8F5] p-1">
+        {posts.map((post) => (
+          <PhotoPost
+            key={post.id}
+            post={post}
+            session={session}
+            isOwn={post.authorSub === profile.userSub || profile.role === "admin"}
+            region={regions.find((item) => item.code === post.regionCode)}
+            likedPending={pendingLikes.has(post.id)}
+            onLike={() => void like(post)}
+            onComments={() => setCommentPost(post)}
+            onAuthor={selectAuthor}
+            onAlbum={openAlbum}
+            onUpdated={(updated) => {
+              setPosts((cur) => cur.map((p) => (p.id === updated.id ? updated : p)));
+              setNotice("Story updated.");
+            }}
+            onDeleted={(deletedId) => {
+              setPosts((cur) => cur.filter((p) => p.id !== deletedId));
+              setNotice("Story deleted.");
+            }}
+            onShareNotice={(msg) => setNotice(msg)}
+          />
+        ))}
       </div> : !loadError && <div className="rounded-[26px] border border-[#EAE4DA] bg-white px-5 py-12 text-center">
         <Images className="mx-auto text-[#39745E]" size={36} aria-hidden="true" />
         <h2 className="mt-3 text-lg font-extrabold">{q ? "No matching stories" : region ? `No photos from ${region.name} yet` : "No photos yet"}</h2>

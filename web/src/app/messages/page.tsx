@@ -30,10 +30,14 @@ import {
   matchTripsFromUtterance,
   type ChatReactionKey,
   type CircleConnection,
+  type ConcernAnalysis,
   type Trip,
 } from "@jaaukya/shared";
 import { AuthGate } from "@/components/AuthGate";
 import { AppShell } from "@/components/AppShell";
+import { CircleInbox } from "@/components/CircleInbox";
+import { SaathiAnalysisCard } from "@/components/SaathiAnalysisCard";
+import { VoiceConversationBanner } from "@/components/VoiceConversationBanner";
 import {
   ChatMediaPreview,
   EmbeddedLinksPreview,
@@ -84,8 +88,14 @@ type Message = {
   viewedBy?: string[];
   reactions?: Record<string, string[]>;
 };
-type TaggedTrip = { id: string; title: string; destination: string; versionNumber?: number };
-type GuideTurn = { id: string; role: "user" | "assistant"; text: string; showTripPicker?: boolean };
+type TaggedTrip = { id: string; title: string; destination: string; dates?: string; versionNumber?: number };
+type GuideTurn = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  showTripPicker?: boolean;
+  analysis?: ConcernAnalysis;
+};
 
 const GUIDE_LANGUAGES: Array<{ code: VoiceLang; label: string }> = [
   { code: "en-IN", label: "English" },
@@ -180,11 +190,13 @@ export default function MessagesPage() {
 
 function Inbox({ session, isTraveler, language }: { session: AuthSession; isTraveler: boolean; language: VoiceLang }) {
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [friends, setFriends] = useState<CircleConnection[]>([]);
+  const [circleContacts, setCircleContacts] = useState<CircleConnection[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [proposals, setProposals] = useState<InboxProposal[]>([]);
   const [selected, select] = useState("");
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
+  const [connectSection, setConnectSection] = useState<"chats" | "people">("chats");
+  const [peopleGroup, setPeopleGroup] = useState<"All" | "Friends" | "Close friends" | "Family">("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [kind, setKind] = useState<Kind>("direct");
   const [people, setPeople] = useState<string[]>([]);
@@ -290,17 +302,28 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
 
   const availableTrips: TaggedTrip[] = useMemo(
     () => [
-      ...trips.map((t) => ({ id: t.id, title: t.title || t.destination, destination: t.destination })),
+      ...trips.map((t) => ({ id: t.id, title: t.title || t.destination, destination: t.destination, dates: t.dates })),
       ...proposals
         .filter((p) => !trips.some((t) => t.id === p.tripId))
         .map((p) => ({
           id: p.tripId,
           title: p.title || p.destination,
           destination: p.destination,
+          dates: p.dates,
           versionNumber: p.latestVersion,
         })),
     ],
     [trips, proposals]
+  );
+
+  const activeCircle = useMemo(
+    () => circleContacts.filter((c) => c.status === "active" && c.contactSub && c.contactSub !== session.sub),
+    [circleContacts, session.sub]
+  );
+
+  const friends = useMemo(
+    () => activeCircle.filter((c) => c.relation === "friend" && c.role === "traveler"),
+    [activeCircle]
   );
 
   const matchingTrips = availableTrips.filter(t =>
@@ -334,6 +357,13 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
       }
     }
     void loadTrips();
+    void fetchCircle(session)
+      .then((contacts) => {
+        if (active) setCircleContacts(contacts);
+      })
+      .catch(() => {
+        // Circle tab retries on user action
+      });
     return () => {
       active = false;
     };
@@ -376,11 +406,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
         } else if (selected === "new") {
           const contacts = await fetchCircle(session);
           if (!active) return;
-          setFriends(
-            contacts.filter(
-              (c) => c.relation === "friend" && c.contactSub && c.status === "active" && c.role === "traveler"
-            )
-          );
+          setCircleContacts(contacts);
         }
       } catch {
         if (active) setError("Couldn’t refresh chats. Try again.");
@@ -556,7 +582,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
       const reply = `${prefix}${analysis.answerSummary}`;
       setGuideTurns((prev) => [
         ...prev,
-        { id: `a-${Date.now()}`, role: "assistant", text: reply },
+        { id: `a-${Date.now()}`, role: "assistant", text: reply, analysis },
       ]);
       guideVoice.speak(reply, guideLang);
     } catch (err) {
@@ -685,10 +711,9 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
               ? "Requests & Invites"
               : activeTripChat
                 ? activeTripChat.title || activeTripChat.destination
-                : room?.title || (selected === "new" ? "New chat" : "Chats")}
+                : room?.title || (selected === "new" ? "New chat" : "Connect")}
         </h1>
 
-        {showingList && <a className="text-xs font-bold" href="/profile#circle">My Circle</a>}
         {showingList && isTraveler && (
           <>
             <button
@@ -731,9 +756,150 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
         </p>
       )}
 
-      {/* Main WhatsApp-style Unified Banner List */}
+      {/* Main Connect Hub: Chats | Friends & Circle */}
       {showingList && (
         <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-1 rounded-full bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setConnectSection("chats")}
+              className={`rounded-full py-2 text-xs font-extrabold transition ${
+                connectSection === "chats" ? "bg-[#141923] text-white" : "text-[#6B7280] hover:text-[#141923]"
+              }`}
+            >
+              Chats
+            </button>
+            <button
+              type="button"
+              onClick={() => setConnectSection("people")}
+              className={`rounded-full py-2 text-xs font-extrabold transition ${
+                connectSection === "people" ? "bg-[#141923] text-white" : "text-[#6B7280] hover:text-[#141923]"
+              }`}
+            >
+              Friends &amp; Circle ({activeCircle.length})
+            </button>
+          </div>
+
+          {connectSection === "people" ? (
+            <div className="space-y-4">
+              <div className="rounded-[28px] bg-white p-5 shadow-xs">
+                <CircleInbox
+                  session={session}
+                  onConnected={(list) => {
+                    setCircleContacts(list);
+                  }}
+                />
+              </div>
+              <div className="rounded-[28px] bg-white p-5 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-extrabold text-[#141923]">Your Circle</h2>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: "All" as const, count: activeCircle.length },
+                        { id: "Friends" as const, count: activeCircle.filter((c) => c.relation === "friend").length },
+                        { id: "Close friends" as const, count: activeCircle.filter((c) => Boolean(c.closeFriend)).length },
+                        {
+                          id: "Family" as const,
+                          count: activeCircle.filter((c) => ["guardian", "parent", "sibling"].includes(c.relation)).length,
+                        },
+                      ] as const
+                    ).map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setPeopleGroup(g.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                          peopleGroup === g.id ? "bg-[#123f42] text-white" : "bg-[#FAF8F5] text-[#485565] hover:bg-[#EAF4F4]"
+                        }`}
+                      >
+                        {g.id} ({g.count})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {(() => {
+                  const visibleCircle = activeCircle.filter((c) =>
+                    peopleGroup === "All"
+                      ? true
+                      : peopleGroup === "Friends"
+                        ? c.relation === "friend"
+                        : peopleGroup === "Close friends"
+                          ? Boolean(c.closeFriend)
+                          : ["guardian", "parent", "sibling"].includes(c.relation)
+                  );
+                  if (!visibleCircle.length) {
+                    return (
+                      <p className="rounded-2xl bg-[#FAF8F5] px-4 py-5 text-center text-xs text-[#6B7280]">
+                        {peopleGroup === "Family"
+                          ? "No family reviewers connected yet. Find them by username or mobile number above."
+                          : "No connections in this group yet."}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="divide-y divide-[#F2EFEA]">
+                      {visibleCircle.map((c) => {
+                        const isFamily = ["guardian", "parent", "sibling"].includes(c.relation);
+                        const canDm = isTraveler && c.relation === "friend" && c.role === "traveler" && Boolean(c.contactSub);
+                        return (
+                          <div key={c.connectionId} className="flex items-center justify-between gap-3 py-3">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <ChatAvatar label={c.displayName} seed={c.contactSub || c.connectionId} kind="direct" size="sm" />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold text-[#141923]">{c.displayName}</p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold capitalize ${
+                                      isFamily
+                                        ? "bg-[#FFF4EA] text-[#B85C14]"
+                                        : c.closeFriend
+                                          ? "bg-[#EAF6F0] text-[#1D7A56]"
+                                          : "bg-[#EAF4F4] text-[#123f42]"
+                                    }`}
+                                  >
+                                    {c.closeFriend ? "★ Close friend" : isFamily ? `Family · ${c.relation}` : c.relation}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {canDm && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    const existing = rooms.find((r) => r.kind === "direct" && r.peer === c.contactSub);
+                                    if (existing) {
+                                      setConnectSection("chats");
+                                      open(existing.id);
+                                    } else if (c.contactSub) {
+                                      setConnectSection("chats");
+                                      void post({ kind: "direct", memberSubs: [c.contactSub], title: "" });
+                                    }
+                                  }}
+                                  className="rounded-full bg-[#123f42] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-40"
+                                >
+                                  Message
+                                </button>
+                              )}
+                              <Link
+                                href="/profile#circle"
+                                className="rounded-full bg-[#FAF8F5] px-3 py-1.5 text-xs font-bold text-[#141923] hover:bg-[#FCE0CE]"
+                              >
+                                Manage
+                              </Link>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Search Bar */}
           <div className="relative">
             <Search
@@ -819,6 +985,8 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -879,113 +1047,142 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
 
       {/* SafarSaathi 1-on-1 full-duplex voice & chat DM with hands-free trip querying */}
       {isGuide && (
-        <section className={panel + " space-y-4"}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              {taggedTrip ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF4F4] px-3 py-1 text-xs font-bold text-[#123f42]">
-                  <Hash size={13} />
-                  {taggedTrip.title}
+        <section className={panel + " space-y-3.5"}>
+          {/* Minimalist Voice & Context Header */}
+          <div className="relative isolate overflow-hidden rounded-[22px] bg-[#141923] p-4 text-white">
+            <div
+              aria-hidden
+              className={`absolute -bottom-14 -z-10 h-28 w-full rounded-[50%] bg-gradient-to-r from-[#EE7A44] via-[#FFA980] to-[#57B9AC] blur-2xl ${
+                guideBusy || guideVoice.isSpeaking || guideVoice.listening ? "motion-safe:animate-pulse" : "opacity-50"
+              }`}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {taggedTrip ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white">
+                    <Hash size={13} className="text-[#FFA980]" />
+                    <span className="truncate max-w-[180px]">{taggedTrip.title}</span>
+                    {taggedTrip.dates && <span className="text-white/70">· {taggedTrip.dates}</span>}
+                    <button
+                      type="button"
+                      aria-label="Clear tagged trip"
+                      onClick={() => setTaggedTrip(null)}
+                      className="ml-0.5 hover:opacity-75"
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ) : (
                   <button
                     type="button"
-                    aria-label="Clear tagged trip"
-                    onClick={() => setTaggedTrip(null)}
-                    className="ml-1 hover:opacity-70"
+                    onClick={() => void sendGuideMessage("#trip")}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-[#FFA980] hover:bg-white/25"
                   >
-                    <X size={13} />
+                    <Hash size={13} />
+                    Tag a trip (#trip)
                   </button>
-                </span>
-              ) : (
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void sendGuideMessage("#trip")}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#FFF4EA] px-3 py-1 text-xs font-bold text-[#B85C14]"
-                >
-                  <Hash size={13} />
-                  Tag a trip (#trip)
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {GUIDE_LANGUAGES.map((l) => (
-                <button
-                  key={l.code}
-                  type="button"
-                  onClick={() => {
-                    guideVoice.interruptNow(false);
-                    setGuideLang(l.code);
-                  }}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                    guideLang === l.code
-                      ? "bg-[#141923] text-white"
-                      : "bg-[#FAF8F5] text-[#6B7280] hover:text-[#141923]"
+                  onClick={guideVoice.toggleHandsFree}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+                    guideVoice.handsFree
+                      ? "bg-[#C0392B] text-white"
+                      : "bg-white text-[#141923] hover:opacity-90"
                   }`}
                 >
-                  {l.label}
+                  {guideVoice.handsFree ? <PhoneOff size={13} /> : <PhoneCall size={13} />}
+                  {guideVoice.handsFree ? "End call" : "Talk live"}
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={guideVoice.toggleVoiceReplies}
-                aria-label={guideVoice.voiceEnabled ? "Mute voice replies" : "Enable voice replies"}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                  guideVoice.voiceEnabled ? "bg-[#EAF6F0] text-[#1D7A56]" : "bg-[#FAF8F5] text-[#6B7280]"
-                }`}
-              >
-                {guideVoice.voiceEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
-              </button>
-          <LiveVoice session={session} language={guideLang} tripId={taggedTrip?.id} versionNumber={taggedTrip?.versionNumber} onStart={() => { if (guideVoice.handsFree) guideVoice.toggleHandsFree(); else guideVoice.interruptNow(false); }} />
-              <button
-                type="button"
-                onClick={guideVoice.toggleHandsFree}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                  guideVoice.handsFree
-                    ? "bg-[#EE7A44] text-white shadow-xs"
-                    : "bg-[#141923] text-white hover:opacity-90"
-                }`}
-              >
-                {guideVoice.handsFree ? <PhoneOff size={13} /> : <PhoneCall size={13} />}
-                {guideVoice.handsFree ? "End hands-free" : "Hands-free"}
-              </button>
+                <button
+                  type="button"
+                  onClick={guideVoice.toggleVoiceReplies}
+                  aria-label={guideVoice.voiceEnabled ? "Mute voice replies" : "Enable voice replies"}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+                    guideVoice.voiceEnabled ? "bg-[#1D7A56] text-white" : "bg-white/15 text-white/80 hover:bg-white/25"
+                  }`}
+                >
+                  {guideVoice.voiceEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+              <div className="flex flex-wrap gap-1">
+                {GUIDE_LANGUAGES.map((l) => (
+                  <button
+                    key={l.code}
+                    type="button"
+                    onClick={() => {
+                      guideVoice.interruptNow(false);
+                      setGuideLang(l.code);
+                    }}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                      guideLang === l.code ? "bg-white text-[#141923]" : "bg-white/10 text-white/80 hover:bg-white/20"
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-white/65">Voice &amp; text guide</span>
             </div>
           </div>
 
-          {(guideVoice.handsFree || guideVoice.listening || guideVoice.isSpeaking || guideBusy) && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`flex items-center justify-between gap-2 rounded-2xl px-4 py-2 ${
-                guideVoice.listening ? "bg-[#EAF6F0]" : "bg-[#FCE0CE]"
-              }`}
-            >
-              <span
-                className={`text-xs font-bold ${
-                  guideVoice.listening ? "text-[#1D7A56]" : "text-[#B85C14]"
-                }`}
-              >
-                {guideBusy
-                  ? "SafarSaathi is checking your trip…"
-                  : guideVoice.isSpeaking
-                    ? "Speaking… tap Interrupt to talk"
-                    : guideVoice.listening
-                      ? "Listening… say a trip name or question"
-                      : "Live voice active"}
-              </span>
-              <button
-                type="button"
-                onClick={() => guideVoice.interruptNow(true)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#EE7A44] px-3 py-1 text-xs font-extrabold text-white"
-              >
-                <Square size={11} />
-                {guideVoice.isSpeaking || guideBusy ? "Interrupt" : "Stop"}
-              </button>
-            </div>
-          )}
+          <LiveVoice
+            session={session}
+            language={guideLang}
+            tripId={taggedTrip?.id}
+            versionNumber={taggedTrip?.versionNumber}
+            compact
+            onStart={() => {
+              if (guideVoice.handsFree) guideVoice.toggleHandsFree();
+              else guideVoice.interruptNow(false);
+            }}
+            onFallbackHandsFree={() => {
+              if (!guideVoice.handsFree) guideVoice.toggleHandsFree();
+            }}
+          />
+
+          <VoiceConversationBanner
+            handsFree={guideVoice.handsFree}
+            listening={guideVoice.listening}
+            isSpeaking={guideVoice.isSpeaking}
+            busy={guideBusy}
+            interimText={guideVoice.listening ? guideDraft : undefined}
+            contextLabel={taggedTrip ? taggedTrip.title : "Safar Saathi"}
+            onInterrupt={() => guideVoice.interruptNow(true)}
+            onEndCall={guideVoice.toggleHandsFree}
+          />
 
           {guideNotice && (
             <p role="status" className="text-xs font-bold text-[#B85C14]">
               {guideNotice}
             </p>
+          )}
+
+          {/* Quick starter prompts for tagged trip */}
+          {taggedTrip && guideTurns.length <= 3 && (
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "Check stay & Plan B",
+                "Return timing & buffer",
+                "Budget per person",
+                "What checks are still open?",
+              ].map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => void sendGuideMessage(prompt)}
+                  className="rounded-full border border-[#E7E3DC] bg-[#FAF8F5] px-3 py-1 text-xs font-bold text-[#123f42] transition hover:border-[#EE7A44] hover:bg-[#FFF4EA]"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
           )}
 
           <div className="max-h-[52dvh] space-y-3 overflow-y-auto" aria-live="polite">
@@ -1000,6 +1197,12 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                 }
               >
                 <p className="whitespace-pre-wrap">{t.text}</p>
+                {t.analysis && (
+                  <SaathiAnalysisCard
+                    analysis={t.analysis}
+                    onFollowUp={(prompt) => void sendGuideMessage(prompt)}
+                  />
+                )}
                 {t.showTripPicker && availableTrips.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {availableTrips.map((trip) => (
@@ -1016,7 +1219,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                 )}
               </div>
             ))}
-            {guideBusy && <p className="text-xs font-semibold text-[#6B7280]">Checking plan…</p>}
+            {guideBusy && <p className="text-xs font-semibold text-[#6B7280]">Safar Saathi is checking the plan…</p>}
             <div ref={end} />
           </div>
 

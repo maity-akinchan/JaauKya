@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConcernAnalysis } from "@jaaukya/shared";
-import { Mic, PhoneCall, PhoneOff, Send, Square, Volume2, VolumeX } from "lucide-react";
+import { Mic, PhoneCall, PhoneOff, Send, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
 import type { AuthSession } from "@/lib/auth";
 import { askConcern } from "@/lib/api";
 import { LiveVoice } from "@/components/LiveVoice";
+import { SaathiAnalysisCard } from "@/components/SaathiAnalysisCard";
+import { VoiceConversationBanner } from "@/components/VoiceConversationBanner";
 import { useHandsFreeVoiceAgent, type VoiceLang } from "@/lib/voice-agent";
 
 interface ChatTurn {
@@ -29,6 +31,9 @@ export function ParentCompanionChat({
   tripTitle,
   versionNumber,
   planText,
+  quickPrompts = [],
+  externalQuestion,
+  onExternalQuestionHandled,
   onQuestion,
   onFeedback,
   sending,
@@ -39,6 +44,9 @@ export function ParentCompanionChat({
   tripTitle: string;
   versionNumber?: number;
   planText: string;
+  quickPrompts?: string[];
+  externalQuestion?: string | null;
+  onExternalQuestionHandled?: () => void;
   onQuestion: (question: string) => void;
   onFeedback?: (action: "Ask" | "Change", item: string, text: string) => Promise<boolean>;
   sending: boolean;
@@ -51,7 +59,7 @@ export function ParentCompanionChat({
     {
       id: "welcome",
       role: "assistant",
-      text: `What would you like to check about ${tripTitle}?`,
+      text: `Namaste! Ask me anything about ${tripTitle} — stay, backup plan, timing, or checklist answers.`,
     },
   ]);
 
@@ -61,7 +69,7 @@ export function ParentCompanionChat({
 
   useEffect(() => {
     if (stream.current) stream.current.scrollTop = stream.current.scrollHeight;
-  }, [turns]);
+  }, [turns, busy]);
 
   const cancelRequest = useCallback(() => {
     if (abortRef.current) {
@@ -129,6 +137,12 @@ export function ParentCompanionChat({
     askRef.current = ask;
   }, [ask]);
 
+  useEffect(() => {
+    if (!externalQuestion?.trim()) return;
+    void askRef.current(externalQuestion);
+    onExternalQuestionHandled?.();
+  }, [externalQuestion, onExternalQuestionHandled]);
+
   async function sendFeedback(analysis: ConcernAnalysis) {
     if (!onFeedback || sending) return;
     const change = analysis.suggestedChangePreview;
@@ -137,145 +151,163 @@ export function ParentCompanionChat({
     const message = change?.requestedValue || check?.question;
     if (!message) return;
     const sent = await onFeedback(change ? "Change" : "Ask", item.slice(0, 60), message.slice(0, 500));
-    setNotice(sent ? `Sent to the organiser for v${versionNumber}.` : "Couldn’t send this request.");
+    setNotice(
+      sent
+        ? `Sent to the organiser${versionNumber ? ` for v${versionNumber}` : ""}.`
+        : "Couldn’t send this request."
+    );
   }
 
   return (
-    <section className="[overflow-wrap:anywhere]">
-      <div className="relative isolate mb-2 flex min-h-44 flex-col items-center justify-center gap-2 overflow-hidden rounded-[26px] bg-[#141923] p-4 text-white">
-        <div aria-hidden className={`absolute -bottom-16 -z-10 h-32 w-full rounded-[50%] bg-gradient-to-r from-[#EE7A44] via-[#FFA980] to-[#57B9AC] blur-2xl ${busy || voice.isSpeaking || voice.listening ? "motion-safe:animate-pulse" : "opacity-60"}`} />
-        <span className="text-xs font-semibold text-[#FFA980]">Safar Saathi</span>
-        <strong className="max-w-full truncate text-lg">{tripTitle}</strong>
-        <button type="button" onClick={voice.toggleHandsFree} className="inline-flex min-h-12 items-center gap-2 rounded-full bg-white px-6 text-sm font-bold text-[#141923]">
-          {handsFree ? <PhoneOff size={18}/> : <PhoneCall size={18}/>}
-          {handsFree ? "End call" : "Talk about this trip"}
-        </button>
-      </div>
-      <details className="mb-3 rounded-xl bg-[#FAF8F5] px-3 py-2">
-        <summary className="cursor-pointer text-sm font-bold">Voice and language</summary>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <select aria-label="Language" value={language}
-            className="rounded-lg bg-white px-2 py-1 text-sm"
-            onChange={event => { voice.interruptNow(false); setLanguage(event.target.value as VoiceLang); }}>
-            {LANGUAGES.map(option => <option key={option.code} value={option.code}>{option.label}</option>)}
-          </select>
-          <button type="button" onClick={() => voice.speak(planText, language, true)} className="text-xs font-bold underline">
-            Read plan aloud
-          </button>
-          <button
-            type="button"
-            onClick={voice.toggleVoiceReplies}
-            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
-              voice.voiceEnabled ? "bg-[#EAF6F0] text-[#1D7A56]" : "bg-[#FAF8F5] text-[#6B7280]"
-            }`}
-          >
-            {voice.voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-            {voice.voiceEnabled ? "Voice on" : "Muted"}
-          </button>
-          {active && <LiveVoice session={session} language={language} tripId={tripId} versionNumber={versionNumber} onStart={() => { if (voice.handsFree) voice.toggleHandsFree(); else voice.interruptNow(false); }} />}
-        </div>
-      </details>
-
-      {(voice.handsFree || voice.listening || voice.isSpeaking || busy) && (
+    <section className="space-y-3 [overflow-wrap:anywhere]">
+      {/* Compact Voice & Language Header */}
+      <div className="relative isolate overflow-hidden rounded-[24px] bg-[#141923] p-4 text-white">
         <div
-          role="status"
-          aria-live="polite"
-          className={`mt-3 flex items-center justify-between gap-2 rounded-2xl px-4 py-2.5 ${
-            voice.listening ? "bg-[#EAF6F0]" : "bg-[#FCE0CE]"
+          aria-hidden
+          className={`absolute -bottom-16 -z-10 h-32 w-full rounded-[50%] bg-gradient-to-r from-[#EE7A44] via-[#FFA980] to-[#57B9AC] blur-2xl ${
+            busy || voice.isSpeaking || voice.listening ? "motion-safe:animate-pulse" : "opacity-55"
           }`}
-        >
-          <span
-            className={`text-xs font-bold ${
-              voice.listening ? "text-[#1D7A56]" : "text-[#B85C14]"
-            }`}
-          >
-            {busy
-              ? "SafarSaathi is checking the plan…"
-              : voice.isSpeaking
-                ? "SafarSaathi is speaking… tap Interrupt to speak"
-                : voice.listening
-                  ? "Listening… speak naturally and pause to send"
-                  : "Live voice active"}
-          </span>
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FFA980]">
+              <Sparkles className="h-3 w-3" /> Safar Saathi
+            </span>
+            <p className="truncate text-base font-extrabold">{tripTitle}</p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={voice.toggleHandsFree}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 text-xs font-extrabold transition ${
+                handsFree ? "bg-[#C0392B] text-white" : "bg-white text-[#141923]"
+              }`}
+            >
+              {handsFree ? <PhoneOff size={15} /> : <PhoneCall size={15} />}
+              {handsFree ? "End call" : "Talk live"}
+            </button>
+            <button
+              type="button"
+              onClick={voice.toggleVoiceReplies}
+              aria-label={voice.voiceEnabled ? "Mute voice replies" : "Read replies aloud"}
+              className={`flex h-10 w-10 items-center justify-center rounded-full transition ${
+                voice.voiceEnabled ? "bg-[#1D7A56] text-white" : "bg-white/15 text-white/80 hover:bg-white/25"
+              }`}
+            >
+              {voice.voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+          <div className="flex flex-wrap gap-1">
+            {LANGUAGES.map((option) => (
+              <button
+                key={option.code}
+                type="button"
+                onClick={() => {
+                  voice.interruptNow(false);
+                  setLanguage(option.code);
+                }}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                  language === option.code ? "bg-white text-[#141923]" : "bg-white/10 text-white/80 hover:bg-white/20"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
-            onClick={() => voice.interruptNow(true)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#EE7A44] px-3.5 py-1 text-xs font-extrabold text-white"
+            onClick={() => voice.speak(planText, language, true)}
+            className="text-[11px] font-bold text-[#FFA980] hover:underline"
           >
-            <Square className="h-3 w-3" />
-            {voice.isSpeaking || busy ? "Interrupt" : "Stop"}
+            Read summary aloud
           </button>
         </div>
+      </div>
+
+      {/* Live audio call option (auto-falls back to hands-free voice when live audio is unavailable) */}
+      {active && (
+        <LiveVoice
+          session={session}
+          language={language}
+          tripId={tripId}
+          versionNumber={versionNumber}
+          compact
+          onStart={() => {
+            if (voice.handsFree) voice.toggleHandsFree();
+            else voice.interruptNow(false);
+          }}
+          onFallbackHandsFree={() => {
+            if (!voice.handsFree) voice.toggleHandsFree();
+          }}
+        />
       )}
 
+      <VoiceConversationBanner
+        handsFree={voice.handsFree}
+        listening={voice.listening}
+        isSpeaking={voice.isSpeaking}
+        busy={busy}
+        interimText={voice.listening ? draft : undefined}
+        contextLabel={tripTitle}
+        onInterrupt={() => voice.interruptNow(true)}
+        onEndCall={voice.toggleHandsFree}
+      />
+
       {notice && (
-        <p role="status" className="mt-2 text-xs font-bold text-[#B85C14]">
+        <p role="status" className="text-xs font-bold text-[#B85C14]">
           {notice}
         </p>
       )}
 
-      <div ref={stream} role="log" className="mt-4 max-h-80 space-y-3 overflow-y-auto pr-1">
+      {/* Contextual one-tap starter prompts */}
+      {quickPrompts.length > 0 && turns.length <= 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {quickPrompts.slice(0, 4).map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              onClick={() => void ask(prompt)}
+              className="rounded-full border border-[#E7E3DC] bg-[#FAF8F5] px-3 py-1.5 text-left text-xs font-bold text-[#141923] transition hover:border-[#EE7A44] hover:bg-[#FFF4EA]"
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Conversation stream */}
+      <div ref={stream} role="log" className="max-h-80 space-y-3 overflow-y-auto pr-1">
         {turns.map((turn) => (
           <div key={turn.id} className={`flex ${turn.role === "parent" ? "justify-end" : "justify-start"}`}>
             <div
-              className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${
+              className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm ${
                 turn.role === "parent"
-                  ? "bg-[#141923] text-white"
-                  : "bg-[#FAF8F5] text-[#141923]"
+                  ? "rounded-br-sm bg-[#141923] text-white"
+                  : "rounded-bl-sm bg-[#FAF8F5] text-[#141923]"
               }`}
             >
               <p className="whitespace-pre-wrap">{turn.text}</p>
-
-              {turn.analysis?.modelSource === "deterministic-fallback" && <small>Using saved trip details</small>}
-              {!!turn.analysis?.citations.length && (
-                <details className="mt-2 text-xs">
-                  <summary className="cursor-pointer font-bold">Checklist sources</summary>
-                  {turn.analysis.citations.map(c => <p key={c.taskId} className="mt-1">{c.question} · {c.answerText}</p>)}
-                </details>
+              {turn.analysis && (
+                <SaathiAnalysisCard
+                  analysis={turn.analysis}
+                  onFollowUp={(prompt) => void ask(prompt)}
+                  onSendFeedback={onFeedback ? (a) => void sendFeedback(a) : undefined}
+                  sendingFeedback={sending}
+                />
               )}
-
-              {turn.analysis?.backupOptionHighlight && (
-                <div className="mt-2.5 rounded-xl bg-[#EAF6F0] p-3 text-xs text-[#141923]">
-                  <p className="font-extrabold text-[#1D7A56]">
-                    Prepared Plan B · {turn.analysis.backupOptionHighlight.label}
-                  </p>
-                  <p className="mt-0.5">{turn.analysis.backupOptionHighlight.detail}</p>
-                  {turn.analysis.backupOptionHighlight.reviewNote && (
-                    <p className="mt-0.5 text-[#6B7280]">{turn.analysis.backupOptionHighlight.reviewNote}</p>
-                  )}
-                </div>
-              )}
-
-              {turn.analysis?.suggestedChangePreview && (
-                <div className="mt-2.5 rounded-xl bg-[#FFF4EA] p-3 text-xs text-[#141923]">
-                  <p className="font-extrabold text-[#B85C14]">
-                    Suggested change · {turn.analysis.suggestedChangePreview.field}
-                  </p>
-                  <p className="mt-0.5 font-bold">
-                    {turn.analysis.suggestedChangePreview.currentValue} →{" "}
-                    {turn.analysis.suggestedChangePreview.requestedValue}
-                  </p>
-                  <p className="mt-0.5 text-[#6B7280]">{turn.analysis.suggestedChangePreview.impactNote}</p>
-                </div>
-              )}
-
-              {onFeedback && turn.analysis && (turn.analysis.suggestedChangePreview || turn.analysis.suggestedChecklistTask) && (
-                <div className="mt-2 text-xs">
-                  {!turn.analysis.suggestedChangePreview && <p>{turn.analysis.suggestedChecklistTask?.question}</p>}
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void sendFeedback(turn.analysis!)}
-                    className="mt-2 rounded-full bg-[#141923] px-3 py-2 font-bold text-white"
-                  >
-                    {turn.analysis.suggestedChangePreview ? "Request change" : "Ask the organiser"}
-                  </button>
-                </div>
-              )}
-
             </div>
           </div>
         ))}
+        {busy && (
+          <div className="flex justify-start">
+            <div className="rounded-2xl rounded-bl-sm bg-[#FAF8F5] px-4 py-2.5 text-xs font-semibold text-[#6B7280]">
+              Safar Saathi is checking the plan…
+            </div>
+          </div>
+        )}
       </div>
 
       <form
@@ -283,7 +315,7 @@ export function ParentCompanionChat({
           e.preventDefault();
           void ask(draft);
         }}
-        className="mt-4 flex items-center gap-2"
+        className="flex items-center gap-2"
       >
         <button
           type="button"

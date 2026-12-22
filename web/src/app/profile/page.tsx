@@ -13,7 +13,7 @@ import {
   type SelfAssignableRole,
   type UserProfile,
 } from "@jaaukya/shared";
-import { Images, LogOut, Share2, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Camera, Images, LogOut, Share2, ShieldCheck, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { CircleInbox } from "@/components/CircleInbox";
 import { AppShell } from "@/components/AppShell";
@@ -25,6 +25,8 @@ import {
   fetchProfile,
   removeCircleContact,
   saveProfile,
+  uploadPhoto,
+  validateImageFile,
 } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
@@ -62,6 +64,7 @@ function ProfilePageContent({
     initialProfile.preferredLanguage
   );
   const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
   const [profileError, setProfileError] = useState("");
 
@@ -111,6 +114,38 @@ function ProfilePageContent({
     window.addEventListener("focus", refresh);
     return () => { active = false; window.removeEventListener("focus", refresh); };
   }, [session, circle, savingContact]);
+
+  async function handleAvatarChange(file: File | null) {
+    if (!file || uploadingAvatar) return;
+    const invalid = validateImageFile(file);
+    if (invalid) { setProfileError(invalid); return; }
+    setUploadingAvatar(true);
+    setProfileError("");
+    setProfileNotice("");
+    try {
+      const { mediaId, previewUrl } = await uploadPhoto(session, file, "profile", session.sub);
+      const updated = await saveProfile(session, {
+        displayName: displayName.trim() || profile.displayName || "Traveler",
+        email: session.email,
+        role,
+        homeCity: homeCity.trim(),
+        homeRegionCode: homeRegionCode || undefined,
+        bio: bio.trim(),
+        theme,
+        preferredLanguage,
+        onboardingCompleted: true,
+        avatarMediaId: mediaId,
+        avatarUrl: previewUrl,
+      });
+      setProfile(updated);
+      await refreshProfile();
+      setProfileNotice("Profile photo updated.");
+    } catch (err) {
+      setProfileError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -208,15 +243,36 @@ function ProfilePageContent({
     <AppShell session={session} profile={profile} onSignOut={signOut}>
       <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#EE7A44]">
-              <a href="#circle" className="underline underline-offset-4">Friends &amp; family · {circle.length}</a>
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
-              {profile.displayName || "Your Profile"}
-            </h1>
-            {profile.bio && <p className="mt-2 max-w-prose whitespace-pre-line text-sm [overflow-wrap:anywhere]">{profile.bio}</p>}
-            <p className="mt-1 text-sm text-[#6B7280]">Signed in as {session.email}</p>
+          <div className="flex items-center gap-4">
+            <label className="relative h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-full bg-[#FCE0CE] shadow-xs ring-2 ring-white">
+              {profile.avatarUrl?.startsWith("https://") ? (
+                <img src={profile.avatarUrl} alt={profile.displayName} className="h-full w-full object-cover" />
+              ) : (
+                <span className="grid h-full w-full place-items-center text-2xl font-extrabold text-[#141923]">
+                  {(profile.displayName || "J").charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span className="absolute bottom-0 right-0 grid h-6 w-6 place-items-center rounded-full bg-[#EE7A44] text-white shadow-xs">
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={uploadingAvatar}
+                className="sr-only"
+                onChange={(e) => { void handleAvatarChange(e.target.files?.[0] ?? null); e.target.value = ""; }}
+              />
+            </label>
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#EE7A44]">
+                <Link href="/messages" className="underline underline-offset-4">Connect · {circle.length} in Circle</Link>
+              </p>
+              <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#141923] sm:text-3xl">
+                {profile.displayName || "Your Profile"}
+              </h1>
+              {profile.bio && <p className="mt-2 max-w-prose whitespace-pre-line text-sm [overflow-wrap:anywhere]">{profile.bio}</p>}
+              <p className="mt-1 text-sm text-[#6B7280]">{uploadingAvatar ? "Uploading photo…" : `Signed in as ${session.email}`}</p>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/community?photos=mine" className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-[#141923] shadow-xs hover:bg-[#FCE0CE]">

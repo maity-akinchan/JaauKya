@@ -18,8 +18,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.launch
@@ -54,6 +57,8 @@ internal fun RegionPicker(
     }
 }
 
+private data class PickedMedia(val uri: Uri, val isVideo: Boolean)
+
 @Composable
 internal fun GalleryComposer(
     regions: List<IndiaRegion>, initialRegion: IndiaRegion?, trips: List<Trip>, circle: List<CircleContact>,
@@ -61,13 +66,14 @@ internal fun GalleryComposer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var photos by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var mediaItems by remember { mutableStateOf<List<PickedMedia>>(emptyList()) }
+    var postAsCarousel by remember { mutableStateOf(true) }
     var caption by remember { mutableStateOf("") }
     var place by remember { mutableStateOf("") }
-    var region by remember { mutableStateOf(initialRegion) }
+    var region by remember { mutableStateOf(initialRegion ?: regions.firstOrNull()) }
     var choosingRegion by remember { mutableStateOf(false) }
     var trip by remember { mutableStateOf<Trip?>(null) }
-    var visibility by remember { mutableStateOf("private") }
+    var visibility by remember { mutableStateOf("public") }
     val close = remember(circle) {
         mutableStateListOf<String>().apply {
             addAll(linkedGalleryFriends(circle).filter { it.closeFriend }.mapNotNull { it.contactSub }.distinct())
@@ -78,137 +84,264 @@ internal fun GalleryComposer(
     var error by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<String?>(null) }
     val busy = progress != null
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { selected ->
-        val next = (photos + selected).distinct()
-        if (next.size > 8) error = "Choose up to eight photos."
-        photos = next.take(8)
+
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { selected ->
+        if (selected.isEmpty()) return@rememberLauncherForActivityResult
+        val additions = selected.map { uri ->
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            PickedMedia(uri, mime.startsWith("video/"))
+        }
+        val combined = (mediaItems + additions).distinctBy { it.uri }
+        if (combined.size > 8) error = "You can pick up to 8 photos or videos."
+        mediaItems = combined.take(8)
     }
+
+    // Automatically open the system gallery picker once when composer opens with no media yet
+    var autoOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!autoOpened && mediaItems.isEmpty()) {
+            autoOpened = true
+            galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        }
+    }
+
     BackHandler { if (!busy) onDismiss() }
     if (choosingRegion) RegionPicker(regions, false, { choosingRegion = false }) {
         region = it
         choosingRegion = false
     }
+
     Column(modifier.imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onDismiss, enabled = !busy) { Icon(Icons.Rounded.Close, "Cancel") }
-            Text("New post", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            Button(enabled = !busy && photos.isNotEmpty() && region != null &&
-                (visibility != "close_friends" || close.size in 1..100) &&
-                (visibility != "friends" || linked.size in 1..100),
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircleIconButton(Icons.Rounded.Close, "Cancel", { if (!busy) onDismiss() })
+            Column(Modifier.weight(1f)) {
+                Text("Create story", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    if (mediaItems.isEmpty()) "Choose photos or videos from your gallery"
+                    else "${mediaItems.size} selected · ${if (mediaItems.size > 1 && !postAsCarousel) "Individual posts" else "Carousel"}",
+                    fontSize = 12.sp, color = JaauKyaColors.Muted,
+                )
+            }
+            Button(
+                shape = CircleShape,
+                enabled = !busy && mediaItems.isNotEmpty() && region != null &&
+                    (visibility != "close_friends" || close.size in 1..100) &&
+                    (visibility != "friends" || linked.size in 1..100),
                 onClick = {
                     val selected = region ?: return@Button
                     val title = place.trim().ifBlank { selected.name }
-                    val draft = CreateThreadRequest(
-                        regionCode = selected.code, title = title, body = caption.trim().ifBlank { title },
-                        postType = "spot_highlight", spotName = place.trim().ifBlank { null },
-                        visibility = visibility, audienceSubs = when (visibility) {
+                    val baseDraft = CreateThreadRequest(
+                        regionCode = selected.code,
+                        title = title,
+                        body = caption.trim().ifBlank { title },
+                        postType = "spot_highlight",
+                        spotName = place.trim().ifBlank { null },
+                        visibility = visibility,
+                        audienceSubs = when (visibility) {
                             "close_friends" -> close.toList()
                             "friends" -> linked.mapNotNull { it.contactSub }
                             else -> null
-                        }, taggedSubs = tags.toList(), tripId = trip?.id,
+                        },
+                        taggedSubs = tags.toList(),
+                        tripId = trip?.id,
                     )
-                    if (draft.title.length < 3 || draft.body.length < 3) {
-                        error = "Use at least three characters for the place and caption, or leave them blank."
+                    if (baseDraft.title.length < 3 || baseDraft.body.length < 3) {
+                        error = "Use at least 3 characters for place and caption, or leave them blank."
                         return@Button
                     }
                     error = null
-                    progress = "Preparing photos…"
+                    progress = "Preparing media…"
                     scope.launch {
                         try {
-                            val ids = photos.mapIndexed { index, uri ->
-                                progress = "Uploading photo ${index + 1} of ${photos.size}…"
-                                val bytes = galleryJpeg(context, uri)
-                                val media = aws.presignMedia("thread", selected.code, "image/jpeg",
-                                    bytes.size, "photo.jpg").getOrThrow()
-                                aws.uploadPhotoBytes(media.uploadUrl, "image/jpeg", bytes).getOrThrow()
+                            val uploadedIds = mediaItems.mapIndexed { index, item ->
+                                progress = "Uploading ${if (item.isVideo) "video" else "photo"} ${index + 1} of ${mediaItems.size}…"
+                                val mime = if (item.isVideo) "video/mp4" else "image/jpeg"
+                                val fileName = if (item.isVideo) "story.mp4" else "story.jpg"
+                                val bytes = if (item.isVideo) galleryVideoBytes(context, item.uri) else galleryJpeg(context, item.uri)
+                                val media = aws.presignMedia("thread", selected.code, mime, bytes.size, fileName).getOrThrow()
+                                aws.uploadPhotoBytes(media.uploadUrl, mime, bytes).getOrThrow()
                                 media.mediaId
                             }
-                            progress = "Publishing…"
-                            onCreated(aws.createThread(draft.copy(mediaIds = ids)).getOrThrow())
+                            if (postAsCarousel || uploadedIds.size == 1) {
+                                progress = "Publishing story…"
+                                val created = aws.createThread(baseDraft.copy(mediaIds = uploadedIds)).getOrThrow()
+                                onCreated(created)
+                            } else {
+                                var last: CommunityThread? = null
+                                uploadedIds.forEachIndexed { idx, mediaId ->
+                                    progress = "Publishing post ${idx + 1} of ${uploadedIds.size}…"
+                                    last = aws.createThread(baseDraft.copy(mediaIds = listOf(mediaId))).getOrThrow()
+                                }
+                                onCreated(requireNotNull(last))
+                            }
                         } catch (e: Exception) {
                             error = if (e is com.jaaukya.app.network.ConsumerApiException) e.message
-                                else "Couldn’t prepare this photo. Try another image."
-                        } finally { progress = null }
+                                else e.message ?: "Couldn’t prepare this media. Try another photo or MP4 video."
+                        } finally {
+                            progress = null
+                        }
                     }
-                }) { Text(if (visibility == "private") "Save" else "Share") }
+                },
+            ) { Text(if (visibility == "private") "Save" else "Share") }
         }
+
         if (busy) {
+            Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(progress.orEmpty(), Modifier.padding(10.dp))
+            Text(progress.orEmpty(), Modifier.padding(10.dp), fontWeight = FontWeight.SemiBold)
             return@Column
         }
-        error?.let { Text(it, color = JaauKyaColors.StatusRed) }
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                photos.forEach { uri ->
-                    Box(Modifier.size(116.dp).clip(RoundedCornerShape(16.dp))) {
-                        GalleryPhoto(uri.toString(), "Photo preview", Modifier.fillMaxSize(), thumbnail = true)
-                        IconButton({ photos = photos - uri }, Modifier.align(Alignment.TopEnd)
-                            .background(JaauKyaColors.SurfaceWhite, CircleShape).size(36.dp)) {
-                            Icon(Icons.Rounded.Close, "Remove photo")
-                        }
+        error?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, color = JaauKyaColors.StatusRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Visual Gallery Picker Strip
+            Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Gallery", Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    TextButton(onClick = {
+                        galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    }) {
+                        Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (mediaItems.isEmpty()) "Open gallery" else "Add more (${mediaItems.size}/8)")
                     }
                 }
-                if (photos.size < 8) {
-                    Surface(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        color = JaauKyaColors.PastelSky, shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.width(if (photos.isEmpty()) 260.dp else 116.dp).height(116.dp)) {
+                if (mediaItems.isEmpty()) {
+                    Surface(
+                        onClick = { galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                        color = JaauKyaColors.PastelCream,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth().height(150.dp),
+                    ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, null)
-                            Text("Add photos", style = MaterialTheme.typography.labelLarge)
-                            Text("${photos.size} / 8", style = MaterialTheme.typography.bodySmall)
+                            Icon(Icons.Rounded.Collections, null, Modifier.size(40.dp), tint = JaauKyaColors.Coral)
+                            Spacer(Modifier.height(8.dp))
+                            Text("Tap to browse photos & videos", fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                            Text("Pick up to 8 items — post as carousel or individual", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                        }
+                    }
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        mediaItems.forEachIndexed { idx, item ->
+                            Box(Modifier.size(124.dp).clip(RoundedCornerShape(18.dp)).background(JaauKyaColors.PastelSky)) {
+                                if (item.isVideo) {
+                                    Box(Modifier.fillMaxSize().background(JaauKyaColors.Charcoal.copy(0.85f)), contentAlignment = Alignment.Center) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(Icons.Rounded.PlayCircleFilled, "Video", Modifier.size(38.dp), tint = Color.White)
+                                            Text("Video ${idx + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                } else {
+                                    GalleryPhoto(item.uri.toString(), "Selected photo", Modifier.fillMaxSize(), thumbnail = true)
+                                }
+                                Surface(
+                                    onClick = { mediaItems = mediaItems.filterNot { it.uri == item.uri } },
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(0.6f),
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp), tint = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (mediaItems.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = postAsCarousel,
+                                onClick = { postAsCarousel = true },
+                                label = { Text("Carousel (1 post)") },
+                                leadingIcon = { Icon(Icons.Rounded.ViewCarousel, null, Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterChip(
+                                selected = !postAsCarousel,
+                                onClick = { postAsCarousel = false },
+                                label = { Text("Individual (${mediaItems.size})") },
+                                leadingIcon = { Icon(Icons.Rounded.GridView, null, Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
             }
-            OutlinedButton({ choosingRegion = true }, Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Place, null)
-                Text(region?.name ?: "Choose a state or union territory")
-            }
-            OutlinedTextField(place, { place = it.take(120) }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Place or title (optional)") })
-            OutlinedTextField(caption, { caption = it.take(1500) }, Modifier.fillMaxWidth(), minLines = 2,
-                label = { Text("Caption (optional)") })
-            Text("Who can see this?", style = MaterialTheme.typography.titleMedium)
-            audiences.entries.chunked(2).forEach { row ->
+
+            // Story Details
+            Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                Text("Story details", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    caption, { caption = it.take(1500) },
+                    Modifier.fillMaxWidth(), minLines = 2,
+                    shape = RoundedCornerShape(16.dp),
+                    label = { Text("Write a caption…") },
+                )
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { (id, label) ->
-                        FilterChip(visibility == id, { visibility = id }, { Text(label) }, Modifier.weight(1f))
+                    OutlinedTextField(
+                        place, { place = it.take(120) },
+                        Modifier.weight(1f), singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        label = { Text("Location / title") },
+                    )
+                    Surface(
+                        onClick = { choosingRegion = true },
+                        shape = RoundedCornerShape(16.dp),
+                        color = JaauKyaColors.PastelSky,
+                        modifier = Modifier.height(56.dp),
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Place, null, Modifier.size(18.dp), tint = JaauKyaColors.Coral)
+                            Spacer(Modifier.width(4.dp))
+                            Text(region?.name?.take(12) ?: "State", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
-            if (visibility == "private") Text("Only you can see this post in My photos.",
-                style = MaterialTheme.typography.bodySmall)
-            if (visibility == "friends" || visibility == "close_friends") {
-                Text(when {
-                    linked.isEmpty() -> "Add a linked contact in Profile to share with friends."
-                    visibility == "friends" -> "All linked friends in your circle (${linked.size})."
-                    else -> "Select up to 100 people from your circle."
-                }, style = MaterialTheme.typography.bodySmall)
-                if (visibility == "close_friends") ContactChips(linked, close, 100)
-            }
-            if (linked.isNotEmpty()) {
-                Text("Tag friends", style = MaterialTheme.typography.titleMedium)
-                Text("Tagged names appear on this post. Tags don’t change who can see it.",
-                    style = MaterialTheme.typography.bodySmall)
-                ContactChips(linked, tags, 12)
-            }
-            if (trips.isNotEmpty()) {
-                Text("Share trip highlights", style = MaterialTheme.typography.titleMedium)
-                Text("Viewers will see the destination, number of nights and up to 12 food or sightseeing stops.",
-                    style = MaterialTheme.typography.bodySmall)
+
+            // Audience & Collaborators
+            Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                Text("Visibility", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    trips.forEach { item ->
-                        FilterChip(trip == item, {
-                            trip = if (trip == item) null else item
-                            if (region == null) region = regions.find { it.code == item.regionCode }
-                        }, { Text(item.title.ifBlank { item.destination }) })
+                    audiences.forEach { (id, label) ->
+                        FilterChip(visibility == id, { visibility = id }, { Text(label) })
                     }
                 }
-                trip?.let { chosen ->
-                    Text("${chosen.destination} · ${chosen.plan.nights} nights")
-                    chosen.plan.itinerary.filter { it.category in listOf("food", "sightseeing") }.take(12).forEach {
-                        Text("Day ${it.day} · ${it.title}", style = MaterialTheme.typography.bodySmall)
+                if (visibility == "close_friends") {
+                    Spacer(Modifier.height(6.dp))
+                    if (linked.isEmpty()) Text("Connect with friends in Connect to share with close friends.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                    else ContactChips(linked, close, 100)
+                }
+                if (linked.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Tag collaborators", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    Text("Collaborators are credited alongside you on this story.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                    Spacer(Modifier.height(6.dp))
+                    ContactChips(linked, tags, 12)
+                }
+            }
+
+            if (trips.isNotEmpty()) {
+                Panel(containerColor = JaauKyaColors.SurfaceWhite) {
+                    Text("Attach trip highlight (optional)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        trips.forEach { item ->
+                            FilterChip(trip == item, {
+                                trip = if (trip == item) null else item
+                                if (region == null) region = regions.find { it.code == item.regionCode }
+                            }, { Text(item.title.ifBlank { item.destination }) })
+                        }
                     }
                 }
             }
@@ -218,7 +351,7 @@ internal fun GalleryComposer(
 }
 
 @Composable
-private fun ContactChips(contacts: List<CircleContact>, selected: MutableList<String>, limit: Int) {
+internal fun ContactChips(contacts: List<CircleContact>, selected: MutableList<String>, limit: Int) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         contacts.forEach { contact ->
             val id = requireNotNull(contact.contactSub)

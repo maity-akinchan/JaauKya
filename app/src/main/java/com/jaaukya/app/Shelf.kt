@@ -46,6 +46,8 @@ fun TripShelf(
     onCreateTrip: () -> Unit,
     onOpenProfile: () -> Unit,
     onExploreRegions: () -> Unit = {},
+    onOpenNotices: () -> Unit = {},
+    avatarUrl: String? = null,
     isParentMode: Boolean = false,
     onSwitchMode: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -123,9 +125,9 @@ fun TripShelf(
                 )
             }
             CircleIconButton(
-                icon = Icons.Rounded.Public,
-                contentDescription = "Explore India",
-                onClick = onExploreRegions,
+                icon = Icons.Rounded.Notifications,
+                contentDescription = "Notifications",
+                onClick = onOpenNotices,
             )
             Surface(
                 onClick = onOpenProfile,
@@ -134,12 +136,16 @@ fun TripShelf(
                 color = JaauKyaColors.CoralSoft,
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = userName.take(1).uppercase().ifBlank { "J" },
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.sp,
-                        color = JaauKyaColors.Charcoal,
-                    )
+                    if (avatarUrl?.startsWith("https://") == true) {
+                        GalleryPhoto(avatarUrl, userName, Modifier.fillMaxSize(), thumbnail = true)
+                    } else {
+                        Text(
+                            text = userName.take(1).uppercase().ifBlank { "J" },
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = JaauKyaColors.Charcoal,
+                        )
+                    }
                 }
             }
         }

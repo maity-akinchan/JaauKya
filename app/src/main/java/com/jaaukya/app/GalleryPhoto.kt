@@ -61,6 +61,22 @@ internal suspend fun galleryJpeg(context: Context, uri: Uri) = withContext(Dispa
     bytes.toByteArray()
 }
 
+internal suspend fun galleryVideoBytes(context: Context, uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+    val maxBytes = 25 * 1024 * 1024
+    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16384)
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            require(out.size() + read <= maxBytes) { "Video must be under 25 MB." }
+            out.write(buf, 0, read)
+        }
+        require(out.size() > 0) { "Empty video file." }
+        out.toByteArray()
+    }
+}
+
 private val downloadSlots = Semaphore(2)
 
 @Composable
@@ -94,11 +110,11 @@ internal fun GalleryPhoto(path: String, label: String, modifier: Modifier, thumb
         }
         failed = bitmap == null
     }
-    Box(modifier.background(if (thumbnail) JaauKyaColors.PastelSky else JaauKyaColors.Charcoal),
+    Box(modifier.background(if (thumbnail) JaauKyaColors.PastelSky else JaauKyaColors.PastelCream),
         contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) Image(image.asImageBitmap(), label, Modifier.matchParentSize(),
-            contentScale = if (thumbnail) ContentScale.Crop else ContentScale.Fit)
+            contentScale = if (thumbnail) ContentScale.Crop else ContentScale.Crop)
         else if (failed) Text("Unavailable", color = JaauKyaColors.CoralDeep)
         else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
     }

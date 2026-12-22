@@ -92,12 +92,16 @@ export async function startLiveVoiceCapture(opts: {
     ws.send(encodeAudioEvent(pcm));
   };
 
+  const silent = audioCtx.createGain();
+  silent.gain.value = 0;
   source.connect(processor);
-  processor.connect(audioCtx.destination);
+  processor.connect(silent);
+  silent.connect(audioCtx.destination);
 
   return {
     stop: () => {
       processor.disconnect();
+      silent.disconnect();
       source.disconnect();
       stream.getTracks().forEach((t) => t.stop());
       void audioCtx.close();

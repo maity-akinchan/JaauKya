@@ -39,6 +39,7 @@ export const UserProfileSchema = z.object({
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
   onboardingCompleted: z.boolean().default(false),
   avatarUrl: z.string().optional(),
+  avatarMediaId: z.string().optional(),
   phoneHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   mobileVerified: z.boolean().optional(),
   updatedAt: z.string(),
@@ -55,6 +56,7 @@ export const UpdateProfileRequestSchema = z.object({
   preferredLanguage: PreferredLanguageSchema.default("en-IN"),
   onboardingCompleted: z.boolean().default(true),
   avatarUrl: z.string().optional(),
+  avatarMediaId: z.string().trim().min(1).max(120).nullable().optional(),
   phoneHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
 });
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
@@ -258,8 +260,13 @@ export const PresignMediaRequestSchema = z.object({
   fileName: z.string().trim().max(160).optional(),
 }).superRefine((request, ctx) => {
   const allowsRichMedia = request.scope === "social" || request.scope === "trip";
-  const allowedTypes = allowsRichMedia ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
-  const maxBytes = allowsRichMedia ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  const allowsThreadVideo = request.scope === "thread" && request.contentType === "video/mp4";
+  const allowedTypes = allowsRichMedia
+    ? SOCIAL_ATTACHMENT_MIMES
+    : request.scope === "thread"
+      ? [...ALLOWED_IMAGE_MIMES, "video/mp4"]
+      : ALLOWED_IMAGE_MIMES;
+  const maxBytes = allowsRichMedia || allowsThreadVideo ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
   if (!(allowedTypes as readonly string[]).includes(request.contentType)) {
     ctx.addIssue({ code: "custom", path: ["contentType"], message: "Unsupported media type for this scope." });
   }
@@ -322,6 +329,7 @@ export const CommunityThreadSchema = z.object({
   spotName: z.string().optional(),
   mediaIds: z.array(z.string()).default([]),
   photoUrls: z.array(z.string()).default([]),
+  mediaTypes: z.array(z.enum(["image", "video"])).optional(),
   tags: z.array(z.string()).default([]),
   likeCount: z.number().int().nonnegative().default(0),
   commentCount: z.number().int().nonnegative().default(0),
@@ -342,6 +350,16 @@ export const CreateThreadRequestSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
 });
 export type CreateThreadRequest = z.infer<typeof CreateThreadRequestSchema>;
+
+export const UpdateThreadRequestSchema = z.object({
+  title: z.string().trim().min(3).max(140).optional(),
+  body: z.string().trim().min(3).max(1500).optional(),
+  spotName: z.string().trim().max(120).nullable().optional(),
+  visibility: GalleryVisibilitySchema.optional(),
+  audienceSubs: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
+  taggedSubs: z.array(z.string().trim().min(1).max(128)).max(12).optional(),
+});
+export type UpdateThreadRequest = z.infer<typeof UpdateThreadRequestSchema>;
 
 export const CommunityCommentSchema = z.object({
   id: z.string().min(1),

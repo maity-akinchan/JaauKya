@@ -1,6 +1,9 @@
 package com.jaaukya.app
 
 import kotlinx.coroutines.launch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +37,7 @@ fun ProfileScreen(
     onOpenAdminPortal: (() -> Unit)? = null,
     onSignOut: () -> Unit,
     onOpenPhotos: () -> Unit,
+    onOpenConnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     aws: com.jaaukya.app.network.AwsGatewayClient,
     onConnected: () -> Unit,
@@ -92,6 +96,24 @@ fun ProfileScreen(
         newContactPhone = picked.phone.orEmpty()
         contactError = ""
     }
+    var uploadingAvatar by remember { mutableStateOf(false) }
+    var avatarError by remember { mutableStateOf("") }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uploadingAvatar = true
+        avatarError = ""
+        blockScope.launch {
+            runCatching {
+                val bytes = galleryJpeg(context, uri)
+                val media = aws.presignMedia("profile", profile.userSub, "image/jpeg", bytes.size, "avatar.jpg").getOrThrow()
+                aws.uploadPhotoBytes(media.uploadUrl, "image/jpeg", bytes).getOrThrow()
+                onSaveProfile(profile.copy(avatarMediaId = media.mediaId, avatarUrl = media.previewUrl, updatedAt = now()))
+            }.onFailure {
+                avatarError = it.message ?: "Couldn’t update profile photo."
+            }
+            uploadingAvatar = false
+        }
+    }
 
     val selectedRegion = regions.firstOrNull { it.code == homeRegionCode }
 
@@ -133,17 +155,41 @@ fun ProfileScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
+                        .size(64.dp)
+                        .clickable(enabled = !uploadingAvatar) {
+                            avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                 ) {
-                    Text(
-                        text = displayName.take(1).uppercase().ifBlank { "J" },
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = JaauKyaColors.Charcoal,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (uploadingAvatar) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        } else if (profile.avatarUrl?.startsWith("https://") == true) {
+                            GalleryPhoto(profile.avatarUrl, displayName, Modifier.fillMaxSize(), thumbnail = true)
+                        } else {
+                            Text(
+                                text = displayName.take(1).uppercase().ifBlank { "J" },
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = JaauKyaColors.Charcoal,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(JaauKyaColors.Coral),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, "Change profile photo", Modifier.size(13.dp), tint = androidx.compose.ui.graphics.Color.White)
+                    }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -172,6 +218,10 @@ fun ProfileScreen(
                     contentDescription = "Edit profile",
                     onClick = { editingProfile = true },
                 )
+            }
+            if (avatarError.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(avatarError, fontSize = 12.sp, color = JaauKyaColors.StatusRed)
             }
             if (profile.bio.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
@@ -209,121 +259,25 @@ fun ProfileScreen(
             )
         }
 
-        // Family & Friends Circle — immediately visible above the fold
+        // Circle & Friends moved under Connect
         Panel(containerColor = JaauKyaColors.PastelCream) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("My Circle", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                    Text("${circle.size} in your circle", fontSize = 12.sp, color = JaauKyaColors.Muted)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(JaauKyaColors.SurfaceWhite),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.People, null, tint = JaauKyaColors.Coral)
                 }
-                if (onInvite == null) CircleIconButton(
-                    icon = Icons.Rounded.PersonAdd,
-                    contentDescription = "Add circle contact",
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    iconTint = JaauKyaColors.SurfaceWhite,
-                    onClick = { showAddContact = true },
-                )
+                Column(Modifier.weight(1f)) {
+                    Text("Friends & Circle", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    Text("${circle.size} connected · Manage friends, close friends & invites in Connect", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                }
             }
             Spacer(Modifier.height(10.dp))
-            PushControl(aws,session.sub)
-            if (blockError) Text("Couldn’t block this account.")
-            if (profile.mobileVerified) key(blockVersion) { CircleInbox(aws,onConnected) }
-            if (onInvite != null && onRedeem != null) {
-                CoralPillButton("Share invitation", onInvite, Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    value = inviteCode, onValueChange = { inviteCode = it },
-                    label = { Text("Invite link or code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                TextButton(onClick = { onRedeem(inviteCode.trim().substringAfter("#invite=").substringBefore("&")); inviteCode = "" }, enabled = inviteCode.isNotBlank()) {
-                    Text("Accept invitation")
-                }
-                Text("One person can accept each invitation within seven days. No trip details are shared.", fontSize = 12.sp, color = JaauKyaColors.Muted)
+            PushControl(aws, session.sub)
+            if (onOpenConnect != null) {
                 Spacer(Modifier.height(10.dp))
-            }
-            if (circle.isEmpty()) {
-                Text("Share an invitation to connect.", fontSize = 13.sp, color = JaauKyaColors.Muted)
-            } else {
-                Text("Friends see Friends posts. Close friends are preselected for new posts. Share family reviews separately from each trip.", style = MaterialTheme.typography.bodySmall)
-                var category by remember { mutableStateOf("All") }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("All","Friends","Close friends","Family").forEach { label ->
-                        FilterChip(category == label, { category = label }, label = { Text(label) })
-                    }
-                }
-                val visible = circle.filter { when (category) {
-                    "Friends" -> it.relation == "friend"
-                    "Close friends" -> it.closeFriend
-                    "Family" -> it.relation in listOf("guardian","parent","sibling")
-                    else -> true
-                } }
-                if (visible.isEmpty()) Text("No contacts in this group yet.")
-                visible.forEach { contact ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(JaauKyaColors.SurfaceWhite)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(JaauKyaColors.PastelSky),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = contact.displayName.take(1).uppercase(),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = JaauKyaColors.Charcoal,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            var expanded by remember(contact.connectionId) { mutableStateOf(false) }
-                            Text(contact.displayName, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
-                            Text(
-                                listOfNotNull(
-                                    if (contact.status != "active") "Unlinked" else null,
-                                    contact.phone ?: contact.email,
-                                ).joinToString(" · "),
-                                fontSize = 11.sp,
-                                color = JaauKyaColors.Muted,
-                            )
-                            Box {
-                                TextButton(onClick = { expanded = true }) {
-                                    Text(if (contact.closeFriend) "★ Close friend ▾" else contact.relation.replaceFirstChar { it.uppercase() } + " ▾")
-                                }
-                                DropdownMenu(expanded, { expanded = false }) {
-                                    if (contact.contactSub != null) DropdownMenuItem(text = { Text("Block person") }, onClick = {
-                                        expanded = false
-                                        blocking = contact.contactSub
-                                    })
-                                    (circleRelations + "close friend").forEach { label ->
-                                        DropdownMenuItem(text = { Text(label.replaceFirstChar { it.uppercase() }) }, onClick = {
-                                            expanded = false
-                                            val close = label == "close friend"
-                                            onUpdateContact(contact.connectionId, if (close) "friend" else label, close)
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                        if (!contact.phone.isNullOrBlank()) {
-                            IconButton(onClick = { AndroidIntegrations.openDialer(context, contact.phone) }) {
-                                Icon(Icons.Rounded.Call, "Call ${contact.displayName}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                            }
-                            IconButton(onClick = { AndroidIntegrations.openSms(context, contact.phone, "Hi from Jaau Kya?!") }) {
-                                Icon(Icons.Rounded.Sms, "Message ${contact.displayName}", tint = JaauKyaColors.Charcoal, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        IconButton(onClick = { removing = contact }) {
-                            Icon(Icons.Rounded.DeleteOutline, "Remove ${contact.displayName}", tint = JaauKyaColors.Muted)
-                        }
-                    }
-                }
+                CoralPillButton("Open Connect", onOpenConnect, Modifier.fillMaxWidth(), soft = true, leadingIcon = Icons.Rounded.People)
             }
         }
 

@@ -155,6 +155,8 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
   });
 
   it("indexes a mobile only after Cognito verifies it for the signed-in account", async () => {
+    const prevFlag = process.env.ENABLE_MOBILE_OTP;
+    delete process.env.ENABLE_MOBILE_OTP;
     const repo = new InMemoryJaauKyaRepository();
     let phone = "";
     let verified = false;
@@ -184,13 +186,20 @@ describe("Jaau Kya? v2 Backend Services & Lambdas", () => {
       method: "POST", path: "/v1/profile/mobile", sub: "traveler",
       body: { phone: "9876543210", accessToken: "token", code },
     }));
-    expect(await mobile()).toMatchObject({ statusCode: 403 });
-    expect(phone).toBe("");
-    identity = "traveler";
-    expect(await mobile()).toMatchObject({ statusCode: 200, body: '{"verified":false}' });
-    expect((await repo.getProfile("traveler"))?.phoneHash).toBeUndefined();
-    expect(await mobile("123456")).toMatchObject({ statusCode: 200, body: '{"verified":true}' });
-    expect(await repo.getProfile("traveler")).toMatchObject({ mobileVerified: true, phoneHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(await mobile()).toMatchObject({ statusCode: 503 });
+    process.env.ENABLE_MOBILE_OTP = "true";
+    try {
+      expect(await mobile()).toMatchObject({ statusCode: 403 });
+      expect(phone).toBe("");
+      identity = "traveler";
+      expect(await mobile()).toMatchObject({ statusCode: 200, body: '{"verified":false}' });
+      expect((await repo.getProfile("traveler"))?.phoneHash).toBeUndefined();
+      expect(await mobile("123456")).toMatchObject({ statusCode: 200, body: '{"verified":true}' });
+      expect(await repo.getProfile("traveler")).toMatchObject({ mobileVerified: true, phoneHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    } finally {
+      if (prevFlag === undefined) delete process.env.ENABLE_MOBILE_OTP;
+      else process.env.ENABLE_MOBILE_OTP = prevFlag;
+    }
   });
 
   it("uses the verified identity for circle discovery and ignores editable emails", async () => {

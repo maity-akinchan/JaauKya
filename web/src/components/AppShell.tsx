@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, MessagesSquare, Compass, Home, LogOut, MapPin, Images, ShieldCheck, User } from "lucide-react";
+import { Bell, Compass, Home, LogOut, MapPin, Images, ShieldCheck, User, Users } from "lucide-react";
 import type { UserProfile } from "@jaaukya/shared";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 
@@ -24,7 +24,7 @@ export function AppShell({ location, session, profile, onSignOut, children }: Ap
     { href: "/", label: "Home", icon: Home },
     { href: "/explore", label: "Explore", icon: Compass },
     { href: "/community", label: "Stories", icon: Images },
-    ...(profile.role === "traveler" ? [{ href: "/messages", label: "Chats", icon: MessagesSquare }] : []),
+    ...(profile.role === "traveler" ? [{ href: "/messages", label: "Connect", icon: Users }] : []),
     ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : []),
     { href: "/profile", label: "Profile", icon: User },
   ];
@@ -73,7 +73,14 @@ export function AppShell({ location, session, profile, onSignOut, children }: Ap
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a aria-label="Notifications" href="/profile#updates" className="rounded-full bg-white p-2"><Bell size={17}/></a>
+            <a aria-label="Notifications" href="/profile#updates" className="rounded-full bg-white p-2 shadow-xs hover:bg-[#FCE0CE]"><Bell size={17}/></a>
+            <Link href="/profile" aria-label="Your profile" className="h-9 w-9 overflow-hidden rounded-full bg-[#FCE0CE] grid place-items-center text-xs font-extrabold text-[#141923] shadow-xs">
+              {profile.avatarUrl?.startsWith("https://") ? (
+                <img src={profile.avatarUrl} alt={profile.displayName} className="h-full w-full object-cover" />
+              ) : (
+                (profile.displayName || "J").charAt(0).toUpperCase()
+              )}
+            </Link>
             <span
               className={`hidden sm:inline rounded-full px-3 py-1 text-xs font-bold ${
                 isAdmin ? "bg-[#141923] text-white" : "bg-[#EAF4F4] text-[#141923]"

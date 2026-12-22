@@ -45,6 +45,9 @@ fun ParentCompanionChat(
     trip: Trip,
     versionNumber: Int? = null,
     aws: AwsGatewayClient,
+    quickPrompts: List<String> = emptyList(),
+    externalQuestion: String? = null,
+    onExternalQuestionHandled: () -> Unit = {},
     onQuestion: (String) -> Unit = {},
     onSendFeedback: (suspend (Feedback) -> Result<Feedback>)? = null,
     modifier: Modifier = Modifier,
@@ -132,6 +135,14 @@ fun ParentCompanionChat(
         }
     }
 
+    LaunchedEffect(externalQuestion) {
+        val q = externalQuestion?.trim().orEmpty()
+        if (q.isNotEmpty()) {
+            ask(q, false)
+            onExternalQuestionHandled()
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -193,10 +204,17 @@ fun ParentCompanionChat(
                     Text(if (voiceReplyEnabled) "Voice on" else "Muted", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            LiveVoiceButton(aws, language, trip.id, versionNumber) { if (handsFree) voice.toggleHandsFree() else voice.interruptNow(false) }
+            LiveVoiceButton(
+                aws = aws,
+                language = language,
+                tripId = trip.id,
+                version = versionNumber,
+                onFallbackHandsFree = { if (!handsFree) voice.toggleHandsFree() },
+                onStart = { if (handsFree) voice.toggleHandsFree() else voice.interruptNow(false) },
+            )
         }
 
-        if (handsFree || listening || isSpeaking || busy) {
+        if (handsFree || listening || isSpeaking) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -229,6 +247,31 @@ fun ParentCompanionChat(
 
         if (notice.isNotBlank()) {
             Text(notice, fontSize = 11.sp, color = JaauKyaColors.StatusAmber)
+        }
+
+        if (quickPrompts.isNotEmpty() && messages.size <= 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                quickPrompts.take(4).forEach { prompt ->
+                    Surface(
+                        onClick = { ask(prompt, false) },
+                        shape = CircleShape,
+                        color = JaauKyaColors.Canvas,
+                    ) {
+                        Text(
+                            text = prompt,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = JaauKyaColors.Charcoal,
+                        )
+                    }
+                }
+            }
         }
 
         // Conversation Stream
@@ -320,6 +363,30 @@ fun ParentCompanionChat(
                                                 sendFeedback(Feedback(item = task.item.ifBlank { "Plan" }.take(60), text = task.question.take(500), action = "Ask"))
                                             },
                                         )
+                                    }
+                                }
+                                if (analysis.followUpPrompts.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        analysis.followUpPrompts.take(3).forEach { followUp ->
+                                            Surface(
+                                                onClick = { ask(followUp, false) },
+                                                shape = CircleShape,
+                                                color = JaauKyaColors.Canvas,
+                                            ) {
+                                                Text(
+                                                    text = followUp,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = JaauKyaColors.Charcoal,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

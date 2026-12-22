@@ -39,6 +39,7 @@ export function FamilyProposals({
   const [needsReview, setNeedsReview] = useState(false);
   const [refreshingTrip, setRefreshingTrip] = useState(false);
   const [revokingVersion, setRevokingVersion] = useState<number | null>(null);
+  const [confirmRevokeVersion, setConfirmRevokeVersion] = useState<number | null>(null);
   const [revokeError, setRevokeError] = useState("");
   const [revokeMessage, setRevokeMessage] = useState("");
 
@@ -121,8 +122,9 @@ export function FamilyProposals({
   }
 
   async function handleRevoke(version: Version) {
-    if (revokingVersion !== null || !window.confirm(`Revoke access to version ${version.number} for ${version.recipient}?`)) return;
+    if (revokingVersion !== null) return;
     setRevokingVersion(version.number);
+    setConfirmRevokeVersion(null);
     setRevokeError("");
     setRevokeMessage("");
     try {
@@ -165,7 +167,7 @@ export function FamilyProposals({
               <option value="">Choose a circle contact</option>
               {recipients.map((contact) => (
                 <option key={contact.connectionId} value={contact.connectionId}>
-                  {contact.displayName}{contact.email ? ` · ${contact.email}` : ""}
+                  {contact.displayName} ({contact.relation}){contact.email ? ` · ${contact.email}` : ""}
                 </option>
               ))}
             </select>
@@ -219,20 +221,64 @@ export function FamilyProposals({
         {!versions && !historyError && <p className="mt-2 text-xs text-[#6B7280]">Loading proposals…</p>}
         {versions?.length === 0 && <p className="mt-2 text-xs text-[#6B7280]">No proposals published yet.</p>}
         <div className="mt-2 space-y-2">
-          {versions?.slice().sort((a, b) => b.number - a.number).map((version) => (
-            <details key={version.number} className="rounded-xl bg-[#FAF8F5] p-3 text-xs">
-              <summary className="cursor-pointer font-bold text-[#141923]">
-                v{version.number} · {version.recipient} · {version.revoked ? "Revoked" : version.date} · {version.feedback.length} {version.feedback.length === 1 ? "note" : "notes"}
+          {versions?.slice().sort((a, b) => b.number - a.number).map((version) => {
+            const approved = version.feedback.some((f) => f.action === "Looks good");
+            return (
+            <details key={version.number} className="rounded-2xl bg-[#FAF8F5] p-3 text-xs">
+              <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 font-bold text-[#141923]">
+                <span>
+                  v{version.number} · {version.recipient} · {version.date}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                      version.revoked
+                        ? "bg-[#F1F3F5] text-[#6B7280]"
+                        : approved
+                          ? "bg-[#EAF6F0] text-[#1D7A56]"
+                          : "bg-[#FFF4EA] text-[#B85C14]"
+                    }`}
+                  >
+                    {version.revoked ? "Revoked" : approved ? "Approved" : "Active"}
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#6B7280]">
+                    {version.feedback.length} {version.feedback.length === 1 ? "note" : "notes"}
+                  </span>
+                </span>
               </summary>
-              <div className="mt-2 flex flex-wrap items-center gap-4">
+              <div className="mt-2.5 flex flex-wrap items-center gap-3">
                 <Link href={`/trips/${encodeURIComponent(trip.id)}?v=${version.number}&mode=shared`} className={linkClass}>
                   View published plan
                 </Link>
-                {!version.revoked && (
-                  <button type="button" disabled={revokingVersion !== null} onClick={() => handleRevoke(version)} className={`${linkClass} disabled:opacity-50`}>
-                    {revokingVersion === version.number ? "Stopping…" : "Stop sharing"}
-                  </button>
-                )}
+                {!version.revoked &&
+                  (confirmRevokeVersion === version.number ? (
+                    <span className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={revokingVersion !== null}
+                        onClick={() => void handleRevoke(version)}
+                        className="rounded-full bg-[#C0392B] px-3 py-1 font-bold text-white disabled:opacity-50"
+                      >
+                        {revokingVersion === version.number ? "Stopping…" : "Confirm stop"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRevokeVersion(null)}
+                        className="font-bold text-[#6B7280]"
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={revokingVersion !== null}
+                      onClick={() => setConfirmRevokeVersion(version.number)}
+                      className={`${linkClass} disabled:opacity-50`}
+                    >
+                      Stop sharing
+                    </button>
+                  ))}
               </div>
               {version.feedback.length === 0 ? (
                 <p className="mt-2 text-[#6B7280]">No feedback yet.</p>
@@ -288,7 +334,8 @@ export function FamilyProposals({
                 </ul>
               )}
             </details>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>

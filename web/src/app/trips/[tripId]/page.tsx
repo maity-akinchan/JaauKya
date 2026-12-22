@@ -5,9 +5,10 @@ import { TripMapCard } from "@/components/TripMapCard";
 import { EmergencyCard } from "@/components/EmergencyCard";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   activePlan,
+  buildTripReviewBrief,
   calculateCost,
   evaluateTaskStatus,
   formatMoney,
@@ -19,16 +20,15 @@ import {
 import {
   ArrowLeft,
   Bus,
-  ChevronLeft,
-  ChevronRight,
+  CheckCircle2,
   Clock,
   Hotel,
-  RefreshCw,
-  Users,
+  MessageCircle,
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { FamilyProposals } from "@/components/FamilyProposals";
 import { ParentCompanionChat } from "@/components/ParentCompanionChat";
+import { ParentReviewCards } from "@/components/ParentReviewCards";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
 import type { AuthSession } from "@/lib/auth";
 import {
@@ -43,14 +43,7 @@ import {
 import { ApiClientError, CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
 
-const SLIDE_TITLES = [
-  "Why",
-  "Group",
-  "Plan",
-  "Quotes",
-  "Checks",
-  "Updates",
-] as const;
+type ReviewSection = "overview" | "itinerary" | "checks" | "updates";
 
 function wrapTripAsPreviewVersion(trip: Trip): ProposalDetailResponse {
   const version: Version = {
@@ -114,7 +107,9 @@ function TripDetailContent({
   const [loadError, setLoadError] = useState("");
   const [savingCheck, setSavingCheck] = useState(false);
   const [checkNotice, setCheckNotice] = useState("");
-  const [slide, setSlide] = useState(0);
+  const [section, setSection] = useState<ReviewSection>("overview");
+  const [saathiPrompt, setSaathiPrompt] = useState<string | null>(null);
+  const saathiRef = useRef<HTMLElement | null>(null);
   const [records, setRecords] = useState<TripQuickUpdate[] | null>(null);
   const [updateError, setUpdateError] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -162,7 +157,7 @@ function TripDetailContent({
     let cancelled = false;
     setData(null);
     setLoadError("");
-    setSlide(0);
+    setSection("overview");
     setReviewMode("ask");
     setFeedbackError("");
     setSentBanner("");
@@ -209,6 +204,23 @@ function TripDetailContent({
     }
   }
 
+  const brief = useMemo(
+    () =>
+      data
+        ? buildTripReviewBrief(data.version.trip, {
+            includeCosts: Boolean(data.version.costs),
+            diffSincePrevious: data.diffSincePrevious,
+          })
+        : null,
+    [data]
+  );
+
+  const askSaathiAbout = useCallback((prompt: string) => {
+    setReviewMode("ask");
+    setSaathiPrompt(prompt);
+    saathiRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
   if (loadError) {
     return (
       <main id="main-content" className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center p-6 text-center">
@@ -227,7 +239,7 @@ function TripDetailContent({
     );
   }
 
-  if (!data) {
+  if (!data || !brief) {
     return (
       <main id="main-content" className="mx-auto flex min-h-dvh max-w-lg items-center justify-center p-6 text-sm text-[#6B7280]">
         Loading trip plan…
@@ -240,9 +252,7 @@ function TripDetailContent({
   const trip = version.trip;
   const plan = activePlan(trip);
   const cost = version.costs ? calculateCost(trip) : null;
-  const slideTitles = version.costs ? SLIDE_TITLES : SLIDE_TITLES.filter((title) => title !== "Quotes");
-  const activeSlide = slideTitles[slide];
-  const answeredCount = trip.tasks.filter((t) => evaluateTaskStatus(trip, t) === "Answered").length;
+  const answeredCount = brief.answeredCount;
   const region = trip.regionCode ? getRegionByCode(trip.regionCode) : undefined;
   async function saveCheck(form: HTMLFormElement, taskId?: string) {
     const text = String(new FormData(form).get("text") ?? "").trim();
@@ -359,215 +369,214 @@ function TripDetailContent({
 
         {isPreviewMode && <TripRoom key={session.sub + tripId} session={session} id={tripId} regionCode={trip.regionCode} />}
 
-        {/* Two side-by-side compact cards */}
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <div className="rounded-[22px] bg-[#EAF4F4] p-4">
-            <p className="text-xs font-semibold text-[#6B7280]">Planned route</p>
-            <p className="mt-1 text-base font-extrabold text-[#141923]">
-              {trip.origin} → {trip.destination}
-            </p>
-            <p className="mt-2 text-xs text-[#6B7280]">
-              {plan.nights} nights · {plan.itinerary.length} planned stops
-            </p>
-          </div>
-          <div className="rounded-[22px] bg-[#FFF4EA] p-4">
-            <p className="text-xs font-semibold text-[#6B7280]">Trip snapshot</p>
-            <p className="mt-1 text-2xl font-extrabold text-[#141923]">
-              {cost ? (cost.shares[0] ? formatMoney(cost.shares[0]) : "Pending") : "Costs hidden"}
-            </p>
-            <p className="mt-1 text-xs text-[#6B7280]">
-              {answeredCount}/{trip.tasks.length} checks answered
-            </p>
-          </div>
-        </div>
-
-        {/* What Changed since previous version */}
-        {previousVersionNumber && diffSincePrevious && (
-          <div className="mt-4 rounded-[22px] bg-white p-4 shadow-xs">
-            <p className="text-xs font-extrabold uppercase tracking-wide text-[#EE7A44]">
-              What changed since v{previousVersionNumber}
-            </p>
-            <div className="mt-2 space-y-1.5 text-sm">
-              {diffSincePrevious.changed.slice(0, 3).map((line) => (
-                <p key={line} className="text-[#141923]">• {line}</p>
-              ))}
-              {diffSincePrevious.again.map((q) => (
-                <p key={q} className="flex items-center gap-1.5 font-semibold text-[#B85C14]">
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Check again: {q}
-                </p>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Slide navigation pills */}
-        <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
-          {slideTitles.map((label, idx) => (
+        {/* Clean Segmented Navigation (replaces 6-step Prev/Next stepper) */}
+        <div
+          role="tablist"
+          aria-label="Trip plan sections"
+          className="mt-5 grid grid-cols-4 gap-1 rounded-full bg-white p-1 shadow-xs"
+        >
+          {(
+            [
+              { id: "overview" as const, label: "Summary" },
+              { id: "itinerary" as const, label: `Plan (${plan.itinerary.length})` },
+              { id: "checks" as const, label: version.costs ? "Budget & Checks" : "Checks" },
+              { id: "updates" as const, label: "Check-ins" },
+            ] as const
+          ).map((tab) => (
             <button
-              key={label}
+              key={tab.id}
               type="button"
-              onClick={() => setSlide(idx)}
-              className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
-                slide === idx
+              role="tab"
+              aria-selected={section === tab.id}
+              onClick={() => setSection(tab.id)}
+              className={`truncate rounded-full px-2 py-2 text-[11px] font-extrabold transition ${
+                section === tab.id
                   ? "bg-[#141923] text-white"
-                  : "bg-white text-[#6B7280] hover:bg-[#FCE0CE]"
+                  : "text-[#6B7280] hover:text-[#141923]"
               }`}
             >
-              {idx + 1}. {label}
+              {tab.label}
             </button>
           ))}
         </div>
 
-        {/* Active Slide Card */}
-        <div className="mt-3 rounded-[28px] bg-white p-5 shadow-xs">
-          {activeSlide === "Why" && (
-            <div>
-              <p className="text-xs font-bold uppercase text-[#EE7A44]">Why we want to go</p>
-              <p className="mt-2 text-lg font-bold text-[#141923]">{version.note || "No message was included."}</p>
-              {version.promise && (
-                <p className="mt-4 rounded-2xl bg-[#EAF6F0] p-3.5 text-sm text-[#141923]">
-                  <strong className="font-bold">Update plan:</strong> {version.promise}
-                </p>
-              )}
-            </div>
+        {/* Active Section */}
+        <div className="mt-4">
+          {section === "overview" && (
+            <ParentReviewCards
+              trip={trip}
+              version={version}
+              brief={brief}
+              previousVersionNumber={previousVersionNumber}
+              diffSincePrevious={diffSincePrevious}
+              onAskSaathi={askSaathiAbout}
+            />
           )}
 
-          {activeSlide === "Group" && (
-            <div>
-              <p className="text-xs font-bold uppercase text-[#EE7A44]">Who’s coming</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {trip.members.map((m, i) => (
-                  <span
-                    key={`${m.name}-${i}`}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#EAF4F4] px-3.5 py-2 text-sm font-bold text-[#141923]"
-                  >
-                    <Users className="h-3.5 w-3.5 text-[#EE7A44]" aria-hidden="true" />
-                    {m.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeSlide === "Plan" && (
-            <div className="space-y-3">
-              <p className="text-xs font-bold uppercase text-[#EE7A44]">Itinerary & backup</p>
+          {section === "itinerary" && (
+            <div className="space-y-3 rounded-[26px] bg-white p-5 shadow-xs">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-[#EE7A44]">
+                Itinerary &amp; backup
+              </p>
               <div className="flex flex-wrap gap-2 text-xs font-semibold">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF4EA] px-3 py-1.5">
-                  <Hotel className="h-3.5 w-3.5 text-[#EE7A44]" aria-hidden="true" /> {plan.stay || plan.itinerary.find(stop => stop.category === "stay")?.title || "Stay undecided"}
+                  <Hotel className="h-3.5 w-3.5 text-[#EE7A44]" aria-hidden="true" />{" "}
+                  {plan.stay || plan.itinerary.find((stop) => stop.category === "stay")?.title || "Stay undecided"}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF4F4] px-3 py-1.5">
-                  <Bus className="h-3.5 w-3.5 text-[#141923]" aria-hidden="true" /> {[plan.bus, plan.departure].filter(Boolean).join(" · ") || "Return undecided"}
+                  <Bus className="h-3.5 w-3.5 text-[#141923]" aria-hidden="true" />{" "}
+                  {[plan.bus, plan.departure].filter(Boolean).join(" · ") || "Return undecided"}
                 </span>
               </div>
-              <ul className="space-y-2 pt-1 text-sm">
-                {plan.itinerary.map((stop, idx) => (
-                  <li key={idx} className="flex items-center gap-3">
-                    <span className="w-16 text-xs font-bold text-[#6B7280]">
-                      Day {stop.day} · {stop.time}
-                    </span>
-                    <span className="h-2 w-2 rounded-full bg-[#EE7A44]" />
-                    <a className="min-w-0 flex-1 break-words font-semibold text-[#145653] underline decoration-dotted underline-offset-4"
-                      target="_blank" rel="noopener noreferrer" aria-label={`Open ${stop.title} in Maps`}
-                      href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(
-                        stop.latitude != null && stop.longitude != null ? [stop.latitude, stop.longitude].join(",")
-                          : [stop.title, trip.destination].join(", "))}>{stop.title}</a>
-                    {stop.cost != null && stop.cost > 0 && (
-                      <span className="text-xs font-bold text-[#6B7280]">{formatMoney(stop.cost)}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {plan.backup && (
-                <p className="rounded-2xl bg-[#EAF6F0] p-3 text-xs font-semibold text-[#141923]">
-                  Indoor backup: {plan.backup}
-                </p>
+              {plan.itinerary.length === 0 ? (
+                <p className="text-sm text-[#6B7280]">No day-by-day stops added yet.</p>
+              ) : (
+                <ul className="space-y-2.5 pt-1 text-sm">
+                  {plan.itinerary.map((stop, idx) => (
+                    <li key={idx} className="flex items-center gap-3 rounded-2xl bg-[#FAF8F5] px-3.5 py-2.5">
+                      <span className="w-20 shrink-0 text-xs font-bold text-[#6B7280]">
+                        Day {stop.day} · {stop.time}
+                      </span>
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-[#EE7A44]" />
+                      <a
+                        className="min-w-0 flex-1 break-words font-semibold text-[#145653] underline decoration-dotted underline-offset-4"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${stop.title} in Maps`}
+                        href={
+                          "https://www.google.com/maps/search/?api=1&query=" +
+                          encodeURIComponent(
+                            stop.latitude != null && stop.longitude != null
+                              ? [stop.latitude, stop.longitude].join(",")
+                              : [stop.title, trip.destination].join(", ")
+                          )
+                        }
+                      >
+                        {stop.title}
+                      </a>
+                      {version.costs && stop.cost != null && stop.cost > 0 && (
+                        <span className="shrink-0 text-xs font-bold text-[#6B7280]">
+                          {formatMoney(stop.cost)}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(plan.backup || plan.backupStay || plan.backupRoute) && (
+                <div className="space-y-1 rounded-2xl bg-[#EAF6F0] p-3.5 text-xs font-semibold text-[#141923]">
+                  <p className="font-extrabold text-[#1D7A56]">Prepared Plan B</p>
+                  {plan.backup && <p>Indoor backup: {plan.backup}</p>}
+                  {plan.backupStay && <p>Backup stay: {plan.backupStay}</p>}
+                  {plan.backupRoute && <p>Backup route: {plan.backupRoute}</p>}
+                </div>
               )}
             </div>
           )}
 
-          {activeSlide === "Quotes" && cost && (
-            <div className="space-y-3">
-              <p className="text-xs font-bold uppercase text-[#EE7A44]">Quoted expenses</p>
-              <p className="text-2xl font-extrabold text-[#141923]">
-                {cost.shares[0] ? `${formatMoney(cost.shares[0])} each` : "Quotes pending"}
-              </p>
-              <div className="divide-y divide-[#F3F4F6] text-sm">
-                {plan.itinerary
-                  .filter((stop) => stop.cost != null && stop.cost > 0)
-                  .map((stop, i) => (
-                    <div key={`stop-${i}`} className="flex items-center justify-between py-2.5">
-                      <div>
-                        <p className="font-bold text-[#141923]">{stop.title}</p>
-                        <p className="text-xs text-[#6B7280]">Stop · Day {stop.day} · whole group</p>
+          {section === "checks" && (
+            <div className="space-y-4">
+              {cost && (
+                <div className="space-y-3 rounded-[26px] bg-white p-5 shadow-xs">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-xs font-extrabold uppercase tracking-wide text-[#EE7A44]">
+                      Quoted expenses
+                    </p>
+                    <p className="text-xl font-extrabold text-[#141923]">
+                      {cost.shares[0] ? `${formatMoney(cost.shares[0])} each` : "Quotes pending"}
+                    </p>
+                  </div>
+                  <div className="divide-y divide-[#F3F4F6] text-sm">
+                    {plan.itinerary
+                      .filter((stop) => stop.cost != null && stop.cost > 0)
+                      .map((stop, i) => (
+                        <div key={`stop-${i}`} className="flex items-center justify-between py-2.5">
+                          <div>
+                            <p className="font-bold text-[#141923]">{stop.title}</p>
+                            <p className="text-xs text-[#6B7280]">Stop · Day {stop.day} · whole group</p>
+                          </div>
+                          <span className="font-bold text-[#141923]">{formatMoney(stop.cost as number)}</span>
+                        </div>
+                      ))}
+                    {plan.prices.map((pr, i) => (
+                      <div key={i} className="flex items-center justify-between py-2.5">
+                        <div>
+                          <p className="font-bold text-[#141923]">{pr.label}</p>
+                          <p className="text-xs text-[#6B7280]">
+                            {pr.unit} {pr.date ? `· Quoted ${pr.date}` : ""}
+                          </p>
+                        </div>
+                        <span className={`font-bold ${pr.amount !== null ? "text-[#141923]" : "text-[#B85C14]"}`}>
+                          {pr.amount !== null ? formatMoney(pr.amount) : "Pending quote"}
+                        </span>
                       </div>
-                      <span className="font-bold text-[#141923]">{formatMoney(stop.cost as number)}</span>
-                    </div>
-                  ))}
-                {plan.prices.map((pr, i) => (
-                  <div key={i} className="flex items-center justify-between py-2.5">
-                    <div>
-                      <p className="font-bold text-[#141923]">{pr.label}</p>
-                      <p className="text-xs text-[#6B7280]">
-                        {pr.unit} {pr.date ? `· Quoted ${pr.date}` : ""}
-                      </p>
-                    </div>
-                    <span className={`font-bold ${pr.amount !== null ? "text-[#141923]" : "text-[#B85C14]"}`}>
-                      {pr.amount !== null ? formatMoney(pr.amount) : "Pending quote"}
-                    </span>
+                    ))}
                   </div>
-                ))}
+                </div>
+              )}
+
+              <div className="space-y-3 rounded-[26px] bg-white p-5 shadow-xs">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-[#EE7A44]">
+                  {isPreviewMode ? "Group checklist" : "Checks at v" + version.number} ({answeredCount} of {trip.tasks.length} answered)
+                </p>
+                {checkForm()}
+                {checkNotice && <p role="status" className="text-sm">{checkNotice}</p>}
+                {!trip.tasks.length && !isPreviewMode && (
+                  <p className="text-sm text-[#6B7280]">No checks shared in this version.</p>
+                )}
+                {trip.tasks.map((task) => {
+                  const st = evaluateTaskStatus(trip, task);
+                  const ans = task.answers[task.answers.length - 1];
+                  return (
+                    <div key={task.id} className="rounded-2xl bg-[#FAF8F5] p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-bold text-[#141923]">{task.question}</p>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            st === "Answered"
+                              ? "bg-[#EAF6F0] text-[#1D7A56]"
+                              : "bg-[#FFF4EA] text-[#B85C14]"
+                          }`}
+                        >
+                          {st}
+                        </span>
+                      </div>
+                      {checkForm(task.id)}
+                      {ans && st !== "Check again" && (
+                        <p className="mt-1.5 text-xs text-[#6B7280]">
+                          {ans.text} · <strong className="text-[#141923]">{ans.owner}</strong> ({ans.date})
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {activeSlide === "Checks" && (
-            <div className="space-y-3">
-              <p className="text-xs font-bold uppercase text-[#EE7A44]">
-                {isPreviewMode ? "Group checklist" : "Checks at v" + version.number} ({answeredCount} of {trip.tasks.length} answered)
-              </p>
-              {checkForm()}
-              {checkNotice && <p role="status" className="text-sm">{checkNotice}</p>}
-              {!trip.tasks.length && !isPreviewMode && <p>No checks shared in this version.</p>}
-              {trip.tasks.map((task) => {
-                const st = evaluateTaskStatus(trip, task);
-                const ans = task.answers[task.answers.length - 1];
-                return (
-                  <div key={task.id} className="rounded-2xl bg-[#FAF8F5] p-3.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-bold text-[#141923]">{task.question}</p>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          st === "Answered"
-                            ? "bg-[#EAF6F0] text-[#1D7A56]"
-                            : "bg-[#FFF4EA] text-[#B85C14]"
-                        }`}
-                      >
-                        {st}
-                      </span>
-                    </div>
-                    {checkForm(task.id)}
-                    {ans && st !== "Check again" && (
-                      <p className="mt-1.5 text-xs text-[#6B7280]">
-                        {ans.text} · <strong className="text-[#141923]">{ans.owner}</strong> ({ans.date})
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {activeSlide === "Updates" && (
-            <div className="space-y-3">
+          {section === "updates" && (
+            <div className="space-y-3 rounded-[26px] bg-white p-5 shadow-xs">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-bold uppercase text-[#EE7A44]">Recent check-ins</p>
-                {!version.revoked && <button className="rounded-full bg-white px-4 py-2 text-sm font-bold" onClick={()=>setRefresh(n=>n+1)}>Refresh</button>}
+                <p className="text-xs font-extrabold uppercase tracking-wide text-[#EE7A44]">
+                  Recent check-ins
+                </p>
+                {!version.revoked && (
+                  <button
+                    type="button"
+                    className="rounded-full bg-[#FAF8F5] px-3.5 py-1.5 text-xs font-bold text-[#141923]"
+                    onClick={() => setRefresh((n) => n + 1)}
+                  >
+                    Refresh
+                  </button>
+                )}
               </div>
-              {version.revoked ? <p>Sharing ended for this version.</p>
-                : updateError ? <p role="alert">Couldn’t refresh check-ins. Try again.</p>
-                : !records ? <p role="status">Loading check-ins…</p>
-                : updates.length === 0 ? (
+              {version.revoked ? (
+                <p className="text-sm text-[#6B7280]">Sharing ended for this version.</p>
+              ) : updateError ? (
+                <p role="alert" className="text-sm text-[#B85C14]">Couldn’t refresh check-ins. Try again.</p>
+              ) : !records ? (
+                <p role="status" className="text-sm text-[#6B7280]">Loading check-ins…</p>
+              ) : updates.length === 0 ? (
                 <p className="text-sm text-[#6B7280]">No travel check-ins posted yet.</p>
               ) : (
                 updates.map((u) => (
@@ -577,44 +586,72 @@ function TripDetailContent({
                     <p className="mt-1 inline-flex items-center gap-1 text-xs text-[#6B7280]">
                       <Clock className="h-3 w-3" aria-hidden="true" /> {new Date(u.createdAt).toLocaleString()}
                     </p>
-                    {u.nextUpdateAtIso && <p className="text-xs">Planned check-in · {new Date(u.nextUpdateAtIso).toLocaleString()}</p>}
+                    {u.nextUpdateAtIso && (
+                      <p className="text-xs text-[#485565]">
+                        Planned check-in · {new Date(u.nextUpdateAtIso).toLocaleString()}
+                      </p>
+                    )}
                   </div>
                 ))
               )}
             </div>
           )}
-
-          <div className="mt-5 flex items-center justify-between border-t border-[#F3F4F6] pt-4">
-            <button
-              type="button"
-              disabled={slide === 0}
-              onClick={() => setSlide((s) => Math.max(0, s - 1))}
-              className="inline-flex items-center gap-1 rounded-full bg-[#F1F3F5] px-4 py-2 text-xs font-bold text-[#141923] disabled:opacity-40"
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Prev
-            </button>
-            <span className="text-xs font-semibold text-[#6B7280]">
-              {slide + 1} / {slideTitles.length}
-            </span>
-            <button
-              type="button"
-              disabled={slide === slideTitles.length - 1}
-              onClick={() => setSlide((s) => Math.min(slideTitles.length - 1, s + 1))}
-              className="inline-flex items-center gap-1 rounded-full bg-[#141923] px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
-            >
-              Next <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
         </div>
 
-        <section className="mt-5 rounded-[28px] bg-white p-5 shadow-xs">
+        {/* Quick Parent Decision Strip (for active reviewers) */}
+        {canSendFeedback && (
+          <div className="mt-4 rounded-[24px] bg-white p-4 shadow-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={sendingDraft || feedbackLog.some((fb) => fb.action === "Looks good")}
+                onClick={() =>
+                  void handleSendFeedback(
+                    "Looks good",
+                    "Plan",
+                    "I’m comfortable with this plan."
+                  )
+                }
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#EAF6F0] px-4 py-2.5 text-xs font-extrabold text-[#1D7A56] disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                {feedbackLog.some((fb) => fb.action === "Looks good")
+                  ? `Approved v${version.number}`
+                  : `Approve v${version.number}`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewMode("feedback");
+                  saathiRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#FCE0CE] px-4 py-2.5 text-xs font-extrabold text-[#B85C14]"
+              >
+                <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                Request change
+              </button>
+            </div>
+            {sentBanner && (
+              <p role="status" className="mt-2 text-center text-xs font-bold text-[#1D7A56]">
+                {sentBanner}
+              </p>
+            )}
+            {feedbackError && (
+              <p role="alert" className="mt-2 text-center text-xs font-bold text-[#B85C14]">
+                {feedbackError}
+              </p>
+            )}
+          </div>
+        )}
+
+        <section ref={saathiRef} className="mt-5 rounded-[28px] bg-white p-5 shadow-xs">
           {canSendFeedback && (
             <div className="mb-4 grid grid-cols-2 gap-1 rounded-2xl bg-[#FAF8F5] p-1" aria-label="Review options">
               {(["ask", "feedback"] as const).map(mode => (
                 <button key={mode} type="button" aria-pressed={reviewMode === mode}
                   className={`rounded-xl px-3 py-2.5 text-sm font-bold ${reviewMode === mode ? "bg-white text-[#141923] shadow-sm" : "text-[#59616B]"}`}
                   onClick={() => setReviewMode(mode)}>
-                  {mode === "ask" ? "Ask about the plan" : "Give feedback"}
+                  {mode === "ask" ? "Ask Safar Saathi" : "Give feedback"}
                 </button>
               ))}
             </div>
@@ -629,6 +666,9 @@ function TripDetailContent({
               tripTitle={trip.title}
               versionNumber={isPreviewMode ? undefined : version.number}
               planText={[trip.title, trip.destination, trip.dates, plan.stay, plan.bus, plan.departure, version.note].filter(Boolean).join(". ")}
+              quickPrompts={brief.quickPrompts}
+              externalQuestion={saathiPrompt}
+              onExternalQuestionHandled={() => setSaathiPrompt(null)}
               onQuestion={setQuestion}
               onFeedback={canSendFeedback ? handleSendFeedback : undefined}
               sending={sendingDraft}

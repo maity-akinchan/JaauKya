@@ -154,6 +154,8 @@ private data class UpdateProfilePayload(
     val bio: String,
     val theme: String,
     val onboardingCompleted: Boolean,
+    val avatarUrl: String? = null,
+    val avatarMediaId: String? = null,
 )
 
 @Serializable
@@ -987,6 +989,8 @@ class AwsGatewayClient(
                 bio = profile.bio,
                 theme = profile.theme,
                 onboardingCompleted = profile.onboardingCompleted,
+                avatarUrl = profile.avatarUrl,
+                avatarMediaId = profile.avatarMediaId,
             )
             val req = Request.Builder()
                 .url("$apiBaseUrl/v1/profile")
@@ -1183,6 +1187,49 @@ class AwsGatewayClient(
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't save your changes, try again later")
                 json.decodeFromString<SingleThreadEnvelope>(body).thread
+            }
+        }
+
+    suspend fun updateThread(
+        threadId: String,
+        title: String? = null,
+        bodyText: String? = null,
+        visibility: String? = null,
+        audienceSubs: List<String>? = null,
+        taggedSubs: List<String>? = null,
+    ): Result<CommunityThread> =
+        runSafeCall("Couldn't update this post.") {
+            val token = requireConfiguredToken()
+            val payload = org.json.JSONObject().apply {
+                title?.let { put("title", it) }
+                bodyText?.let { put("body", it) }
+                visibility?.let { put("visibility", it) }
+                audienceSubs?.let { put("audienceSubs", org.json.JSONArray(it)) }
+                taggedSubs?.let { put("taggedSubs", org.json.JSONArray(it)) }
+            }
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/threads/$threadId")
+                .addHeader("Authorization", "Bearer $token")
+                .patch(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't update this post.")
+                json.decodeFromString<SingleThreadEnvelope>(body).thread
+            }
+        }
+
+    suspend fun deleteThread(threadId: String): Result<Unit> =
+        runSafeCall("Couldn't delete this post.") {
+            val token = requireConfiguredToken()
+            val req = Request.Builder()
+                .url("$apiBaseUrl/v1/threads/$threadId")
+                .addHeader("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throwForStatus(res.code, body, "Couldn't delete this post.")
             }
         }
 

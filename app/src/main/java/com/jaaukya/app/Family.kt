@@ -453,7 +453,8 @@ private fun FamilyToggle(label: String, checked: Boolean, change: (Boolean) -> U
 }
 
 /**
- * Swipeable 6-slide HorizontalPager Family Presentation Deck + "Mum Asked" Multilingual Q&A.
+ * Modern card-based Parent Review Dialog with deterministic Trip Highlights,
+ * Plan, Budget & Checks, Check-ins, and Safar Saathi Q&A (replaces the old 7-step pager).
  */
 @Composable
 internal fun FamilySwipeDeckDialog(
@@ -464,22 +465,34 @@ internal fun FamilySwipeDeckDialog(
     reviewer: Boolean = true,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val version = review.version
-    val slideLabels = buildList {
-        addAll(listOf("Why", "Group", "Plan", "Quotes", "Checks"))
-        if (!draft && !version.revoked) add("Updates")
-        if (!draft && !version.revoked) add(if (reviewer) "Ask & give feedback" else "Ask")
-    }
-    val pagerState = rememberPagerState(pageCount = { slideLabels.size })
-
     val trip = version.trip
     val plan = trip.plan
     val cost = trip.cost
-    val answered = trip.tasks.count { trip.status(it) == "Answered" }
+    val brief = remember(trip, version.costs, review.diffSincePrevious) {
+        buildTripReviewBrief(trip, includeCosts = version.costs, diffSincePrevious = review.diffSincePrevious)
+    }
 
+    val tabs = remember(draft, version.revoked, version.costs, reviewer) {
+        buildList {
+            add("Summary")
+            add("Plan")
+            add(if (version.costs) "Budget & Checks" else "Checks")
+            if (!draft && !version.revoked) add("Check-ins")
+            if (!draft && !version.revoked) add(if (reviewer) "Ask & Feedback" else "Ask Saathi")
+        }
+    }
+    var selectedTab by rememberSaveable(trip.id, version.number) { mutableStateOf("Summary") }
     var feedbackOpen by rememberSaveable(trip.id, version.number) { mutableStateOf(false) }
     var askText by remember(trip.id, version.number) { mutableStateOf("") }
+    var queuedSaathiPrompt by remember(trip.id, version.number) { mutableStateOf<String?>(null) }
+
+    fun jumpToSaathi(prompt: String) {
+        val askTab = tabs.lastOrNull { it.startsWith("Ask") } ?: return
+        feedbackOpen = false
+        queuedSaathiPrompt = prompt
+        selectedTab = askTab
+    }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
@@ -488,7 +501,7 @@ internal fun FamilySwipeDeckDialog(
                 .background(JaauKyaColors.Canvas)
                 .safeDrawingPadding(),
         ) {
-            // Top Deck Header
+            // Top Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -496,7 +509,7 @@ internal fun FamilySwipeDeckDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CircleIconButton(Icons.Rounded.Close, "Close deck", onClose)
+                CircleIconButton(Icons.Rounded.Close, "Close review", onClose)
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = if (draft) "Private draft" else "For ${version.recipient} · v${version.number}",
@@ -508,13 +521,13 @@ internal fun FamilySwipeDeckDialog(
                 }
                 CircleIconButton(
                     icon = Icons.Rounded.Share,
-                    contentDescription = "Share deck",
+                    contentDescription = "Share summary",
                     onClick = { context.shareNote(version.summaryText(draft), version.takeUnless { draft }) },
                     iconTint = JaauKyaColors.Coral,
                 )
             }
 
-            // Slide Indicator Pills
+            // Clean Section Tabs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -522,176 +535,264 @@ internal fun FamilySwipeDeckDialog(
                     .padding(horizontal = 18.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                slideLabels.forEachIndexed { idx, label ->
+                tabs.forEach { label ->
                     DarkFilterPill(
-                        label = "${idx + 1}. $label",
-                        selected = pagerState.currentPage == idx,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                        label = label,
+                        selected = selectedTab == label,
+                        onClick = { selectedTab = label },
                     )
                 }
             }
 
-            // Swipeable Slides
-            HorizontalPager(
-                state = pagerState,
+            // Scrollable Card Body
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                pageSpacing = 14.dp,
-            ) { page ->
-                Panel(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                    containerColor = JaauKyaColors.SurfaceWhite,
-                    cornerRadius = 30.dp,
-                    padding = 22.dp,
-                ) {
-                    when (page) {
-                        0 -> {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                FamilyDestinationArt(trip, Modifier.size(168.dp))
-                                Spacer(Modifier.height(16.dp))
-                                StatusPill("Why we want to go", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
-                                Spacer(Modifier.height(10.dp))
-                                Text(trip.title, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                                Text(
-                                    "${trip.origin} → ${trip.destination} · ${trip.dates}",
-                                    fontSize = 13.sp,
-                                    color = JaauKyaColors.Muted,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                Text(
-                                    text = version.note.ifBlank { "No personal note" },
-                                    fontSize = 16.sp,
-                                    color = JaauKyaColors.Charcoal,
-                                    textAlign = TextAlign.Center,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                if (version.promise.isNotBlank()) {
-                                    Spacer(Modifier.height(16.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(JaauKyaColors.PastelMint)
-                                            .padding(14.dp),
-                                    ) {
-                                        Text(
-                                            text = "Updates: ${version.promise}",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = JaauKyaColors.Charcoal,
-                                        )
-                                    }
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (selectedTab) {
+                    "Summary" -> {
+                        // Trip Highlights & Readiness Card
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 26.dp, padding = 18.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    StatusPill("Trip Highlights", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(trip.title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                    Text("${trip.origin} → ${trip.destination} · ${trip.dates}", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(brief.headline, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Charcoal)
                                 }
-                                val previous = review.previousVersionNumber
-                                val diff = review.diffSincePrevious
-                                if (previous != null && diff != null) {
-                                    if (diff.changed.isNotEmpty() || diff.again.isNotEmpty()) {
-                                        Spacer(Modifier.height(14.dp))
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(JaauKyaColors.PastelCream)
-                                                .padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                Spacer(Modifier.width(10.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    StatusPill(
+                                        text = brief.readinessLabel,
+                                        backgroundColor = if (brief.readinessScore >= 80) JaauKyaColors.PastelMint else JaauKyaColors.PastelCream,
+                                        contentColor = if (brief.readinessScore >= 80) JaauKyaColors.StatusGreen else JaauKyaColors.CoralDeep,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("${brief.readinessScore}% complete", fontSize = 11.sp, color = JaauKyaColors.Muted)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { brief.readinessScore / 100f },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                color = if (brief.readinessScore >= 80) JaauKyaColors.StatusGreen else JaauKyaColors.Coral,
+                                trackColor = JaauKyaColors.Canvas,
+                            )
+
+                            if (brief.attentionItems.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                Text("Worth checking", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
+                                Spacer(Modifier.height(6.dp))
+                                brief.attentionItems.forEach { item ->
+                                    Surface(
+                                        onClick = { if (!draft && !version.revoked) jumpToSaathi(item.prompt) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = JaauKyaColors.PastelCream,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            Text("Changed since v$previous", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = JaauKyaColors.CoralDeep)
-                                            diff.changed.forEach { Text("• $it", fontSize = 12.sp, color = JaauKyaColors.Charcoal) }
-                                            diff.again.forEach { Text("↻ Check again: $it", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.StatusAmber) }
+                                            Text(item.label, modifier = Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Charcoal)
+                                            if (!draft && !version.revoked) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Ask →", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        1 -> {
-                            StatusPill("Who’s coming", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
-                            Spacer(Modifier.height(14.dp))
-                            Text("${trip.people.size} travelers", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                            Spacer(Modifier.height(12.dp))
-                            trip.people.forEachIndexed { idx, member ->
-                                Row(
+
+                            val previous = review.previousVersionNumber
+                            val diff = review.diffSincePrevious
+                            if (previous != null && diff != null && (diff.changed.isNotEmpty() || diff.again.isNotEmpty())) {
+                                Spacer(Modifier.height(10.dp))
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp)
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .background(JaauKyaColors.Canvas)
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(if (idx % 2 == 0) JaauKyaColors.CoralSoft else JaauKyaColors.PastelSky),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(member.name.take(1).uppercase(), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                                    }
-                                    Text(member.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = JaauKyaColors.Charcoal)
+                                    Text("Changed since v$previous", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = JaauKyaColors.CoralDeep)
+                                    diff.changed.take(3).forEach { Text("• $it", fontSize = 12.sp, color = JaauKyaColors.Charcoal) }
+                                    diff.again.forEach { Text("↻ Check again: $it", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.StatusAmber) }
                                 }
                             }
                         }
-                        2 -> {
-                            StatusPill("Plan & backup", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
-                            Spacer(Modifier.height(12.dp))
-                            Text(plan.stay.ifBlank { plan.itinerary.firstOrNull { it.category == "stay" }?.title ?: "Stay undecided" }, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                            Text(listOf(plan.bus, plan.departure).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Return undecided" }, fontSize = 13.sp, color = JaauKyaColors.Muted)
-                            Spacer(Modifier.height(14.dp))
-                            plan.itinerary.forEach { stop ->
-                                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("D${stop.day} · ${stop.time}", Modifier.width(74.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
-                                    Box(Modifier.padding(end = 10.dp).size(8.dp).background(JaauKyaColors.Coral, CircleShape))
-                                    Text(stop.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+
+                        // Highlight Cards
+                        brief.highlights.forEach { card ->
+                            Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 22.dp, padding = 16.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(card.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
+                                    card.badge?.let { badge ->
+                                        StatusPill(
+                                            text = badge,
+                                            backgroundColor = when (card.tone) {
+                                                HighlightTone.GOOD -> JaauKyaColors.PastelMint
+                                                HighlightTone.ATTENTION -> JaauKyaColors.PastelCream
+                                                HighlightTone.NEUTRAL -> JaauKyaColors.Canvas
+                                            },
+                                            contentColor = when (card.tone) {
+                                                HighlightTone.GOOD -> JaauKyaColors.StatusGreen
+                                                HighlightTone.ATTENTION -> JaauKyaColors.CoralDeep
+                                                HighlightTone.NEUTRAL -> JaauKyaColors.Charcoal
+                                            },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(card.value, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                Text(card.detail, fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                if (!draft && !version.revoked) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "Ask Safar Saathi →",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = JaauKyaColors.Coral,
+                                        modifier = Modifier.clickable { jumpToSaathi(card.prompt) },
+                                    )
                                 }
                             }
-                            if (plan.backup.isNotBlank()) {
+                        }
+
+                        // Note & Check-in Promise + Group
+                        if (version.note.isNotBlank() || version.promise.isNotBlank()) {
+                            Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 22.dp, padding = 16.dp) {
+                                if (version.note.isNotBlank()) {
+                                    Text("Note from the group", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.CoralDeep)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(version.note, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = JaauKyaColors.Charcoal)
+                                }
+                                if (version.promise.isNotBlank()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(JaauKyaColors.PastelMint)
+                                            .padding(12.dp),
+                                    ) {
+                                        Text("Check-in promise: ${version.promise}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = JaauKyaColors.Charcoal)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (trip.people.isNotEmpty()) {
+                            Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 22.dp, padding = 16.dp) {
+                                Text("Who’s going (${trip.people.size})", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Muted)
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    trip.people.forEach { member ->
+                                        StatusPill(member.name, JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "Plan" -> {
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 26.dp, padding = 18.dp) {
+                            StatusPill("Itinerary & backup", JaauKyaColors.PastelSky, JaauKyaColors.Charcoal)
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                plan.stay.ifBlank { plan.itinerary.firstOrNull { it.category == "stay" }?.title ?: "Stay undecided" },
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = JaauKyaColors.Charcoal,
+                            )
+                            Text(
+                                listOf(plan.bus, plan.departure).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Return undecided" },
+                                fontSize = 13.sp,
+                                color = JaauKyaColors.Muted,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            if (plan.itinerary.isEmpty()) {
+                                Text("No day-by-day stops added yet.", fontSize = 13.sp, color = JaauKyaColors.Muted)
+                            } else {
+                                plan.itinerary.forEach { stop ->
+                                    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("D${stop.day} · ${stop.time}", Modifier.width(74.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JaauKyaColors.Muted)
+                                        Box(Modifier.padding(end = 10.dp).size(8.dp).background(JaauKyaColors.Coral, CircleShape))
+                                        Text(stop.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                                    }
+                                }
+                            }
+                            if (plan.backup.isNotBlank() || plan.backupStay.isNotBlank() || plan.backupRoute.isNotBlank()) {
                                 Spacer(Modifier.height(14.dp))
-                                Box(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(JaauKyaColors.PastelMint)
                                         .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text("Indoor backup: ${plan.backup}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = JaauKyaColors.StatusGreen)
+                                    Text("Prepared Plan B", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = JaauKyaColors.StatusGreen)
+                                    if (plan.backup.isNotBlank()) Text("Indoor backup: ${plan.backup}", fontSize = 12.sp, color = JaauKyaColors.Charcoal)
+                                    if (plan.backupStay.isNotBlank()) Text("Backup stay: ${plan.backupStay}", fontSize = 12.sp, color = JaauKyaColors.Charcoal)
+                                    if (plan.backupRoute.isNotBlank()) Text("Backup route: ${plan.backupRoute}", fontSize = 12.sp, color = JaauKyaColors.Charcoal)
                                 }
                             }
                         }
-                        3 -> {
-                            StatusPill("Quoted costs", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
-                            Spacer(Modifier.height(12.dp))
-                            if (version.costs && cost.shares.isNotEmpty()) {
-                                Text("${money(cost.shares.min())} each", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                    }
+
+                    "Budget & Checks", "Checks" -> {
+                        if (version.costs) {
+                            Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 26.dp, padding = 18.dp) {
+                                StatusPill("Quoted costs", JaauKyaColors.PastelCream, JaauKyaColors.CoralDeep)
                                 Spacer(Modifier.height(10.dp))
-                                plan.prices.forEach { pr ->
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(pr.label, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
-                                            Text(pr.unit, fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                if (cost.shares.isNotEmpty()) {
+                                    Text("${money(cost.shares.min())} each", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                                    Spacer(Modifier.height(8.dp))
+                                    plan.prices.forEach { pr ->
+                                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(pr.label, fontWeight = FontWeight.Bold, color = JaauKyaColors.Charcoal)
+                                                Text(pr.unit, fontSize = 12.sp, color = JaauKyaColors.Muted)
+                                            }
+                                            Text(
+                                                text = pr.amount?.let { money(it) } ?: "Pending",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (pr.amount != null) JaauKyaColors.Charcoal else JaauKyaColors.StatusAmber,
+                                            )
                                         }
-                                        Text(
-                                            text = pr.amount?.let { money(it) } ?: "Pending",
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (pr.amount != null) JaauKyaColors.Charcoal else JaauKyaColors.StatusAmber,
-                                        )
+                                        HorizontalDivider(color = JaauKyaColors.Divider)
                                     }
-                                    HorizontalDivider(color = JaauKyaColors.Divider)
+                                } else {
+                                    Text("Quotes pending", color = JaauKyaColors.Muted)
                                 }
-                            } else {
-                                Text("Costs omitted from this version", color = JaauKyaColors.Muted)
                             }
                         }
-                        4 -> {
-                            StatusPill("$answered of ${trip.tasks.size} answered", JaauKyaColors.PastelMint, JaauKyaColors.StatusGreen)
-                            Spacer(Modifier.height(12.dp))
+
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 26.dp, padding = 18.dp) {
+                            StatusPill("${brief.answeredCount} of ${brief.totalChecks} answered", JaauKyaColors.PastelMint, JaauKyaColors.StatusGreen)
+                            Spacer(Modifier.height(10.dp))
                             if (!draft && trip.tasks.isNotEmpty()) Text("As shared in v${version.number}", style = MaterialTheme.typography.bodySmall)
-                            if (trip.tasks.isEmpty()) Text("No checks shared in this version.")
+                            if (trip.tasks.isEmpty()) Text("No checks shared in this version.", color = JaauKyaColors.Muted)
                             trip.tasks.forEach { task ->
                                 val st = trip.status(task)
                                 Column(
@@ -712,62 +813,72 @@ internal fun FamilySwipeDeckDialog(
                                 }
                             }
                         }
-                        5 -> FamilyUpdatesPanel(aws,trip.id,pagerState.currentPage == page,onClose)
-                        6 -> {
+                    }
+
+                    "Check-ins" -> {
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 26.dp, padding = 18.dp) {
+                            FamilyUpdatesPanel(aws, trip.id, selectedTab == "Check-ins", onClose)
+                        }
+                    }
+
+                    else -> {
+                        Panel(containerColor = JaauKyaColors.SurfaceWhite, cornerRadius = 26.dp, padding = 18.dp) {
                             if (reviewer) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DarkFilterPill("Ask about the plan", !feedbackOpen, { feedbackOpen = false })
+                                    DarkFilterPill("Ask Safar Saathi", !feedbackOpen, { feedbackOpen = false })
                                     DarkFilterPill("Give feedback", feedbackOpen, { feedbackOpen = true })
                                 }
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(10.dp))
                             }
-                            if (reviewer && feedbackOpen) FamilyFeedbackForm(aws, version, askText)
-                            else key(trip.id, version.number) {
-                                ParentCompanionChat(
-                                    trip = trip,
-                                    versionNumber = version.number,
-                                    aws = aws,
-                                    onQuestion = { askText = it },
-                                    onSendFeedback = if (reviewer) {
-                                        { fb -> aws.submitFamilyFeedback(version.trip.id, version.number, fb) }
-                                    } else null,
-                                )
+                            if (reviewer && feedbackOpen) {
+                                FamilyFeedbackForm(aws, version, askText)
+                            } else {
+                                key(trip.id, version.number) {
+                                    ParentCompanionChat(
+                                        trip = trip,
+                                        versionNumber = version.number,
+                                        aws = aws,
+                                        quickPrompts = brief.quickPrompts,
+                                        externalQuestion = queuedSaathiPrompt,
+                                        onExternalQuestionHandled = { queuedSaathiPrompt = null },
+                                        onQuestion = { askText = it },
+                                        onSendFeedback = if (reviewer) {
+                                            { fb -> aws.submitFamilyFeedback(version.trip.id, version.number, fb) }
+                                        } else null,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Bottom Pager Navigation Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                TextButton(
-                    enabled = pagerState.currentPage > 0,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) } },
+            // Minimalist Bottom Action Bar
+            if (!draft && !version.revoked && reviewer) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Back", color = JaauKyaColors.Charcoal, fontWeight = FontWeight.Bold)
+                    CoralPillButton(
+                        text = "Ask Safar Saathi",
+                        soft = true,
+                        onClick = {
+                            feedbackOpen = false
+                            selectedTab = tabs.lastOrNull { it.startsWith("Ask") } ?: selectedTab
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    CoralPillButton(
+                        text = "Approve / Feedback",
+                        onClick = {
+                            feedbackOpen = true
+                            selectedTab = tabs.lastOrNull { it.startsWith("Ask") } ?: selectedTab
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Text(
-                    text = "${pagerState.currentPage + 1} / ${slideLabels.size}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = JaauKyaColors.Muted,
-                )
-                CoralPillButton(
-                    text = if (pagerState.currentPage < slideLabels.lastIndex) "Next" else "Done",
-                    onClick = {
-                        if (pagerState.currentPage < slideLabels.lastIndex) {
-                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                        } else {
-                            onClose()
-                        }
-                    },
-                )
             }
         }
     }

@@ -438,6 +438,7 @@ export async function saveProfile(
     theme?: UserProfile["theme"];
     onboardingCompleted: boolean;
     avatarUrl?: string;
+    avatarMediaId?: string | null;
   }
 ): Promise<UserProfile> {
   const res = await apiFetch(
@@ -660,6 +661,78 @@ export async function createThread(
   );
   const data = await safeResponseJson<{ thread: CommunityThread }>(res, CONSUMER_MESSAGES.saveFailed);
   return data.thread;
+}
+
+export async function updateThread(
+  session: AuthSession,
+  threadId: string,
+  input: {
+    title?: string;
+    body?: string;
+    spotName?: string | null;
+    visibility?: CommunityThread["visibility"];
+    audienceSubs?: string[];
+    taggedSubs?: string[];
+  }
+): Promise<CommunityThread> {
+  const res = await apiFetch(
+    session,
+    `/v1/threads/${encodeURIComponent(threadId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const data = await safeResponseJson<{ thread: CommunityThread }>(res, CONSUMER_MESSAGES.saveFailed);
+  return data.thread;
+}
+
+export async function deleteThread(session: AuthSession, threadId: string): Promise<void> {
+  await apiFetch(
+    session,
+    `/v1/threads/${encodeURIComponent(threadId)}`,
+    { method: "DELETE" },
+    CONSUMER_MESSAGES.saveFailed
+  );
+}
+
+export async function uploadStoryMedia(
+  session: AuthSession,
+  file: File,
+  regionCode: string
+): Promise<{ mediaId: string; previewUrl: string }> {
+  const contentType = file.type || "image/jpeg";
+  const presignRes = await apiFetch(
+    session,
+    "/v1/media/presign",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scope: "thread",
+        targetId: regionCode,
+        contentType,
+        fileSizeBytes: file.size,
+        fileName: file.name,
+      }),
+    },
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const presign = await safeResponseJson<{ mediaId: string; uploadUrl: string; previewUrl: string }>(
+    presignRes,
+    CONSUMER_MESSAGES.saveFailed
+  );
+  const uploadRes = await fetch(presign.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: file,
+  });
+  if (!uploadRes.ok) {
+    throw new Error("Could not upload media. Try again.");
+  }
+  return { mediaId: presign.mediaId, previewUrl: presign.previewUrl };
 }
 
 export async function fetchThreadComments(

@@ -1,5 +1,8 @@
 package com.jaaukya.app
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -20,10 +23,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.jaaukya.app.network.AwsGatewayClient
 import com.jaaukya.app.ui.*
 import kotlinx.coroutines.launch
@@ -34,6 +41,7 @@ internal val audiences = linkedMapOf(
 
 private data class Author(val id: String, val name: String, val avatar: String?)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GalleryScreen(
     regions: List<IndiaRegion>,
@@ -43,6 +51,8 @@ fun GalleryScreen(
     trips: List<Trip>,
     aws: AwsGatewayClient,
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var region by remember { mutableStateOf<IndiaRegion?>(null) }
     val owner = Author(profile.userSub, profile.displayName, profile.avatarUrl)
     var author by remember(openMyPhotos) { mutableStateOf(if (openMyPhotos) owner else null) }
@@ -68,7 +78,7 @@ fun GalleryScreen(
                 query = ""
                 region = null
                 sharedAlbum = null
-                author = owner
+                author = null
                 composing = false
                 revision++
             },
@@ -88,6 +98,17 @@ fun GalleryScreen(
     val snack = remember { SnackbarHostState() }
     fun notice(message: String) { scope.launch { snack.showSnackbar(message) } }
 
+    fun shareStory(post: CommunityThread, regionName: String) {
+        val withText = if (post.taggedNames.isNotEmpty()) " with ${post.taggedNames.joinToString()}" else ""
+        val text = "${post.title}$withText — $regionName\n${post.body}\nShared from Jaau Kya?"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, post.title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share story"))
+    }
+
     Column(width) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
@@ -102,7 +123,7 @@ fun GalleryScreen(
                 fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (author == null && sharedAlbum == null) {
                 IconButton({ region = null; author = owner }) {
-                    Icon(Icons.Rounded.AccountCircle, "My photos")
+                    Avatar(owner)
                 }
             }
             CoralPillButton("Post", { composing = true }, leadingIcon = Icons.Rounded.AddAPhoto)
@@ -130,6 +151,8 @@ fun GalleryScreen(
             val pendingLikes = remember { mutableStateListOf<String>() }
             var comments by remember { mutableStateOf<CommunityThread?>(null) }
             var plan by remember { mutableStateOf<CommunityThread?>(null) }
+            var managingPost by remember { mutableStateOf<CommunityThread?>(null) }
+
             fun loadMore() {
                 if (loading) return
                 loading = true
@@ -143,20 +166,53 @@ fun GalleryScreen(
                         posts.addAll(page.threads.filter { it.photoUrls.isNotEmpty() && known.add(it.id) })
                         cursor = page.nextCursor?.takeUnless { it == cursor }
                     }
-                    .onFailure { error = it.message ?: "Couldn’t load photos." }
+                    .onFailure { error = it.message ?: "Couldn’t load stories." }
                 loading = false
             }
             fun like(post: CommunityThread) {
                 if (post.id in pendingLikes) return
                 pendingLikes.add(post.id)
+                // Optimistic toggle
+                val idx = posts.indexOfFirst { it.id == post.id }
+                val prev = if (idx >= 0) posts[idx] else null
+                if (idx >= 0 && prev != null) {
+                    val nextLiked = !prev.liked
+                    posts[idx] = prev.copy(liked = nextLiked, likeCount = (prev.likeCount + if (nextLiked) 1 else -1).coerceAtLeast(0))
+                }
                 actions.launch {
                     aws.toggleThreadHelpful(post.id).onSuccess { (count, liked) ->
-                        val index = posts.indexOfFirst { it.id == post.id }
-                        if (index >= 0) posts[index] = posts[index].copy(liked = liked, likeCount = count)
-                    }.onFailure { notice(it.message ?: "Couldn’t update your like.") }
+                        val i = posts.indexOfFirst { it.id == post.id }
+                        if (i >= 0) posts[i] = posts[i].copy(liked = liked, likeCount = count)
+                    }.onFailure {
+                        if (idx >= 0 && prev != null && idx < posts.size && posts[idx].id == prev.id) posts[idx] = prev
+                        notice(it.message ?: "Couldn’t update your like.")
+                    }
                     pendingLikes.remove(post.id)
                 }
             }
+
+            managingPost?.let { post ->
+                ManagePostSheet(
+                    post = post,
+                    circle = circle,
+                    aws = aws,
+                    onDismiss = { managingPost = null },
+                    onUpdated = { updated ->
+                        val idx = posts.indexOfFirst { it.id == updated.id }
+                        if (idx >= 0) posts[idx] = updated
+                        managingPost = null
+                        notice("Post updated.")
+                    },
+                    onDeleted = { deletedId ->
+                        posts.removeAll { it.id == deletedId }
+                        if (selectedPage != null && posts.isEmpty()) selectedPage = null
+                        managingPost = null
+                        notice("Post deleted.")
+                    },
+                    onError = { notice(it) },
+                )
+            }
+
             plan?.let { post ->
                 TripSummarySheet(requireNotNull(post.tripSummary), post.albumId != null, {
                     plan = null
@@ -187,14 +243,14 @@ fun GalleryScreen(
                                 Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
                             }
                         }
-                        IconButton({ revision++ }) { Icon(Icons.Rounded.Refresh, "Refresh photos") }
+                        IconButton({ revision++ }) { Icon(Icons.Rounded.Refresh, "Refresh stories") }
                         IconToggleButton(selectedPage == null, { selectedPage = null }) {
-                            Icon(Icons.Rounded.GridView, "Photo grid")
+                            Icon(Icons.Rounded.GridView, "Story grid")
                         }
                         IconToggleButton(selectedPage != null, {
                             if (posts.isNotEmpty()) selectedPage = grid.firstVisibleItemIndex.coerceAtMost(posts.lastIndex)
                         }, enabled = posts.isNotEmpty()) {
-                            Icon(Icons.Rounded.ViewAgenda, "Swipe feed")
+                            Icon(Icons.Rounded.ViewAgenda, "Swipe stories")
                         }
                     }
                     if (query.isNotBlank() && author == null && selectedPage == null) {
@@ -219,25 +275,83 @@ fun GalleryScreen(
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center) {
                             Icon(Icons.Rounded.Collections, null, Modifier.size(52.dp), tint = JaauKyaColors.CoralDeep)
-                            Text(if (query.isNotBlank()) "No matching stories" else "No photos here yet", Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
-                            CoralPillButton("Share a photo", { composing = true }, soft = true)
+                            Text(if (query.isNotBlank()) "No matching stories" else "No stories here yet", Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
+                            CoralPillButton("Share a story", { composing = true }, soft = true)
                         }
                     } else if (selectedPage == null) {
-                        LazyVerticalGrid(GridCells.Fixed(3), state = grid,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        LazyVerticalGrid(
+                            GridCells.Fixed(3), state = grid,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
-                                Box(Modifier.aspectRatio(.8f).clickable { selectedPage = index }) {
-                                    GalleryPhoto(post.photoUrls.first(), post.title, Modifier.fillMaxSize(), thumbnail = true)
-                                    if (post.moderationStatus == "pending") Text("In review", Modifier.background(Color.Black).padding(6.dp), color = Color.White)
-                                    else if (post.photoUrls.size > 1 || post.visibility != "public") {
-                                        Row(Modifier.align(Alignment.TopEnd).padding(5.dp)
-                                            .background(Color.Black.copy(.55f), CircleShape).padding(5.dp)) {
-                                            if (post.visibility != "public") Icon(Icons.Rounded.Lock,
-                                                audiences[post.visibility], Modifier.size(15.dp), Color.White)
-                                            if (post.photoUrls.size > 1) Icon(Icons.Rounded.Collections,
-                                                "Album", Modifier.size(15.dp), Color.White)
+                                val isOwn = post.authorSub == profile.userSub || profile.isAdmin
+                                val isVideo = post.mediaTypes.firstOrNull() == "video"
+                                Box(
+                                    Modifier.aspectRatio(.8f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .combinedClickable(
+                                            onClick = { selectedPage = index },
+                                            onLongClick = {
+                                                if (isOwn) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    managingPost = post
+                                                }
+                                            },
+                                        ),
+                                ) {
+                                    if (isVideo) {
+                                        Box(Modifier.fillMaxSize().background(JaauKyaColors.PastelSky), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.PlayCircleFilled, "Video story", Modifier.size(40.dp), tint = JaauKyaColors.Coral)
                                         }
+                                    } else {
+                                        GalleryPhoto(post.photoUrls.first(), post.title, Modifier.fillMaxSize(), thumbnail = true)
+                                    }
+                                    if (post.moderationStatus == "pending") {
+                                        Surface(
+                                            color = Color(0xD9FEF3C7),
+                                            shape = CircleShape,
+                                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Schedule, null, Modifier.size(11.dp), tint = Color(0xFF92400E))
+                                                Text("Review", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                                            }
+                                        }
+                                    }
+                                    if (post.photoUrls.size > 1 || post.visibility != "public" || isVideo) {
+                                        Row(
+                                            Modifier.align(Alignment.TopEnd).padding(6.dp)
+                                                .background(Color.White.copy(.88f), CircleShape).padding(horizontal = 6.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (post.visibility != "public") Icon(Icons.Rounded.Lock,
+                                                audiences[post.visibility], Modifier.size(12.dp), JaauKyaColors.Charcoal)
+                                            if (isVideo) Icon(Icons.Rounded.Videocam, "Video", Modifier.size(12.dp), JaauKyaColors.Coral)
+                                            if (post.photoUrls.size > 1) Icon(Icons.Rounded.Collections,
+                                                "Carousel", Modifier.size(12.dp), JaauKyaColors.Charcoal)
+                                        }
+                                    }
+                                    // Subtle bottom gradient with like count
+                                    Row(
+                                        Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.55f))))
+                                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            if (post.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            null, Modifier.size(12.dp),
+                                            tint = if (post.liked) JaauKyaColors.Coral else Color.White,
+                                        )
+                                        Text("${post.likeCount}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -256,23 +370,32 @@ fun GalleryScreen(
                         }
                         VerticalPager(pager, Modifier.fillMaxSize(), key = { posts[it].id }) { index ->
                             val post = posts[index]
-                            GallerySlide(post, regions.find { it.code == post.regionCode }?.name ?: post.regionCode,
+                            val regionName = regions.find { it.code == post.regionCode }?.name ?: post.regionCode
+                            val isOwn = post.authorSub == profile.userSub || profile.isAdmin
+                            GallerySlide(
+                                post = post,
+                                region = regionName,
+                                isOwn = isOwn,
                                 onProfile = {
                                     region = null
                                     sharedAlbum = null
                                     author = Author(post.authorSub, post.authorName, post.authorAvatarUrl)
                                     selectedPage = null
                                 },
-                                onLike = { like(post) }, onComments = { comments = post },
+                                onLike = { like(post) },
+                                onComments = { comments = post },
+                                onShare = { shareStory(post, regionName) },
+                                onManage = { if (isOwn) managingPost = post },
                                 onPlan = { plan = post },
                                 onReport = {
                                     actions.launch {
                                         aws.submitReport(CreateReportRequest(targetType = "thread", targetId = post.id,
-                                            regionCode = post.regionCode, reason = "Photo flagged for review"))
+                                            regionCode = post.regionCode, reason = "Story flagged for review"))
                                             .onSuccess { notice("Sent for review.") }
-                                            .onFailure { notice(it.message ?: "Couldn’t report photo.") }
+                                            .onFailure { notice(it.message ?: "Couldn’t report story.") }
                                     }
-                                })
+                                },
+                            )
                         }
                     }
                 }
@@ -294,64 +417,263 @@ private fun Avatar(author: Author) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GallerySlide(
-    post: CommunityThread, region: String, onProfile: () -> Unit, onLike: () -> Unit,
-    onComments: () -> Unit, onPlan: () -> Unit, onReport: () -> Unit,
+    post: CommunityThread,
+    region: String,
+    isOwn: Boolean,
+    onProfile: () -> Unit,
+    onLike: () -> Unit,
+    onComments: () -> Unit,
+    onShare: () -> Unit,
+    onManage: () -> Unit,
+    onPlan: () -> Unit,
+    onReport: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     var expanded by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
     if (reporting) AlertDialog(
-        onDismissRequest = { reporting = false }, title = { Text("Report this post?") },
+        onDismissRequest = { reporting = false }, title = { Text("Report this story?") },
         confirmButton = { TextButton({ reporting = false; onReport() }) { Text("Send for review") } },
         dismissButton = { TextButton({ reporting = false }) { Text("Cancel") } },
     )
     val album = rememberPagerState { post.photoUrls.size }
-    Box(Modifier.fillMaxSize().background(JaauKyaColors.Charcoal)) {
-        HorizontalPager(album, Modifier.fillMaxSize()) { photo ->
-            GalleryPhoto(post.photoUrls[photo], post.title, Modifier.fillMaxSize())
-        }
-        if (post.photoUrls.size > 1) {
-            Text("${album.currentPage + 1} / ${post.photoUrls.size}", Modifier.align(Alignment.TopEnd)
-                .padding(14.dp).background(Color.Black.copy(.6f), CircleShape).padding(10.dp, 5.dp),
-                color = Color.White, fontSize = 12.sp)
-        }
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.78f), Color.Black.copy(.93f))))
-                .padding(start = 16.dp, end = 10.dp, top = 48.dp, bottom = 8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(onClick = onProfile), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(Author(post.authorSub, post.authorName, post.authorAvatarUrl))
-                        Column(Modifier.padding(start = 8.dp)) {
-                            Text(post.authorName, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("$region · ${audiences[post.visibility].orEmpty()}", fontSize = 12.sp)
-                        }
+    val collabHeadline = if (post.taggedNames.isNotEmpty()) {
+        "${post.authorName} + ${post.taggedNames.joinToString()}"
+    } else post.authorName
+
+    // Warm cohesive card matching Jaau Kya? theme (no harsh black-on-white!)
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = JaauKyaColors.SurfaceWhite,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .combinedClickable(
+                onClick = {},
+                onLongClick = {
+                    if (isOwn) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onManage()
                     }
-                    IconButton({ reporting = true }) { Icon(Icons.Rounded.Flag, "Report photo") }
+                },
+            ),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            // Author + Collaborators Header
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(Modifier.weight(1f).clickable(onClick = onProfile), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(Author(post.authorSub, post.authorName, post.authorAvatarUrl))
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text(collabHeadline, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = JaauKyaColors.Charcoal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$region · ${audiences[post.visibility].orEmpty()}", fontSize = 12.sp, color = JaauKyaColors.Muted)
+                    }
                 }
-                Column(Modifier.fillMaxWidth().heightIn(max = if (expanded) 180.dp else 112.dp)
-                    .verticalScroll(rememberScrollState(), enabled = expanded)
-                    .clickable { expanded = !expanded }.padding(top = 8.dp)) {
-                    Text(post.title, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    if (post.taggedNames.isNotEmpty()) Text("With ${post.taggedNames.joinToString()}", fontSize = 12.sp)
-                    if (post.body != post.title) Text(post.body, fontSize = 14.sp,
-                        maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                if (post.moderationStatus == "pending") {
+                    StatusPill("In review", Color(0xFFFEF3C7), Color(0xFF92400E))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (post.moderationStatus == "pending") Text("In review · Only you can see this") else Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onLike) {
-                        Icon(if (post.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            if (post.liked) "Unlike" else "Like", tint = if (post.liked) JaauKyaColors.Coral else Color.White)
-                    }
-                    Text(post.likeCount.toString())
-                    IconButton(onComments) { Icon(Icons.Rounded.ChatBubbleOutline, "Comments") }
-                    Text(post.commentCount.toString())
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (post.tripSummary != null) CoralPillButton("View plan", onPlan, soft = true, leadingIcon = Icons.Rounded.Route)
+                if (isOwn) {
+                    IconButton(onClick = onManage) { Icon(Icons.Rounded.MoreVert, "Manage post", tint = JaauKyaColors.Charcoal) }
+                } else {
+                    IconButton({ reporting = true }) { Icon(Icons.Rounded.Flag, "Report story", tint = JaauKyaColors.Muted) }
                 }
             }
+
+            // Media Carousel (Photos & Videos)
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(JaauKyaColors.PastelCream),
+            ) {
+                HorizontalPager(album, Modifier.fillMaxSize()) { idx ->
+                    val url = post.photoUrls[idx]
+                    val isVideo = post.mediaTypes.getOrNull(idx) == "video"
+                    if (isVideo) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    setVideoURI(Uri.parse(url))
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = true
+                                        start()
+                                    }
+                                    setOnClickListener {
+                                        if (isPlaying) pause() else start()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        GalleryPhoto(url, post.title, Modifier.fillMaxSize())
+                    }
+                }
+                if (post.photoUrls.size > 1) {
+                    Surface(
+                        color = Color.White.copy(0.88f),
+                        shape = CircleShape,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                    ) {
+                        Text(
+                            "${album.currentPage + 1} / ${post.photoUrls.size}",
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = JaauKyaColors.Charcoal, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            // Actions Bar (Like, Comment, Share, View Plan)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onLike, enabled = post.moderationStatus != "pending") {
+                    Icon(
+                        if (post.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        if (post.liked) "Unlike" else "Like",
+                        tint = if (post.liked) JaauKyaColors.Coral else JaauKyaColors.Charcoal,
+                    )
+                }
+                Text(post.likeCount.toString(), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = JaauKyaColors.Charcoal)
+                Spacer(Modifier.width(6.dp))
+                IconButton(onComments, enabled = post.moderationStatus != "pending") {
+                    Icon(Icons.Rounded.ChatBubbleOutline, "Comments", tint = JaauKyaColors.Charcoal)
+                }
+                Text(post.commentCount.toString(), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = JaauKyaColors.Charcoal)
+                Spacer(Modifier.width(6.dp))
+                IconButton(onShare) {
+                    Icon(Icons.Rounded.Share, "Share story", tint = JaauKyaColors.Charcoal)
+                }
+                Spacer(Modifier.weight(1f))
+                if (post.tripSummary != null) {
+                    CoralPillButton("View plan", onPlan, soft = true, leadingIcon = Icons.Rounded.Route)
+                }
+            }
+
+            // Caption & Collaborators
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    .heightIn(max = if (expanded) 160.dp else 72.dp)
+                    .verticalScroll(rememberScrollState(), enabled = expanded)
+                    .clickable { expanded = !expanded },
+            ) {
+                Text(post.title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                if (post.body != post.title) {
+                    Text(
+                        post.body, fontSize = 13.sp, color = JaauKyaColors.Muted,
+                        maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManagePostSheet(
+    post: CommunityThread,
+    circle: List<CircleContact>,
+    aws: AwsGatewayClient,
+    onDismiss: () -> Unit,
+    onUpdated: (CommunityThread) -> Unit,
+    onDeleted: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var title by remember(post.id) { mutableStateOf(post.title) }
+    var caption by remember(post.id) { mutableStateOf(post.body) }
+    var visibility by remember(post.id) { mutableStateOf(post.visibility) }
+    val linked = remember(circle) { linkedGalleryFriends(circle) }
+    val close = remember(circle) {
+        mutableStateListOf<String>().apply {
+            addAll(linked.filter { it.closeFriend }.mapNotNull { it.contactSub }.distinct())
+        }
+    }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this story?") },
+            text = { Text("This permanently removes the story from Jaau Kya?.") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        aws.deleteThread(post.id)
+                            .onSuccess { confirmDelete = false; onDeleted(post.id) }
+                            .onFailure { onError(it.message ?: "Couldn’t delete story.") }
+                        busy = false
+                    }
+                }) { Text("Delete", color = JaauKyaColors.StatusRed) }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+
+    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Manage story", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            OutlinedTextField(title, { title = it.take(140) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Title / place") })
+            OutlinedTextField(caption, { caption = it.take(1500) }, Modifier.fillMaxWidth(), minLines = 2, label = { Text("Caption") })
+            Text("Visibility", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                audiences.forEach { (id, label) ->
+                    FilterChip(visibility == id, { visibility = id }, { Text(label) })
+                }
+            }
+            if (visibility == "close_friends" && linked.isNotEmpty()) {
+                ContactChips(linked, close, 100)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { confirmDelete = true },
+                    enabled = !busy,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JaauKyaColors.StatusRed),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Delete")
+                }
+                Button(
+                    enabled = !busy && title.trim().length >= 3 && caption.trim().length >= 3,
+                    shape = CircleShape,
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            val audienceSubs = when (visibility) {
+                                "close_friends" -> close.toList()
+                                "friends" -> linked.mapNotNull { it.contactSub }
+                                else -> null
+                            }
+                            aws.updateThread(
+                                threadId = post.id,
+                                title = title.trim(),
+                                bodyText = caption.trim(),
+                                visibility = visibility,
+                                audienceSubs = audienceSubs,
+                            ).onSuccess { onUpdated(it) }
+                                .onFailure { onError(it.message ?: "Couldn’t update story.") }
+                            busy = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (busy) "Saving…" else "Save changes") }
+            }
+            Spacer(Modifier.height(14.dp))
         }
     }
 }
@@ -394,18 +716,21 @@ private fun CommentSheet(thread: CommunityThread, aws: AwsGatewayClient, close: 
     }
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
-            Text("Comments", style = MaterialTheme.typography.titleLarge)
+            Text("Comments", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, color = JaauKyaColors.StatusRed) }
-            if (!busy && comments.isEmpty() && error == null) Text("Be the first to comment.", Modifier.padding(vertical = 12.dp))
+            if (!busy && comments.isEmpty() && error == null) Text("Be the first to comment.", Modifier.padding(vertical = 12.dp), color = JaauKyaColors.Muted)
             LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(comments, key = { it.id }) {
-                    Text(it.authorName, Modifier.padding(top = 12.dp), fontWeight = FontWeight.Bold)
-                    Text(it.body)
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(JaauKyaColors.Canvas).padding(10.dp)) {
+                        Text(it.authorName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = JaauKyaColors.Charcoal)
+                        Text(it.body, fontSize = 14.sp, color = JaauKyaColors.Charcoal)
+                    }
                 }
             }
             OutlinedTextField(body, { body = it.take(600) }, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                enabled = !busy, placeholder = { Text("Add a comment") }, maxLines = 4, trailingIcon = {
+                shape = CircleShape,
+                enabled = !busy, placeholder = { Text("Add a comment…") }, maxLines = 4, trailingIcon = {
                     IconButton(enabled = body.isNotBlank() && !busy, onClick = {
                         busy = true
                         scope.launch {

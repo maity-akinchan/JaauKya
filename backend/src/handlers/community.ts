@@ -5,6 +5,7 @@ import {
   CreateCommentRequestSchema,
   CreateReportRequestSchema,
   CreateThreadRequestSchema,
+  UpdateThreadRequestSchema,
   INDIA_REGIONS,
   SEEDED_COMMUNITY_THREADS,
   type CommunityComment,
@@ -33,6 +34,7 @@ import {
 } from "../lib/http.js";
 import {
   AwsMediaStorageService,
+  hydrateAvatarUrl,
   hydrateThreadPhotos,
   validateMediaIds,
   type MediaStoragePort,
@@ -84,9 +86,10 @@ export function createCommunityHandler(
           thread.mediaIds.length ? access.profile(thread.authorSub) : undefined,
           liked ?? repo.hasThreadLike?.(thread.id, auth.sub),
         ]);
+        const authorAvatarUrl = await hydrateAvatarUrl(profile, repo, mediaStorage);
         return {
           ...hydrated, liked: hasLiked ?? false,
-          authorAvatarUrl: profile?.avatarUrl?.startsWith("https://") ? profile.avatarUrl : undefined,
+          authorAvatarUrl,
         };
       }
 
@@ -238,8 +241,12 @@ export function createCommunityHandler(
           if (decision.status === "PENDING") moderationStatus = "pending";
         } catch (error) {
           if (error instanceof HttpError) throw error;
-          moderationStatus = "pending";
-          logStructured("WARN", "content_saved_pending_moderation", { contentType: "thread" });
+          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
+            moderationStatus = "pending";
+            logStructured("WARN", "content_saved_pending_moderation", { contentType: "thread" });
+          } else {
+            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "thread" });
+          }
         }
 
         const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo, "thread");
@@ -276,6 +283,72 @@ export function createCommunityHandler(
         return jsonResponse(201, { thread: hydrated });
       }
 
+      // PATCH /v1/threads/{threadId} — Author edits caption, title, visibility, or tagged collaborators
+      if (method === "PATCH" && threadIdParam && path === `/v1/threads/${threadIdParam}`) {
+        const existing = await repo.getThread(threadIdParam);
+        if (!existing) throw new HttpError(404, "THREAD_NOT_FOUND", "Post not found.");
+        if (existing.authorSub !== auth.sub && !auth.isAdmin) {
+          throw new HttpError(403, "ACCESS_DENIED", "Only the author can edit this post.");
+        }
+        const body = parseJsonBody(event, UpdateThreadRequestSchema);
+        const nextVisibility = body.visibility ?? existing.visibility ?? "public";
+        const metaUpdate =
+          body.visibility !== undefined || body.audienceSubs !== undefined || body.taggedSubs !== undefined
+            ? await galleryMetadata(
+                {
+                  visibility: nextVisibility,
+                  audienceSubs: body.audienceSubs ?? (nextVisibility === existing.visibility ? existing.audienceSubs : undefined),
+                  taggedSubs: body.taggedSubs ?? existing.taggedSubs ?? [],
+                },
+                existing.authorSub,
+                repo
+              )
+            : {};
+        const updated: CommunityThread = {
+          ...existing,
+          ...metaUpdate,
+          title: body.title ?? existing.title,
+          body: body.body ?? existing.body,
+          spotName: body.spotName === null ? undefined : (body.spotName ?? existing.spotName),
+          audienceSubs:
+            nextVisibility === "public" || nextVisibility === "private"
+              ? undefined
+              : (metaUpdate.audienceSubs ?? existing.audienceSubs),
+        };
+        if (body.title !== undefined || body.body !== undefined || body.spotName !== undefined) {
+          try {
+            await enforceUserQuota(repo, auth.sub, "moderation");
+            const decision = await moderation.moderateContent({
+              text: threadModerationText(updated),
+              context: "thread",
+            });
+            assertModerationApproved(decision);
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
+              updated.moderationStatus = "pending";
+            }
+          }
+        }
+        const saved = await repo.putThread(updated);
+        return jsonResponse(200, { thread: await present(saved) });
+      }
+
+      // DELETE /v1/threads/{threadId} — Author or admin deletes a post
+      if (method === "DELETE" && threadIdParam && path === `/v1/threads/${threadIdParam}`) {
+        const existing = await repo.getThread(threadIdParam);
+        if (!existing) throw new HttpError(404, "THREAD_NOT_FOUND", "Post not found.");
+        if (existing.authorSub !== auth.sub && !auth.isAdmin) {
+          throw new HttpError(403, "ACCESS_DENIED", "Only the author can delete this post.");
+        }
+        if (typeof repo.deleteThread !== "function") {
+          throw new HttpError(503, "DELETE_UNAVAILABLE", "Unable to delete this post right now.");
+        }
+        await repo.deleteThread(threadIdParam);
+        logStructured("INFO", "community_thread_deleted", { threadId: threadIdParam, userSub: auth.sub });
+        return jsonResponse(200, { deleted: true, threadId: threadIdParam });
+      }
+
       // GET /v1/threads/{threadId}/comments
       if (method === "GET" && threadIdParam && path.endsWith("/comments")) {
         const thread = await visibleThread(threadIdParam);
@@ -301,8 +374,12 @@ export function createCommunityHandler(
           if (decision.status === "PENDING") moderationStatus = "pending";
         } catch (error) {
           if (error instanceof HttpError) throw error;
-          moderationStatus = "pending";
-          logStructured("WARN", "content_saved_pending_moderation", { contentType: "comment" });
+          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
+            moderationStatus = "pending";
+            logStructured("WARN", "content_saved_pending_moderation", { contentType: "comment" });
+          } else {
+            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "comment" });
+          }
         }
 
         const comment: CommunityComment = {

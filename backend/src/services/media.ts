@@ -107,7 +107,12 @@ export async function createPresignedUpload(input: {
 }): Promise<PresignMediaResponse> {
   const mimeCheck = AllowedMediaMimeSchema.safeParse(input.contentType);
   const richMedia = input.scope === "social" || input.scope === "trip";
-  const allowedTypes = richMedia ? SOCIAL_ATTACHMENT_MIMES : ALLOWED_IMAGE_MIMES;
+  const threadVideo = input.scope === "thread" && input.contentType === "video/mp4";
+  const allowedTypes: readonly AllowedMediaMime[] = richMedia
+    ? SOCIAL_ATTACHMENT_MIMES
+    : input.scope === "thread"
+      ? [...ALLOWED_IMAGE_MIMES, "video/mp4"]
+      : ALLOWED_IMAGE_MIMES;
   if (!mimeCheck.success || !allowedTypes.some((type) => type === input.contentType)) {
     throw new HttpError(
       400,
@@ -116,10 +121,12 @@ export async function createPresignedUpload(input: {
       { allowed: allowedTypes },
       richMedia
         ? "Choose an image, MP4 video, or supported audio recording."
-        : "Please choose a JPG, PNG, or WebP photo."
+        : input.scope === "thread"
+          ? "Please choose a JPG, PNG, WebP photo or MP4 video."
+          : "Please choose a JPG, PNG, or WebP photo."
     );
   }
-  const maxBytes = richMedia ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+  const maxBytes = richMedia || threadVideo ? MAX_SOCIAL_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
   if (!Number.isInteger(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > maxBytes) {
     throw new HttpError(
       400,
@@ -247,6 +254,28 @@ export async function hydrateSpotPhotos(
   return { ...spot, photoUrls };
 }
 
+export async function hydrateAvatarUrl(
+  profile: { avatarUrl?: string; avatarMediaId?: string } | null | undefined,
+  repo: Partial<MediaRepositoryPort>,
+  storage: MediaStoragePort
+): Promise<string | undefined> {
+  if (!profile) return undefined;
+  if (profile.avatarMediaId && repo.getMediaRecord && storage.isConfigured()) {
+    try {
+      const rec = await repo.getMediaRecord(profile.avatarMediaId);
+      if (rec && rec.scope === "profile") {
+        return await storage.presignGet({
+          objectKey: rec.objectKey,
+          expiresInSeconds: DEFAULT_MEDIA_URL_TTL_SECONDS,
+        });
+      }
+    } catch {
+      // Fall through to stored avatarUrl if presign fails
+    }
+  }
+  return profile.avatarUrl?.startsWith("https://") ? profile.avatarUrl : undefined;
+}
+
 export async function hydrateThreadPhotos(
   thread: CommunityThread,
   repo: MediaRepositoryPort,
@@ -255,6 +284,33 @@ export async function hydrateThreadPhotos(
   if (!thread.mediaIds || thread.mediaIds.length === 0) {
     return { ...thread, photoUrls: thread.photoUrls ?? [] };
   }
-  const photoUrls = await hydratePhotoUrlsForMediaIds(thread.mediaIds, repo, storage);
-  return { ...thread, photoUrls };
+  if (!storage.isConfigured()) {
+    return { ...thread, photoUrls: thread.photoUrls ?? [] };
+  }
+  const items = await Promise.all(
+    thread.mediaIds.map(async (mediaId) => {
+      try {
+        const rec = await repo.getMediaRecord(mediaId);
+        if (!rec) return null;
+        const url = await storage.presignGet({
+          objectKey: rec.objectKey,
+          expiresInSeconds: DEFAULT_MEDIA_URL_TTL_SECONDS,
+        });
+        const type: "image" | "video" = rec.contentType.startsWith("video/") ? "video" : "image";
+        return { url, type };
+      } catch (err) {
+        logStructured("WARN", "media_presign_get_failed", {
+          mediaId,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }
+    })
+  );
+  const valid = items.filter((item): item is { url: string; type: "image" | "video" } => Boolean(item));
+  return {
+    ...thread,
+    photoUrls: valid.map((v) => v.url),
+    mediaTypes: valid.map((v) => v.type),
+  };
 }

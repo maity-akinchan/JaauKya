@@ -96,11 +96,10 @@ describe("JaauKyaStack AWS Infrastructure Assertions (v1 + v2)", () => {
     });
   });
 
-  it("enables SMS verification for the traveler and family user pool", () => {
+  it("keeps email verification enabled and disables SMS OTP by default", () => {
     template.hasResourceProperties("AWS::Cognito::UserPool", {
       UserPoolName: "jaaukya-users",
-      AutoVerifiedAttributes: Match.arrayWith(["phone_number"]),
-      SmsConfiguration: Match.objectLike({ SnsCallerArn: Match.anyValue() }),
+      AutoVerifiedAttributes: ["email"],
     });
   });
 

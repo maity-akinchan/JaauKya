@@ -52,6 +52,7 @@ export class JaauKyaStack extends cdk.Stack {
     const allowedOrigins = props.allowedOrigins ?? ["http://localhost:3000"];
     const searchApiKey = props.searchApiKey ?? process.env.SEARCH_API_KEY ?? "";
     const searchApiProvider = props.searchApiProvider ?? process.env.SEARCH_API_PROVIDER ?? "tavily";
+    const enableMobileOtp = process.env.ENABLE_MOBILE_OTP === "true";
     const backendDir = path.resolve(__dirname, "../../backend/src/handlers");
     const quotaEnvironment = {
       QUOTA_ASSISTANT_PER_MINUTE: String(props.quotaLimits?.assistant ?? 5),
@@ -73,7 +74,7 @@ export class JaauKyaStack extends cdk.Stack {
       userPoolName: "jaaukya-users",
       selfSignUpEnabled: true,
       signInAliases: { email: true },
-      autoVerify: { email: true, phone: true },
+      autoVerify: { email: true, phone: enableMobileOtp },
       standardAttributes: {
         phoneNumber: { required: false, mutable: true },
         email: { required: true, mutable: true },
@@ -405,9 +406,12 @@ export class JaauKyaStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         USER_POOL_ID: userPool.userPoolId,
+        MEDIA_BUCKET: mediaBucket.bucketName,
+        ENABLE_MOBILE_OTP: enableMobileOtp ? "true" : "false",
       },
     });
     table.grantReadWriteData(profileFn);
+    mediaBucket.grantRead(profileFn);
     if(pushArn){
       if(!/^arn:aws:sns:[a-z0-9-]+:\d{12}:app\/GCM\/[a-zA-Z0-9_-]+$/.test(pushArn)) throw new Error("Invalid SNS Android application ARN");
       const endpoints=pushArn.replace(":app/",":endpoint/")+"/*";
@@ -441,6 +445,7 @@ export class JaauKyaStack extends cdk.Stack {
         TABLE_NAME: table.tableName,
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
+        MODERATION_FALLBACK_MODE: process.env.MODERATION_FALLBACK_MODE ?? "allow_deterministic",
         ...quotaEnvironment,
         ...aiSharedEnv,
       },
@@ -476,6 +481,7 @@ export class JaauKyaStack extends cdk.Stack {
         TABLE_NAME: table.tableName,
         MEDIA_BUCKET: mediaBucket.bucketName,
         MEDIA_BUCKET_NAME: mediaBucket.bucketName,
+        MODERATION_FALLBACK_MODE: process.env.MODERATION_FALLBACK_MODE ?? "allow_deterministic",
         ...quotaEnvironment,
         ...aiSharedEnv,
       },
@@ -784,6 +790,11 @@ export class JaauKyaStack extends cdk.Stack {
     httpApi.addRoutes({
       path: "/v1/regions/{regionCode}/threads",
       methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      integration: communityIntegration,
+    });
+    httpApi.addRoutes({
+      path: "/v1/threads/{threadId}",
+      methods: [apigwv2.HttpMethod.PATCH, apigwv2.HttpMethod.DELETE],
       integration: communityIntegration,
     });
     httpApi.addRoutes({

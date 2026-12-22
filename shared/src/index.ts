@@ -12,3 +12,4 @@ export * from "./trip-match.js";
 export * from "./chat-helpers.js";
 export * from "./geo-helpers.js";
 export * from "./plan-edits.js";
+export * from "./trip-highlights.js";

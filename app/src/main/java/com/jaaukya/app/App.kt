@@ -424,10 +424,6 @@ fun JaauKya(
                 }
             }
 
-            !activeSession.isAdmin && !activeProfile.mobileVerified -> {
-                MobileVerification(aws, { hydrateFromBackend(activeSession) }, { handleSignOut() })
-            }
-
             // Verified & Onboarded Workspace (Role-Aware)
             else -> {
                 RefreshPush(aws,activeSession.sub)
@@ -487,7 +483,6 @@ fun JaauKya(
                             )
                             currentRegion != null -> {}
                             else -> HomeBottomBar(
-                                onNotices = { showNotices = true },
                                 selectedTab = safeHomeTab,
                                 isParentOnly = isParentOnly,
                                 isAdmin = isAdmin,
@@ -702,6 +697,8 @@ fun JaauKya(
                                             onCreateTrip = { editingTrip = true },
                                             onOpenProfile = { homeTab = profileTabIndex },
                                             onExploreRegions = { homeTab = 1 },
+                                            onOpenNotices = { showNotices = true },
+                                            avatarUrl = activeProfile.avatarUrl,
                                         )
                                     }
                                     1 -> ExploreScreen(
@@ -744,6 +741,42 @@ fun JaauKya(
                                         },
                                         language = activeProfile.preferredLanguage,
                                         onUpdateTrip = ::updateTrip,
+                                        onConnected = {
+                                            scope.launch { aws.fetchCircle().onSuccess { circle = it } }
+                                        },
+                                        onInvite = {
+                                            scope.launch {
+                                                aws.createCircleInvite().onSuccess { code ->
+                                                    val invitation = AndroidIntegrations.referralLink(invite = code)
+                                                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(android.content.Intent.EXTRA_TEXT, "Join my travel circle on Jaau Kya? $invitation")
+                                                    }
+                                                    context.startActivity(android.content.Intent.createChooser(intent, "Share invitation"))
+                                                }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t create invite.") }
+                                            }
+                                        },
+                                        onRedeem = { code ->
+                                            scope.launch {
+                                                aws.redeemCircleInvite(code).onSuccess {
+                                                    aws.fetchCircle().onSuccess { circle = it }
+                                                }.onFailure { syncNotice = handleApiFailure(it, "Invite unavailable.") }
+                                            }
+                                        },
+                                        onUpdateContact = { id, rel, close ->
+                                            scope.launch {
+                                                aws.updateCircleLabels(id, rel, close).onSuccess { saved ->
+                                                    circle = circle.map { if (it.connectionId == saved.connectionId) saved else it }
+                                                }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t update contact.") }
+                                            }
+                                        },
+                                        onRemoveCircleContact = { connectionId ->
+                                            scope.launch {
+                                                aws.removeCircleContact(connectionId).onSuccess {
+                                                    circle = circle.filterNot { it.connectionId == connectionId }
+                                                }.onFailure { syncNotice = handleApiFailure(it, "Couldn’t remove contact.") }
+                                            }
+                                        },
                                     )
                                     4, 5 -> if (isAdmin && safeHomeTab == 4) {
                                         AdminPortalScreen(
@@ -767,6 +800,7 @@ fun JaauKya(
                                             session = activeSession,
                                             statusNotice = syncNotice,
                                             onOpenPhotos = { openMyPhotos = true; homeTab = 2 },
+                                            onOpenConnect = { homeTab = 3 },
                                             aws = aws,
                                             onConnected = {
                                                 scope.launch { aws.fetchCircle().onSuccess { circle = it } }
@@ -963,7 +997,6 @@ private fun ParentInboxScreen(
 
 @Composable
 private fun HomeBottomBar(
-    onNotices: () -> Unit,
     selectedTab: Int,
     isParentOnly: Boolean,
     isAdmin: Boolean,
@@ -973,7 +1006,7 @@ private fun HomeBottomBar(
         add(if (isParentOnly) "Family" to Icons.Rounded.Favorite else "Home" to Icons.Rounded.Home)
         add("Explore" to Icons.Rounded.Explore)
         add("Stories" to Icons.Rounded.PhotoLibrary)
-        add("Messages" to Icons.Rounded.ChatBubbleOutline)
+        add("Connect" to Icons.Rounded.People)
         if (isAdmin) {
             add("Admin" to Icons.Rounded.AdminPanelSettings)
         }
@@ -992,7 +1025,6 @@ private fun HomeBottomBar(
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick=onNotices) { Icon(Icons.Rounded.Notifications, "Notifications") }
             entries.forEachIndexed { idx, (label, icon) ->
                 BottomTabItem(
                     icon = icon,

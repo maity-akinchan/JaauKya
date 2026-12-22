@@ -1,9 +1,9 @@
 "use client";
 
-import { ALLOWED_IMAGE_MIMES, MAX_IMAGE_UPLOAD_BYTES, type CircleConnection, type CommunityThread, type IndiaRegion, type Trip } from "@jaaukya/shared";
-import { Camera, ImagePlus, X } from "lucide-react";
+import { ALLOWED_IMAGE_MIMES, MAX_IMAGE_UPLOAD_BYTES, MAX_SOCIAL_UPLOAD_BYTES, type CircleConnection, type CommunityThread, type IndiaRegion, type Trip } from "@jaaukya/shared";
+import { Camera, Film, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createThread, fetchCircle, fetchTrips, uploadPhoto, validateImageFile } from "@/lib/api";
+import { createThread, fetchCircle, fetchTrips, uploadPhoto, uploadStoryMedia, validateImageFile } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
 
@@ -31,7 +31,8 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [regionCode, setRegionCode] = useState(initialRegion);
-  const [visibility, setVisibility] = useState<Visibility>("private");
+  const [visibility, setVisibility] = useState<Visibility>("public");
+  const [postAsCarousel, setPostAsCarousel] = useState(true);
   const [contacts, setContacts] = useState<CircleConnection[]>([]);
   const [circleStatus, setCircleStatus] = useState<"loading" | "ready" | "error">("loading");
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -68,13 +69,16 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
     const additions: DraftPhoto[] = [];
     let message = "";
     for (const file of Array.from(files)) {
-      const invalid = validateImageFile(file);
+      const isVideo = file.type === "video/mp4";
+      const invalid = isVideo
+        ? (file.size > MAX_SOCIAL_UPLOAD_BYTES ? "Videos must be under 25 MB." : null)
+        : validateImageFile(file);
       if (invalid) {
         message ||= invalid;
       } else if (additions.length < available) {
         additions.push({ file });
       } else {
-        message ||= "You can add up to eight photos.";
+        message ||= "You can add up to eight photos or videos.";
       }
     }
     setPhotos((current) => [...current, ...additions]);
@@ -105,18 +109,29 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
           mediaIds.push(photo.media.id);
           continue;
         }
-        const image = await preparePhoto(photo.file);
-        const { mediaId } = await uploadPhoto(session, image, "thread", regionCode);
+        const { mediaId } = photo.file.type === "video/mp4"
+          ? await uploadStoryMedia(session, photo.file, regionCode)
+          : await uploadPhoto(session, await preparePhoto(photo.file), "thread", regionCode);
         setPhotos((current) => current.map((item) => item.file === photo.file ? { ...item, media: { regionCode, id: mediaId } } : item));
         mediaIds.push(mediaId);
       }
-      const post = await createThread(session, {
-        regionCode, title: title.trim(), body: body.trim(), postType: "spot_highlight", mediaIds, visibility,
-        audienceSubs: visibility === "friends" ? contacts.map(c => c.contactSub!) : visibility === "close_friends" ? audienceSubs : undefined,
-        taggedSubs,
-        tripId: tripId || undefined,
-      });
-      onPublish(post);
+      const audienceList = visibility === "friends" ? contacts.map(c => c.contactSub!) : visibility === "close_friends" ? audienceSubs : undefined;
+      if (postAsCarousel || mediaIds.length === 1) {
+        const post = await createThread(session, {
+          regionCode, title: title.trim(), body: body.trim(), postType: "spot_highlight", mediaIds, visibility,
+          audienceSubs: audienceList, taggedSubs, tripId: tripId || undefined,
+        });
+        onPublish(post);
+      } else {
+        let lastPost: CommunityThread | null = null;
+        for (const id of mediaIds) {
+          lastPost = await createThread(session, {
+            regionCode, title: title.trim(), body: body.trim(), postType: "spot_highlight", mediaIds: [id], visibility,
+            audienceSubs: audienceList, taggedSubs, tripId: tripId || undefined,
+          });
+        }
+        if (lastPost) onPublish(lastPost);
+      }
     } catch (err) {
       setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.saveFailed));
     } finally {
@@ -136,13 +151,17 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
         <div className="space-y-3">
           <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-[22px] border-2 border-dashed border-[#E6C8AD] bg-[#FFF8EF] p-4 text-center focus-within:ring-2 focus-within:ring-[#B85C14]">
             <ImagePlus size={27} className="text-[#B85C14]" />
-            <span className="text-sm font-extrabold">Choose photos</span>
-            <span className="text-xs text-[#505965]">Up to 8 JPG, PNG, or WebP images, 5 MB each</span>
-            <input type="file" multiple accept={ALLOWED_IMAGE_MIMES.join(",")} className="sr-only" onChange={(event) => {
+            <span className="text-sm font-extrabold">Choose photos or videos</span>
+            <span className="text-xs text-[#505965]">Up to 8 photos (JPG/PNG/WebP) or MP4 videos</span>
+            <input type="file" multiple accept={[...ALLOWED_IMAGE_MIMES, "video/mp4"].join(",")} className="sr-only" onChange={(event) => {
               if (event.target.files) addPhotos(event.target.files);
               event.target.value = "";
             }} />
           </label>
+          {photos.length > 1 && <div className="flex gap-2">
+            <button type="button" onClick={() => setPostAsCarousel(true)} className={`flex-1 rounded-full px-3 py-2 text-xs font-extrabold ${postAsCarousel ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#505965]"}`}>Carousel (1 post)</button>
+            <button type="button" onClick={() => setPostAsCarousel(false)} className={`flex-1 rounded-full px-3 py-2 text-xs font-extrabold ${!postAsCarousel ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#505965]"}`}>Individual ({photos.length} posts)</button>
+          </div>}
           {photos.length > 0 && <div className="grid grid-cols-4 gap-2">
             {photos.map((photo, index) => <div key={`${photo.file.name}-${index}`} className="relative aspect-square overflow-hidden rounded-xl bg-[#FAF8F5]">
               <DraftPreview file={photo.file} />
@@ -185,7 +204,11 @@ function DraftPreview({ file }: { file: File }) {
     setUrl(preview);
     return () => URL.revokeObjectURL(preview);
   }, [file]);
-  return url && <img src={url} alt={file.name} className="h-full w-full object-cover" />;
+  if (!url) return null;
+  if (file.type === "video/mp4") {
+    return <div className="relative h-full w-full bg-[#141923]"><video src={url} muted playsInline className="h-full w-full object-cover" /><Film size={16} className="absolute bottom-1 left-1 text-white" /></div>;
+  }
+  return <img src={url} alt={file.name} className="h-full w-full object-cover" />;
 }
 
 function Contacts({ label, contacts, selected, status, onToggle }: {

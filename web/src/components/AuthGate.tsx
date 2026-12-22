@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { MobileVerification } from "./MobileVerification";
 import { useCallback, useEffect, useState } from "react";
 import {
   INDIA_REGIONS,
@@ -774,11 +773,6 @@ export function AuthGate({ requireAdmin = false, children }: AuthGateProps) {
         </div>
       </div>
     );
-  }
-
-  if (!isAdminSession(session) && !profile.mobileVerified) {
-    return <MobileVerification key={session.sub} session={session}
-      onVerified={() => void verifyBackendAndProfile(session)} onSignOut={handleSignOut} />;
   }
 
   return (
