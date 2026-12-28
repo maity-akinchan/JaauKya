@@ -221,13 +221,13 @@ class ScreenshotTest {
             }
             scenario.onActivity { snap(it, "home.png") }
 
-            // 2. Trip Detail (Hero art, Maps/Calendar/Share pills)
+            // 2. Trip Detail (Hero art, Map card, Route & Snapshot, Maps/Calendar/Share pills)
             compose.onAllNodesWithText("Show details").onFirst().performClick()
-            compose.onNodeWithText("Planned route").assertIsDisplayed()
+            compose.onNodeWithText("Planned route").performScrollTo().assertIsDisplayed()
             scenario.onActivity { snap(it, "detail.png") }
 
             // 3. Return Home -> Explore 36 Indian States & UTs
-            compose.onNodeWithContentDescription("All trips").performClick()
+            compose.onNodeWithContentDescription("All trips").performScrollTo().performClick()
             compose.onNodeWithText("Explore").performClick()
             compose.onNodeWithText("Explore India").assertIsDisplayed()
             scenario.onActivity { snap(it, "explore.png") }
@@ -252,9 +252,9 @@ class ScreenshotTest {
             }
             scenario.onActivity { snap(it, "admin_moderation.png") }
 
-            // 6. Profile Screen (Signed in, Admin Portal CTA, Family & Friends with Call/SMS)
+            // 6. Profile Screen (Signed in, Admin Portal CTA, Friends & Circle shortcut)
             compose.onNodeWithText("Profile").performClick()
-            compose.onNodeWithText("Family & Friends").assertIsDisplayed()
+            compose.onNodeWithText("Friends & Circle").performScrollTo().assertIsDisplayed()
             scenario.onActivity { snap(it, "profile.png") }
         }
     }
