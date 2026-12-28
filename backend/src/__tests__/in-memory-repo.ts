@@ -382,7 +382,14 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
   }
 
   async deleteThread(threadId: string): Promise<boolean> {
-    return this.threads.delete(threadId);
+    const existing = this.threads.get(threadId);
+    if (!existing) return false;
+    this.threads.delete(threadId);
+    this.comments.delete(threadId);
+    for (const id of existing.mediaIds ?? []) {
+      this.media.delete(id);
+    }
+    return true;
   }
 
   async materializeThread(thread: CommunityThread): Promise<CommunityThread> {

@@ -23,6 +23,8 @@ import {
   Calendar,
   Camera,
   Compass,
+  Copy,
+  Flag,
   Heart,
   MapPin,
   MessageSquare,
@@ -34,6 +36,11 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
+import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
+import { DropZone } from "@/components/ui/DropZone";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { useToast } from "@/components/ui/ToastProvider";
+import { Tooltip } from "@/components/ui/Tooltip";
 import type { AuthSession } from "@/lib/auth";
 import {
   createComment,
@@ -68,6 +75,7 @@ function RegionDetailPageContent({
 }) {
   const params = useParams<{ slug: string }>();
   const router = useRouter();
+  const { toast } = useToast();
   const slug = params.slug;
   const region = useMemo(() => getRegionBySlug(slug), [slug]);
 
@@ -263,8 +271,7 @@ function RegionDetailPageContent({
     }
   }
 
-  async function handleSpotPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  async function uploadSpotFile(file: File | undefined) {
     if (!file || !session) return;
     setSpotFormError("");
     setUploadingSpotPhoto(true);
@@ -272,11 +279,16 @@ function RegionDetailPageContent({
       const uploaded = await uploadPhoto(session, file, "spot", activeRegion.code);
       setSpotPhotoPreview(uploaded.previewUrl);
       setSpotMediaId(uploaded.mediaId);
+      toast({ message: "Spot photo ready!", tone: "success" });
     } catch (err) {
       setSpotFormError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.uploadFailed));
     } finally {
       setUploadingSpotPhoto(false);
     }
+  }
+
+  async function handleSpotPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+    await uploadSpotFile(e.target.files?.[0]);
   }
 
   async function handleAddSpot(e: React.FormEvent) {
@@ -331,8 +343,7 @@ function RegionDetailPageContent({
     }
   }
 
-  async function handleThreadPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  async function uploadThreadFile(file: File | undefined) {
     if (!file || !session) return;
     setThreadFormError("");
     setUploadingThreadPhoto(true);
@@ -340,11 +351,16 @@ function RegionDetailPageContent({
       const uploaded = await uploadPhoto(session, file, "thread", activeRegion.code);
       setThreadPhotoPreview(uploaded.previewUrl);
       setThreadMediaId(uploaded.mediaId);
+      toast({ message: "Thread photo ready!", tone: "success" });
     } catch (err) {
       setThreadFormError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.uploadFailed));
     } finally {
       setUploadingThreadPhoto(false);
     }
+  }
+
+  async function handleThreadPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+    await uploadThreadFile(e.target.files?.[0]);
   }
 
   async function handleCreateThread(e: React.FormEvent) {
@@ -569,7 +585,14 @@ function RegionDetailPageContent({
         </div>
 
         {showAddSpot && (
-          <form onSubmit={handleAddSpot} className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
+          <DropZone
+            onFiles={(files) => void uploadSpotFile(files[0])}
+            title="Drop a spot photo here"
+            subtitle="JPG, PNG, or WebP"
+            disabled={savingSpot || uploadingSpotPhoto}
+            className="mt-4 rounded-2xl"
+          >
+          <form onSubmit={handleAddSpot} className="space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
             <h3 className="text-sm font-extrabold text-[#141923]">Share a spot in {activeRegion.name}</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -682,6 +705,7 @@ function RegionDetailPageContent({
               {savingSpot ? "Saving spot…" : "Publish spot"}
             </button>
           </form>
+          </DropZone>
         )}
 
         {spotsError && (
@@ -697,9 +721,59 @@ function RegionDetailPageContent({
             No spots in this category yet. Add one or click “Discover nearby”.
           </p>
         ) : (
+          <>
+          <div className="mt-3">
+            <GestureHint
+              storageKey="region_spot_context_hint"
+              text="Right-click or hold any spot card to open Maps, copy details, or highlight"
+            />
+          </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {spots.map((spot) => (
-              <article key={spot.id} className="min-w-0 rounded-2xl bg-[#FAF8F5] p-4">
+            {spots.map((spot) => {
+              const mapsHref =
+                "https://www.google.com/maps/search/?api=1&query=" +
+                encodeURIComponent(
+                  spot.coordinates
+                    ? [spot.coordinates.lat, spot.coordinates.lng].join(",")
+                    : [spot.name, spot.city, activeRegion.name, "India"].join(", ")
+                );
+              return (
+              <ContextMenuTrigger
+                key={spot.id}
+                title={spot.name}
+                items={[
+                  {
+                    id: "highlight",
+                    label: spot.highlightedByUser ? "Remove highlight" : "Highlight this spot",
+                    icon: <Heart size={14} className={spot.highlightedByUser ? "fill-[#EE7A44] text-[#EE7A44]" : ""} />,
+                    onSelect: () => void handleToggleHighlight(spot),
+                  },
+                  {
+                    id: "maps",
+                    label: "Open in Google Maps",
+                    icon: <MapPin size={14} />,
+                    onSelect: () => window.open(mapsHref, "_blank", "noopener,noreferrer"),
+                  },
+                  {
+                    id: "copy",
+                    label: "Copy spot summary",
+                    icon: <Copy size={14} />,
+                    onSelect: () => {
+                      void navigator.clipboard
+                        ?.writeText(`${spot.name} (${spot.category} · ${spot.city}) — ${spot.summary}`)
+                        .then(() => toast({ message: "Spot details copied!", tone: "success" }));
+                    },
+                  },
+                  {
+                    id: "report",
+                    label: "Report for review",
+                    icon: <Flag size={14} />,
+                    danger: true,
+                    onSelect: () => void handleReport("spot", spot.id),
+                  },
+                ]}
+              >
+              <article className="h-full min-w-0 rounded-2xl bg-[#FAF8F5] p-4 transition hover:shadow-xs">
                 {spot.source === "curated" && spot.photoUrls[0] && (
                   <img src={spot.photoUrls[0]} alt={spot.name} loading="lazy"
                     className="mb-4 aspect-[16/9] w-full rounded-xl object-cover" />
@@ -771,22 +845,26 @@ function RegionDetailPageContent({
                   </span>
                   <div className="flex items-center gap-1" role="group" aria-label={`Rate ${spot.name}`}>
                     {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => handleRateSpot(spot, star)}
-                        aria-label={`Rate ${star} out of 5`}
-                        className="rounded-full p-1 hover:bg-[#FCE0CE]"
-                      >
-                        <Star
-                          className={`h-4 w-4 ${
-                            star <= Math.round(spot.averageRating)
-                              ? "fill-[#F6C84C] text-[#F6C84C]"
-                              : "text-[#D1D5DB]"
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
+                      <Tooltip key={star} label={`Rate ${star} / 5`} side="top">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleRateSpot(spot, star);
+                            toast({ message: `Rated ${spot.name} ${star}/5 ★`, tone: "success" });
+                          }}
+                          aria-label={`Rate ${star} out of 5`}
+                          className="rounded-full p-1 transition hover:scale-110 hover:bg-[#FCE0CE]"
+                        >
+                          <Star
+                            className={`h-4 w-4 ${
+                              star <= Math.round(spot.averageRating)
+                                ? "fill-[#F6C84C] text-[#F6C84C]"
+                                : "text-[#D1D5DB]"
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </Tooltip>
                     ))}
                     <button
                       type="button"
@@ -798,8 +876,11 @@ function RegionDetailPageContent({
                   </div>
                 </div>
               </article>
-            ))}
+              </ContextMenuTrigger>
+              );
+            })}
           </div>
+          </>
         )}
       </section>
 
@@ -826,7 +907,14 @@ function RegionDetailPageContent({
         </div>
 
         {showNewThread && (
-          <form onSubmit={handleCreateThread} className="mt-4 space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
+          <DropZone
+            onFiles={(files) => void uploadThreadFile(files[0])}
+            title="Drop a thread photo here"
+            subtitle="JPG, PNG, or WebP"
+            disabled={postingThread || uploadingThreadPhoto}
+            className="mt-4 rounded-2xl"
+          >
+          <form onSubmit={handleCreateThread} className="space-y-3 rounded-2xl bg-[#FAF8F5] p-4">
             <h3 className="text-sm font-extrabold text-[#141923]">Post in {activeRegion.name}</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -927,6 +1015,7 @@ function RegionDetailPageContent({
               {postingThread ? "Posting…" : "Post to community"}
             </button>
           </form>
+          </DropZone>
         )}
 
         {threadsError && (

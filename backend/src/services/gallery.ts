@@ -50,17 +50,29 @@ export async function galleryMetadata(
 ): Promise<Partial<CommunityThread>> {
   const visibility = body.visibility ?? "public";
   const restricted = visibility === "friends" || visibility === "close_friends";
-  const taggedSubs = [...new Set(body.taggedSubs)];
-  const selected = [...new Set(body.audienceSubs)];
-  const result: Partial<CommunityThread> = { visibility };
+  const taggedSubs = [...new Set(body.taggedSubs ?? [])];
+  const selected = [...new Set(body.audienceSubs ?? [])];
+  const result: Partial<CommunityThread> = {
+    visibility,
+    taggedSubs: taggedSubs.length ? taggedSubs : undefined,
+    taggedNames: [],
+  };
   if (restricted || taggedSubs.length) {
     const contacts = await repo.listCircleConnections?.(author) ?? [];
     const linked = contacts.filter(c => c.ownerSub === author && c.relation === "friend" && c.contactSub && c.status === "active");
     const audience = visibility === "friends" && !selected.length
       ? [...new Set(linked.map(c => c.contactSub!))]
-      : restricted ? selected : [];
+      : visibility === "close_friends" && !selected.length
+        ? [...new Set(linked.filter(c => c.closeFriend).map(c => c.contactSub!))]
+        : restricted ? selected : [];
     if (restricted && (!audience.length || audience.length > 100)) {
-      throw new HttpError(400, "INVALID_AUDIENCE", "Select between 1 and 100 linked friends.");
+      throw new HttpError(
+        400,
+        "INVALID_AUDIENCE",
+        visibility === "close_friends"
+          ? "Mark at least one friend as a Close friend in Connect first."
+          : "Select between 1 and 100 linked friends."
+      );
     }
     const names = new Map<string, string>();
     await Promise.all([...new Set([...audience, ...taggedSubs])].map(async sub => {

@@ -18,6 +18,8 @@ import Link from "next/link";
 import { CircleInbox } from "@/components/CircleInbox";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
+import { DropZone } from "@/components/ui/DropZone";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
   apiFetch,
@@ -244,25 +246,34 @@ function ProfilePageContent({
       <section className="rounded-[32px] bg-[#EAF4F4] p-6 shadow-xs">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-4">
-            <label className="relative h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-full bg-[#FCE0CE] shadow-xs ring-2 ring-white">
-              {profile.avatarUrl?.startsWith("https://") ? (
-                <img src={profile.avatarUrl} alt={profile.displayName} className="h-full w-full object-cover" />
-              ) : (
-                <span className="grid h-full w-full place-items-center text-2xl font-extrabold text-[#141923]">
-                  {(profile.displayName || "J").charAt(0).toUpperCase()}
-                </span>
-              )}
-              <span className="absolute bottom-0 right-0 grid h-6 w-6 place-items-center rounded-full bg-[#EE7A44] text-white shadow-xs">
-                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
+            <Tooltip label="Click or drop a photo to update your avatar" side="bottom">
+              <DropZone
+                onFiles={(files) => void handleAvatarChange(files[0] ?? null)}
+                title="Drop photo"
                 disabled={uploadingAvatar}
-                className="sr-only"
-                onChange={(e) => { void handleAvatarChange(e.target.files?.[0] ?? null); e.target.value = ""; }}
-              />
-            </label>
+                className="h-16 w-16 shrink-0 rounded-full"
+              >
+                <label className="relative block h-16 w-16 cursor-pointer overflow-hidden rounded-full bg-[#FCE0CE] shadow-xs ring-2 ring-white transition hover:scale-105">
+                  {profile.avatarUrl?.startsWith("https://") ? (
+                    <img src={profile.avatarUrl} alt={profile.displayName} className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="grid h-full w-full place-items-center text-2xl font-extrabold text-[#141923]">
+                      {(profile.displayName || "J").charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <span className="absolute bottom-0 right-0 grid h-6 w-6 place-items-center rounded-full bg-[#EE7A44] text-white shadow-xs">
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={uploadingAvatar}
+                    className="sr-only"
+                    onChange={(e) => { void handleAvatarChange(e.target.files?.[0] ?? null); e.target.value = ""; }}
+                  />
+                </label>
+              </DropZone>
+            </Tooltip>
             <div>
               <p className="text-xs font-extrabold uppercase tracking-wider text-[#EE7A44]">
                 <Link href="/messages" className="underline underline-offset-4">Connect · {circle.length} in Circle</Link>

@@ -314,6 +314,10 @@ export function createCommunityHandler(
             nextVisibility === "public" || nextVisibility === "private"
               ? undefined
               : (metaUpdate.audienceSubs ?? existing.audienceSubs),
+          taggedSubs:
+            body.taggedSubs !== undefined ? metaUpdate.taggedSubs : existing.taggedSubs,
+          taggedNames:
+            body.taggedSubs !== undefined ? (metaUpdate.taggedNames ?? []) : existing.taggedNames,
         };
         if (body.title !== undefined || body.body !== undefined || body.spotName !== undefined) {
           try {
@@ -343,6 +347,16 @@ export function createCommunityHandler(
         }
         if (typeof repo.deleteThread !== "function") {
           throw new HttpError(503, "DELETE_UNAVAILABLE", "Unable to delete this post right now.");
+        }
+        if (existing.mediaIds.length && mediaStorage.deleteObject) {
+          await Promise.all(
+            existing.mediaIds.map(async (id) => {
+              const rec = await repo.getMediaRecord(id).catch(() => null);
+              if (rec && rec.ownerSub === existing.authorSub) {
+                await mediaStorage.deleteObject!(rec.objectKey).catch(() => {});
+              }
+            })
+          );
         }
         await repo.deleteThread(threadIdParam);
         logStructured("INFO", "community_thread_deleted", { threadId: threadIdParam, userSub: auth.sub });

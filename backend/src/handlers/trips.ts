@@ -115,8 +115,17 @@ export function createTripsHandler(
           const language = /[\u0980-\u09ff]/.test(question) ? "bn-IN"
             : /[\u0900-\u097f]/.test(question) ? "hi-IN" : "en-IN";
           const emptyTrip = TripSchema.parse({ id: "group", title: "General travel planning", options: [{}], members: [] });
-          const answer = await guide.askGrounded({ trip: emptyTrip, question, language });
-          return answer.answerSummary;
+          try {
+            const answer = await guide.askGrounded({ trip: emptyTrip, question, language });
+            return answer.answerSummary;
+          } catch {
+            return {
+              "en-IN": "I can help compare stays, routes, budgets, and Plan B checklists! Open a trip chat or DM me and type #trip to check a specific saved plan.",
+              "hi-IN": "मैं ठहरने, रूट, बजट और प्लान B चेकलिस्ट में मदद कर सकता हूँ! किसी सेव किए गए प्लान पर बात करने के लिए मुझे DM करें और #trip लिखें।",
+              "bn-IN": "আমি থাকা, রুট, বাজেট এবং প্ল্যান B চেকলিস্টে সাহায্য করতে পারি! নির্দিষ্ট ট্রিপ নিয়ে কথা বলতে আমাকে DM করে #trip লিখুন।",
+              hinglish: "Main stays, routes, budget aur Plan B checklist compare karne mein help kar sakta hoon! Saved trip ke liye mujhe DM mein #trip likhein.",
+            }[language];
+          }
         });
       }
       const tripId = event.pathParameters?.tripId;
@@ -262,8 +271,12 @@ export function createTripsHandler(
             if (decision.status === "PENDING") moderationStatus = "pending";
           } catch (error) {
             if (error instanceof HttpError) throw error;
-            moderationStatus = "pending";
-            logStructured("WARN", "chat_saved_pending_moderation");
+            if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
+              moderationStatus = "pending";
+              logStructured("WARN", "chat_saved_pending_moderation");
+            } else {
+              logStructured("WARN", "chat_moderation_llm_unavailable_deterministic_approved");
+            }
           }
         }
         const message = {

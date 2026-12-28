@@ -1,6 +1,8 @@
 package com.jaaukya.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,9 +14,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,8 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +72,7 @@ private data class GuideTurn(
 
 @Composable
 internal fun SocialScreen(
+    isTraveler: Boolean = true,
     onOpenCircle: () -> Unit = {},
     onConversation: (Boolean) -> Unit = {},
     aws: AwsGatewayClient,
@@ -89,7 +96,7 @@ internal fun SocialScreen(
     var selected by remember { mutableStateOf<String?>(null) }
     var selectedTripChat by remember { mutableStateOf<Trip?>(null) }
     var inboxFilter by rememberSaveable { mutableStateOf("all") }
-    var connectSection by rememberSaveable { mutableStateOf("chats") } // "chats" | "people"
+    var connectSection by rememberSaveable(isTraveler) { mutableStateOf(if (isTraveler) "chats" else "people") } // "chats" | "people"
     var peopleCategory by rememberSaveable { mutableStateOf("All") }
     var inviteCode by rememberSaveable { mutableStateOf("") }
     var blockVersion by remember { mutableIntStateOf(0) }
@@ -350,7 +357,11 @@ internal fun SocialScreen(
         }
     }
 
-    LaunchedEffect(focused, selected, selectedTripChat, creating, refresh, busy) {
+    LaunchedEffect(isTraveler, focused, selected, selectedTripChat, creating, refresh, busy) {
+        if (!isTraveler) {
+            rooms = emptyList()
+            return@LaunchedEffect
+        }
         if (!focused || selectedTripChat != null || creating || busy) return@LaunchedEffect
         var rounds = 0
         while (true) {
@@ -395,7 +406,7 @@ internal fun SocialScreen(
                     tripArt = selectedTripChat!!.art,
                     size = 38.dp,
                 )
-                room != null -> ChatDpAvatar(room.title, room.id, room.kind, size = 38.dp)
+                room != null -> ChatDpAvatar(room.title, room.id, room.kind, avatarUrl = room.avatarUrl, size = 38.dp)
             }
             Text(
                 when {
@@ -410,7 +421,7 @@ internal fun SocialScreen(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.ExtraBold,
             )
-            if (showingInbox) {
+            if (showingInbox && isTraveler) {
                 Surface(
                     onClick = { requestsOpen = true; error = "" },
                     shape = CircleShape,
@@ -1016,12 +1027,13 @@ internal fun SocialScreen(
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(
-                                        Modifier.size(38.dp).clip(CircleShape).background(JaauKyaColors.PastelSky),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(contact.displayName.take(1).uppercase(), fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
-                                    }
+                                    ChatDpAvatar(
+                                        label = contact.displayName,
+                                        seed = contact.contactSub ?: contact.connectionId,
+                                        kind = "direct",
+                                        avatarUrl = contact.avatarUrl,
+                                        size = 38.dp,
+                                    )
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         var relMenu by remember(contact.connectionId) { mutableStateOf(false) }
@@ -1152,6 +1164,7 @@ internal fun SocialScreen(
                                     subtitle = item.summary(),
                                     seed = item.id,
                                     kind = item.kind,
+                                    avatarUrl = item.avatarUrl,
                                     trailingLabel = if (item.kind == "group") "Group" else "DM",
                                     badge = item.requests.size.takeIf { it > 0 }?.toString() ?: "New".takeIf { item.unread },
                                     onClick = { selected = item.id; error = "" },
@@ -1237,6 +1250,12 @@ internal fun SocialScreen(
                     }
                     LaunchedEffect(typingRevision) { delay(6500); typing = "" }
                     Text(dmTip, fontSize = 11.sp, color = JaauKyaColors.Muted, maxLines = 2)
+                    if (messages.isNotEmpty()) {
+                        GestureHintPill(
+                            storageKey = "dm_message_hold_hint",
+                            text = "Hold any message to react, copy, or quote",
+                        )
+                    }
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(), state = chatScroll, reverseLayout = true,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1248,6 +1267,9 @@ internal fun SocialScreen(
                                 mine = message.authorSub == self,
                                 selfSub = self,
                                 aws = aws,
+                                onQuote = { snippet ->
+                                    draft = "> ${snippet.take(80)}\n$draft"
+                                },
                                 onReact = { reaction ->
                                     scope.launch {
                                         aws.socialAction(
@@ -1391,6 +1413,7 @@ private fun readBoundedSocialMedia(input: java.io.InputStream): ByteArray {
     return output.toByteArray()
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SocialMessageBubble(
     tone: Color,
@@ -1398,8 +1421,12 @@ private fun SocialMessageBubble(
     mine: Boolean,
     selfSub: String,
     aws: AwsGatewayClient,
+    onQuote: ((String) -> Unit)? = null,
     onReact: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var menuOpen by remember { mutableStateOf(false) }
     val tags = remember(message.tags, message.text) {
         message.tags.ifEmpty { extractChatTags(message.text) }
     }
@@ -1407,12 +1434,58 @@ private fun SocialMessageBubble(
         Modifier.fillMaxWidth(),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
-        Panel(
-            modifier = Modifier.fillMaxWidth(.88f),
-            containerColor = if (mine) tone else JaauKyaColors.SurfaceWhite,
-            cornerRadius = 20.dp,
-            padding = 12.dp,
-        ) {
+        Box {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("up" to "👍", "down" to "👎", "heart" to "❤️", "celebrate" to "🎉").forEach { (key, emoji) ->
+                        TextButton(
+                            onClick = { menuOpen = false; onReact(key) },
+                            contentPadding = PaddingValues(4.dp),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Text(emoji, fontSize = 16.sp)
+                        }
+                    }
+                }
+                if (message.text.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Copy message", fontWeight = FontWeight.Bold) },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                        onClick = {
+                            menuOpen = false
+                            runCatching {
+                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cb.setPrimaryClip(ClipData.newPlainText("Jaau Kya message", message.text))
+                            }
+                        },
+                    )
+                    if (onQuote != null) {
+                        DropdownMenuItem(
+                            text = { Text("Quote in reply", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Rounded.FormatQuote, null) },
+                            onClick = { menuOpen = false; onQuote(message.text) },
+                        )
+                    }
+                }
+            }
+            Panel(
+                modifier = Modifier
+                    .fillMaxWidth(.88f)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            markAndroidHintSeen(context, "dm_message_hold_hint")
+                            menuOpen = true
+                        },
+                    ),
+                containerColor = if (mine) tone else JaauKyaColors.SurfaceWhite,
+                cornerRadius = 20.dp,
+                padding = 12.dp,
+            ) {
             Text(
                 if (mine) "You" else message.authorName,
                 style = MaterialTheme.typography.labelMedium,
@@ -1431,6 +1504,7 @@ private fun SocialMessageBubble(
                 selfSub = selfSub,
                 onReact = onReact,
             )
+        }
         }
     }
 }
@@ -1631,8 +1705,18 @@ private fun ChatDpAvatar(
     seed: String,
     kind: String,
     tripArt: Int = 0,
+    avatarUrl: String? = null,
     size: Dp = 48.dp,
 ) {
+    if (kind == "direct" && avatarUrl?.startsWith("https://") == true) {
+        GalleryPhoto(
+            avatarUrl,
+            label,
+            Modifier.size(size).clip(CircleShape),
+            thumbnail = true,
+        )
+        return
+    }
     when (kind) {
         "guide" -> Box(
             modifier = Modifier
@@ -1679,6 +1763,7 @@ private fun ChatBannerRow(
     seed: String,
     kind: String,
     tripArt: Int = 0,
+    avatarUrl: String? = null,
     pinned: Boolean = false,
     trailingLabel: String = "",
     badge: String? = null,
@@ -1693,7 +1778,7 @@ private fun ChatBannerRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ChatDpAvatar(title, seed, kind, tripArt = tripArt, size = 48.dp)
+        ChatDpAvatar(title, seed, kind, tripArt = tripArt, avatarUrl = avatarUrl, size = 48.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(

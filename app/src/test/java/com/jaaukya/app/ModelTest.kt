@@ -118,6 +118,18 @@ class ModelTest {
         assertEquals("TIMING_CONFLICT", bengaliTime.groundingStatus)
         assertNotNull(bengaliTime.suggestedChangePreview)
         assertEquals("সন্ধ্যা পাঁচটার মধ্যে ফিরে এসো", bengaliTime.suggestedChangePreview?.requestedValue)
+
+        val stayOverview = matchConcernLocally(original, "Tell me about the stay at Stay A and any backup stay.", "en-IN")
+        assertEquals("RECORDED", stayOverview.groundingStatus)
+        assertTrue(stayOverview.answerSummary.contains("Stay A"))
+
+        val groupOverview = matchConcernLocally(original, "Who is going on this trip?", "en-IN")
+        assertEquals("RECORDED", groupOverview.groundingStatus)
+        assertTrue(groupOverview.answerSummary.contains("Aanya"))
+
+        val backupOverview = matchConcernLocally(original, "What is the backup plan if the schedule or weather changes?", "en-IN")
+        assertEquals("RECORDED", backupOverview.groundingStatus)
+        assertFalse(backupOverview.answerSummary.lowercase().contains("safe"))
         val hidden = original.copy(tasks = listOf(heat.copy(answers = emptyList(), frozenStatus = "Answered")))
         assertEquals("UNCONFIRMED", matchConcernLocally(hidden, "Is heating available?").groundingStatus)
         val change = matchConcernLocally(original, "Please return by 4:30 pm")

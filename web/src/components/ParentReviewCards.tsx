@@ -12,6 +12,7 @@ import {
   AlertCircle,
   Bus,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Hotel,
   IndianRupee,
@@ -22,6 +23,9 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
+import { useToast } from "@/components/ui/ToastProvider";
+import { Tooltip } from "@/components/ui/Tooltip";
 
 const CATEGORY_ICON: Record<HighlightCategory, typeof Hotel> = {
   stay: Hotel,
@@ -49,6 +53,7 @@ export function ParentReviewCards({
 }) {
   const plan = activePlan(trip);
   const places = plan.places ?? [];
+  const { toast } = useToast();
 
   return (
     <div className="space-y-4">
@@ -63,17 +68,19 @@ export function ParentReviewCards({
             <p className="mt-2 text-sm font-bold text-[#141923]">{brief.headline}</p>
           </div>
           <div className="shrink-0 text-right">
-            <span
-              className={`inline-block rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
-                brief.readinessScore >= 80
-                  ? "bg-[#EAF6F0] text-[#1D7A56]"
-                  : brief.readinessScore >= 50
-                    ? "bg-[#FFF4EA] text-[#B85C14]"
-                    : "bg-[#FCE0CE] text-[#B85C14]"
-              }`}
-            >
-              {brief.readinessLabel}
-            </span>
+            <Tooltip label="Based on answered checklist items — not a safety guarantee" side="left">
+              <span
+                className={`inline-block cursor-help rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                  brief.readinessScore >= 80
+                    ? "bg-[#EAF6F0] text-[#1D7A56]"
+                    : brief.readinessScore >= 50
+                      ? "bg-[#FFF4EA] text-[#B85C14]"
+                      : "bg-[#FCE0CE] text-[#B85C14]"
+                }`}
+              >
+                {brief.readinessLabel}
+              </span>
+            </Tooltip>
             <p className="mt-1 text-[11px] font-semibold text-[#6B7280]">
               {brief.readinessScore}% complete
             </p>
@@ -155,7 +162,29 @@ export function ParentReviewCards({
                 : "bg-[#F1F3F5] text-[#485565]";
 
           return (
-            <div key={card.id} className={`flex flex-col justify-between rounded-[22px] p-4 shadow-xs ${surface}`}>
+            <ContextMenuTrigger
+              key={card.id}
+              title={card.label}
+              items={[
+                {
+                  id: "ask",
+                  label: "Ask Safar Saathi about this",
+                  icon: <MessageSquareText size={14} />,
+                  onSelect: () => onAskSaathi(card.prompt),
+                },
+                {
+                  id: "copy",
+                  label: "Copy highlight",
+                  icon: <Copy size={14} />,
+                  onSelect: () => {
+                    void navigator.clipboard?.writeText(`${card.label}: ${card.value} — ${card.detail}`).then(() => {
+                      toast({ message: "Highlight copied!", tone: "success" });
+                    });
+                  },
+                },
+              ]}
+            >
+            <div className={`flex h-full flex-col justify-between rounded-[22px] p-4 shadow-xs transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-sm ${surface}`}>
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6B7280]">
@@ -183,6 +212,7 @@ export function ParentReviewCards({
                 Ask Safar Saathi →
               </button>
             </div>
+            </ContextMenuTrigger>
           );
         })}
       </div>

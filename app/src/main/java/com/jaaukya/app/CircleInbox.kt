@@ -79,24 +79,15 @@ internal fun CircleInbox(aws: AwsGatewayClient, onConnected: () -> Unit) {
         TextButton(enabled = !busy, onClick = { act("unblock","peer" to blocked.peer) }) { Text("Unblock ${blocked.name}") }
     }
     OutlinedTextField(query, { query = it.take(32); match = null; notice = "" }, Modifier.fillMaxWidth(),
-        enabled = !busy, label = { Text("Mobile number or @username") }, singleLine = true)
+        enabled = !busy, label = { Text("Find by @username") }, singleLine = true)
     val phone = normalizeIndianPhone(query)
-    val lookup = phone?.let { hashIndianPhone(it) } ?: query.trim().removePrefix("@").lowercase()
+    val lookup = query.trim().removePrefix("@").lowercase()
     TextButton(enabled = !busy && query.isNotBlank(), onClick = {
         val person = match
         when {
             person != null -> act("send", "lookup" to lookup, "target" to person.userSub)
             phone == null -> act("find", "handle" to lookup)
-            else -> {
-                busy = true
-                scope.launch {
-                    aws.matchContacts(listOf(lookup)).onSuccess { list ->
-                        match = list.firstOrNull()?.let { CircleMatch(it.userSub,it.displayName) }
-                        notice = if (match == null) "No matching account." else ""
-                    }.onFailure { notice = "Lookup failed" }
-                    busy = false
-                }
-            }
+            else -> notice = "Phone lookup is paused — search by @username or share an invitation link."
         }
     }) { Text(match?.let { "Send request to ${it.displayName}" } ?: "Find person") }
     if (notice.isNotEmpty()) Text(notice, style = MaterialTheme.typography.bodySmall)

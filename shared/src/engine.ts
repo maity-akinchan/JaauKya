@@ -701,6 +701,272 @@ export function matchConcernLocally(
     };
   }
 
+  // Grounded plan-level synthesis for overarching trip dimensions when no
+  // answered or needs-recheck checklist task already answered the question.
+  {
+    // 0. General Stay overview (excludes specific unconfirmed amenity questions like "Does the hotel have X?")
+    if (
+      /^(?:tell me about the stay\b|check details about\b|where are (?:you|they|we) staying|which (?:hotel|stay|homestay)|what is the stay|has (?:the group|a) (?:shortlisted )?a? ?stay|kahan ruk|kaunse hotel|কোথায় থাক|কোন হোটেলে)/i.test(
+        q.trim()
+      )
+    ) {
+      const stayName = plan.stay.trim();
+      if (stayName) {
+        const stayTasks = trip.tasks.filter(
+          (t) => t.visible !== false && t.item === "Stay" && evaluateTaskStatus(trip, t) === "Answered" && t.answers.at(-1)?.text.trim()
+        );
+        const citations = stayTasks.slice(0, 2).map((t) => {
+          const a = t.answers.at(-1)!;
+          return {
+            taskId: t.id,
+            question: t.question,
+            answerText: a.text,
+            owner: a.owner || t.owner || "Group member",
+            source: a.source || "Recorded check",
+            date: a.date,
+          };
+        });
+        const meta = [
+          plan.nights > 0 ? `${plan.nights} ${plan.nights === 1 ? "night" : "nights"}` : "",
+          plan.rooms > 0 ? `${plan.rooms} ${plan.rooms === 1 ? "room" : "rooms"}` : "",
+          plan.backupStay?.trim() ? `Backup stay: ${plan.backupStay.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return {
+          language,
+          groundingStatus: "RECORDED",
+          answerSummary:
+            language === "bn-IN"
+              ? `থাকার জায়গা: ${stayName}${meta ? ` (${meta})` : ""}।`
+              : language === "hi-IN" || language === "hinglish"
+                ? `Planned stay: ${stayName}${meta ? ` (${meta})` : ""}.`
+                : `Planned stay is ${stayName}${meta ? ` (${meta})` : ""}.`,
+          citations,
+          suggestedChecklistTask: null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+
+    // 1. Budget & per-person cost breakdown
+    if (
+      /\b(budget|per-person|per person|costs?|expenses?|quotes?|missing quotes?|over target|kharcha|kharch)\b|खर्च|बजट|খরচ|বাজেট/i.test(
+        q
+      )
+    ) {
+      const cost = calculateCost(trip);
+      const share = cost.shares[0];
+      if (share || plan.prices.length > 0) {
+        const shareLabel = share ? formatMoney(share) : "unquoted";
+        const targetNote =
+          trip.budget > 0
+            ? share && share > trip.budget
+              ? ` (above ${formatMoney(trip.budget)} target)`
+              : ` (target ${formatMoney(trip.budget)})`
+            : "";
+        const missingNote =
+          cost.missing.length > 0 ? ` Pending quotes: ${cost.missing.join(", ")}.` : " All listed items have quotes.";
+        return {
+          language,
+          groundingStatus: cost.missing.length === 0 && Boolean(share) ? "RECORDED" : "UNCONFIRMED",
+          answerSummary:
+            language === "bn-IN"
+              ? `বর্তমান মাথাপিছু হিসাব ${shareLabel}${targetNote}।${cost.missing.length > 0 ? ` বাকি কোটেশন: ${cost.missing.join(", ")}।` : ""}`
+              : language === "hi-IN" || language === "hinglish"
+                ? `Abhi per-person estimate ${shareLabel} hai${targetNote}.${cost.missing.length > 0 ? ` Pending quotes: ${cost.missing.join(", ")}.` : " Sabhi quotes recorded hain."}`
+                : `Current per-person estimate is ${shareLabel}${targetNote}.${missingNote}`,
+          citations: [],
+          suggestedChecklistTask:
+            cost.missing.length > 0
+              ? { question: `Confirm pending quotes: ${cost.missing.slice(0, 2).join(", ")}`, item: "Budget" }
+              : null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+
+    // 2. Who is going / group members
+    if (
+      /\b(who is going|who's going|who’s going|who all|who is traveling|travelers|group members|companions|friends going|kaun kaun)\b|कौन कौन|कितने लोग|কারা যাচ্ছে/i.test(
+        q
+      )
+    ) {
+      const members = goingMembers(trip);
+      const list = members.length > 0 ? members : trip.members;
+      if (list.length > 0) {
+        const names = list.map((m) => m.name).join(", ");
+        return {
+          language,
+          groundingStatus: "RECORDED",
+          answerSummary:
+            language === "bn-IN"
+              ? `এই ট্রিপে ${list.length} জন যাচ্ছেন: ${names}।`
+              : language === "hi-IN" || language === "hinglish"
+                ? `Is trip par ${list.length} log jaa rahe hain: ${names}.`
+                : `${list.length} ${list.length === 1 ? "traveler is" : "travelers are"} listed on this plan: ${names}.`,
+          citations: [],
+          suggestedChecklistTask: null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+
+    // 3. Prepared Plan B / backup options
+    if (
+      /\b(backup plan|plan b|backup stay|backup route|if plans? change|if things change|weather changes|schedule changes|road closes?)\b|प्लान बी|रास्ता बंद|বিকল্প/i.test(
+        q
+      )
+    ) {
+      const parts = [
+        plan.backup.trim() ? `Indoor/activity backup: ${plan.backup.trim()}` : "",
+        plan.backupStay?.trim() ? `Backup stay: ${plan.backupStay.trim()}` : "",
+        plan.backupRoute?.trim() ? `Alternate route: ${plan.backupRoute.trim()}` : "",
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        const joined = parts.join(" · ");
+        return {
+          language,
+          groundingStatus: "RECORDED",
+          answerSummary:
+            language === "bn-IN"
+              ? `পরিকল্পনায় নথিভুক্ত প্ল্যান B: ${joined}। যাত্রার আগে স্থানীয় নির্দেশিকা দেখে নিন।`
+              : language === "hi-IN" || language === "hinglish"
+                ? `Plan mein yeh Plan B options recorded hain: ${joined}. Nikalne se pehle local advisory zaroor check karein.`
+                : `Recorded Plan B options: ${joined}. Please check local advisories before travel.`,
+          citations: [],
+          suggestedChecklistTask: null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+
+    // 4. Return transport & timing buffer
+    if (
+      /\b(return transport|departure timing|return timing|return service|buffer time|return departure)\b|वापसी कब|कब लौटेंगे|ফেরার সময়|ফেরার বাস/i.test(
+        q
+      )
+    ) {
+      const ret = [plan.bus.trim(), plan.departure.trim()].filter(Boolean).join(" at ");
+      if (ret) {
+        if (timing.shortBy && timing.shortBy > 0) {
+          return {
+            language,
+            groundingStatus: "TIMING_CONFLICT",
+            answerSummary:
+              language === "bn-IN"
+                ? `ফেরার পরিষেবা (${ret})-এর আগে বাফার ${timing.shortBy} মিনিট কম পড়ছে (${timing.latestEnd}-এর মধ্যে আউটিং শেষ করা প্রয়োজন)।`
+                : language === "hi-IN" || language === "hinglish"
+                  ? `Return (${ret}) se pehle buffer ${timing.shortBy} min tight hai (outing ${timing.latestEnd} tak khatam karni hogi).`
+                  : `Return is scheduled via ${ret}, but the last outing runs ${timing.shortBy} min past the buffer (finish by ${timing.latestEnd}).`,
+            citations: [],
+            suggestedChecklistTask: {
+              question: `Adjust outing end time to ${timing.latestEnd} or pick a later return`,
+              item: "Return",
+            },
+            suggestedChangePreview: null,
+            modelSource: "deterministic-fallback",
+          };
+        }
+        return {
+          language,
+          groundingStatus: "RECORDED",
+          answerSummary:
+            language === "bn-IN"
+              ? `নথিভুক্ত ফেরার ব্যবস্থা: ${ret}${plan.backupRoute?.trim() ? ` (বিকল্প রুট: ${plan.backupRoute.trim()})` : ""}।`
+              : language === "hi-IN" || language === "hinglish"
+                ? `Recorded return plan: ${ret}${plan.backupRoute?.trim() ? ` (Backup route: ${plan.backupRoute.trim()})` : ""}.`
+                : `Recorded return transport: ${ret}${timing.latestEnd ? ` (buffer fits if outing ends by ${timing.latestEnd})` : ""}${plan.backupRoute?.trim() ? ` · Backup route: ${plan.backupRoute.trim()}` : ""}.`,
+          citations: [],
+          suggestedChecklistTask: null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+
+    // 5. Checklist summary / open / recheck items
+    if (
+      /\b(summarize the answered checks|checklist items|open checks|unanswered|checked again|pending checks)\b|चेकलिस्ट|চেকলিস্ট/i.test(
+        q
+      )
+    ) {
+      const visibleTasks = trip.tasks.filter((t) => t.visible !== false);
+      const ansTasks = visibleTasks.filter((t) => evaluateTaskStatus(trip, t) === "Answered" && t.answers.at(-1)?.text.trim());
+      const recheckTasks = visibleTasks.filter((t) => evaluateTaskStatus(trip, t) === "Check again");
+      const openTasks = visibleTasks.filter((t) => evaluateTaskStatus(trip, t) !== "Answered");
+      if (visibleTasks.length > 0) {
+        if (recheckTasks.length > 0) {
+          return {
+            language,
+            groundingStatus: "NEEDS_RECHECK",
+            answerSummary: `${ansTasks.length} of ${visibleTasks.length} checks answered. Needs reconfirmation after edits: ${recheckTasks.map((t) => t.question).join("; ")}.`,
+            citations: [],
+            suggestedChecklistTask: { question: recheckTasks[0].question, item: recheckTasks[0].item },
+            suggestedChangePreview: null,
+            modelSource: "deterministic-fallback",
+          };
+        }
+        const citations = ansTasks
+          .slice(0, 3)
+          .map((t) => {
+            const a = t.answers.at(-1)!;
+            return {
+              taskId: t.id,
+              question: t.question,
+              answerText: a.text,
+              owner: a.owner || t.owner || "Group member",
+              source: a.source || "Recorded check",
+              date: a.date,
+            };
+          });
+        return {
+          language,
+          groundingStatus: openTasks.length === 0 ? "RECORDED" : "UNCONFIRMED",
+          answerSummary:
+            openTasks.length === 0
+              ? `All ${visibleTasks.length} shared checklist questions have recorded answers.`
+              : `${ansTasks.length} of ${visibleTasks.length} checks answered. Still open: ${openTasks.slice(0, 2).map((t) => t.question).join("; ")}.`,
+          citations,
+          suggestedChecklistTask: openTasks[0] ? { question: openTasks[0].question, item: openTasks[0].item } : null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+
+    // 7. Itinerary & dates overview
+    if (
+      /\b(itinerary|day-by-day|day by day|daily plan|travel dates|which dates|when is the trip)\b|कब जा रहे|शेड्यूल|কবে যাচ্ছ|সূচি/i.test(
+        q
+      )
+    ) {
+      const stops = plan.itinerary.slice(0, 4).map((s) => `Day ${s.day}: ${s.title}`).join(" · ");
+      const route = [trip.origin, trip.destination].filter(Boolean).join(" → ");
+      if (route || trip.dates || stops) {
+        return {
+          language,
+          groundingStatus: "RECORDED",
+          answerSummary: [
+            route ? `${route}` : trip.title,
+            trip.dates ? `(${trip.dates})` : "",
+            stops ? `— ${stops}` : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+          citations: [],
+          suggestedChecklistTask: null,
+          suggestedChangePreview: null,
+          modelSource: "deterministic-fallback",
+        };
+      }
+    }
+  }
+
   return {
     language,
     groundingStatus: "UNCONFIRMED",

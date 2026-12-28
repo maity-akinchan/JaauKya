@@ -960,6 +960,21 @@ private fun FamilyUpdatesPanel(aws: AwsGatewayClient, tripId: String, active: Bo
         entries.isNullOrEmpty() -> Text("No check-ins yet.")
         else -> entries.orEmpty().forEach { entry ->
             Text(entry.message, fontWeight = FontWeight.SemiBold)
+            entry.mediaId?.takeIf { it.isNotBlank() }?.let { mediaId ->
+                var resolvedUrl by remember(mediaId) { mutableStateOf<String?>(null) }
+                LaunchedEffect(mediaId) {
+                    aws.socialMediaUrl(mediaId).onSuccess { resolvedUrl = it.url }
+                }
+                resolvedUrl?.let { url ->
+                    Spacer(Modifier.height(6.dp))
+                    GalleryPhoto(
+                        url,
+                        entry.message,
+                        Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
             Text(localTime(entry.createdAt), style = MaterialTheme.typography.bodySmall)
             entry.nextUpdateAtIso?.let { Text("Planned check-in · ${localTime(it)}", style = MaterialTheme.typography.bodySmall) }
             HorizontalDivider(Modifier.padding(vertical = 10.dp))

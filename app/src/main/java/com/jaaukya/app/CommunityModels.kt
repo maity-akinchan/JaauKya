@@ -88,6 +88,7 @@ data class CircleContact(
     val email: String? = null,
     val phone: String? = null,
     val contactSub: String? = null,
+    val avatarUrl: String? = null,
     val relation: String = "friend",
     val role: String = "traveler",
     val status: String = "active",

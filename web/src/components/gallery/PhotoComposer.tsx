@@ -1,11 +1,13 @@
 "use client";
 
 import { ALLOWED_IMAGE_MIMES, MAX_IMAGE_UPLOAD_BYTES, MAX_SOCIAL_UPLOAD_BYTES, type CircleConnection, type CommunityThread, type IndiaRegion, type Trip } from "@jaaukya/shared";
-import { Camera, Film, ImagePlus, X } from "lucide-react";
+import { Camera, Film, GripVertical, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createThread, fetchCircle, fetchTrips, uploadPhoto, uploadStoryMedia, validateImageFile } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
+import { DropZone } from "@/components/ui/DropZone";
+import { GestureHint, markHintSeen } from "@/components/ui/GestureHint";
 
 type Visibility = NonNullable<CommunityThread["visibility"]>;
 type DraftPhoto = { file: File; media?: { regionCode: string; id: string } };
@@ -42,6 +44,18 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
   const [tripId, setTripId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+
+  function reorderPhotos(from: number, to: number) {
+    if (from === to || from < 0 || to < 0) return;
+    markHintSeen("composer_reorder");
+    setPhotos((current) => {
+      const next = [...current];
+      const [moved] = next.splice(from, 1);
+      if (moved) next.splice(to, 0, moved);
+      return next;
+    });
+  }
 
   useEffect(() => {
     form.current?.scrollIntoView({ block: "nearest" });
@@ -142,31 +156,70 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
   const updateSelection = (current: string[], sub: string) => current.includes(sub) ? current.filter((id) => id !== sub) : [...current, sub];
 
   return (
-    <form ref={form} onSubmit={publish} className="scroll-mt-20 rounded-[28px] border border-[#EAE4DA] bg-white p-5 sm:p-7">
+    <DropZone
+      onFiles={(files) => addPhotos(files)}
+      title="Drop photos or MP4s to add"
+      subtitle="Up to 8 items · Drag thumbnails to pick your cover"
+      disabled={busy}
+      className="scroll-mt-20 rounded-[28px]"
+    >
+    <form ref={form} onSubmit={publish} className="rounded-[28px] border border-[#EAE4DA] bg-white p-5 sm:p-7">
       <div className="mb-5 flex items-center justify-between gap-4">
         <h2 className="flex items-center gap-2 text-xl font-extrabold"><Camera size={21} className="text-[#B85C14]" /> Share a photo</h2>
         <button type="button" disabled={busy} onClick={onClose} aria-label="Close composer" className="rounded-full bg-[#FAF8F5] p-2 disabled:opacity-50"><X size={19} /></button>
       </div>
       <fieldset disabled={busy} className="grid min-w-0 gap-5 md:grid-cols-2">
         <div className="space-y-3">
-          <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-[22px] border-2 border-dashed border-[#E6C8AD] bg-[#FFF8EF] p-4 text-center focus-within:ring-2 focus-within:ring-[#B85C14]">
+          <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-[22px] border-2 border-dashed border-[#E6C8AD] bg-[#FFF8EF] p-4 text-center transition hover:border-[#EE7A44] hover:bg-[#FFF4EA] focus-within:ring-2 focus-within:ring-[#B85C14]">
             <ImagePlus size={27} className="text-[#B85C14]" />
-            <span className="text-sm font-extrabold">Choose photos or videos</span>
+            <span className="text-sm font-extrabold">Choose or drop photos &amp; videos</span>
             <span className="text-xs text-[#505965]">Up to 8 photos (JPG/PNG/WebP) or MP4 videos</span>
             <input type="file" multiple accept={[...ALLOWED_IMAGE_MIMES, "video/mp4"].join(",")} className="sr-only" onChange={(event) => {
               if (event.target.files) addPhotos(event.target.files);
               event.target.value = "";
             }} />
           </label>
-          {photos.length > 1 && <div className="flex gap-2">
-            <button type="button" onClick={() => setPostAsCarousel(true)} className={`flex-1 rounded-full px-3 py-2 text-xs font-extrabold ${postAsCarousel ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#505965]"}`}>Carousel (1 post)</button>
-            <button type="button" onClick={() => setPostAsCarousel(false)} className={`flex-1 rounded-full px-3 py-2 text-xs font-extrabold ${!postAsCarousel ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#505965]"}`}>Individual ({photos.length} posts)</button>
-          </div>}
+          {photos.length > 1 && (
+            <>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setPostAsCarousel(true)} className={`flex-1 rounded-full px-3 py-2 text-xs font-extrabold ${postAsCarousel ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#505965]"}`}>Carousel (1 post)</button>
+                <button type="button" onClick={() => setPostAsCarousel(false)} className={`flex-1 rounded-full px-3 py-2 text-xs font-extrabold ${!postAsCarousel ? "bg-[#141923] text-white" : "bg-[#FAF8F5] text-[#505965]"}`}>Individual ({photos.length} posts)</button>
+              </div>
+              <GestureHint
+                storageKey="composer_reorder"
+                icon={<GripVertical size={13} />}
+                text="Drag thumbnails to reorder · #1 is your cover"
+              />
+            </>
+          )}
           {photos.length > 0 && <div className="grid grid-cols-4 gap-2">
-            {photos.map((photo, index) => <div key={`${photo.file.name}-${index}`} className="relative aspect-square overflow-hidden rounded-xl bg-[#FAF8F5]">
-              <DraftPreview file={photo.file} />
-              <button type="button" onClick={() => setPhotos((current) => current.filter((_, i) => i !== index))} aria-label={`Remove photo ${index + 1}`} className="absolute right-1 top-1 rounded-full bg-black/75 p-1 text-white"><X size={14} /></button>
-            </div>)}
+            {photos.map((photo, index) => (
+              <div
+                key={`${photo.file.name}-${index}`}
+                draggable={photos.length > 1}
+                onDragStart={() => setDragIdx(index)}
+                onDragOver={(e) => {
+                  if (dragIdx !== null) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIdx !== null) reorderPhotos(dragIdx, index);
+                  setDragIdx(null);
+                }}
+                onDragEnd={() => setDragIdx(null)}
+                className={`relative aspect-square overflow-hidden rounded-xl bg-[#FAF8F5] transition ${
+                  photos.length > 1 ? "cursor-grab active:cursor-grabbing" : ""
+                } ${dragIdx === index ? "opacity-50 ring-2 ring-[#EE7A44]" : ""}`}
+              >
+                <DraftPreview file={photo.file} />
+                {index === 0 && photos.length > 1 && postAsCarousel && (
+                  <span className="absolute bottom-1 left-1 rounded-full bg-[#141923]/85 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                    Cover
+                  </span>
+                )}
+                <button type="button" onClick={() => setPhotos((current) => current.filter((_, i) => i !== index))} aria-label={`Remove photo ${index + 1}`} className="absolute right-1 top-1 rounded-full bg-black/75 p-1 text-white"><X size={14} /></button>
+              </div>
+            ))}
           </div>}
           <label className="block space-y-1 text-sm font-bold"><span>Title</span><input className={field} required minLength={3} maxLength={140} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
           <label className="block space-y-1 text-sm font-bold"><span>Caption</span><textarea className={field} required minLength={3} maxLength={1500} rows={3} value={body} onChange={(event) => setBody(event.target.value)} /></label>
@@ -194,6 +247,7 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
       {error && <p role="alert" className="mt-4 rounded-xl bg-[#FFF0E5] px-4 py-2 text-sm font-bold text-[#8B3D14]">{error}</p>}
       <button type="submit" disabled={busy} className="mt-5 rounded-full bg-[#153C33] px-6 py-3 text-sm font-extrabold text-white disabled:opacity-50">{busy ? "Publishing…" : "Publish photo post"}</button>
     </form>
+    </DropZone>
   );
 }
 

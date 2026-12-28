@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { normalizeIndianPhone, type CircleConnection } from "@jaaukya/shared";
-import { RefreshCw, Search, UserPlus } from "lucide-react";
+import { Check, RefreshCw, Search, UserPlus, X } from "lucide-react";
 import { apiFetch, fetchCircle } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { SwipeActionRow } from "@/components/ui/SwipeActionRow";
 
 type Match = { userSub: string; displayName: string };
 type Activity = {
@@ -79,27 +81,14 @@ export function CircleInbox({
     try {
       if (action === "find") {
         const number = normalizeIndianPhone(query);
-        let lookup = query.trim().replace(/^@/, "").toLowerCase();
-        let results: Match[];
         if (number) {
-          const digest = await crypto.subtle.digest(
-            "SHA-256",
-            new TextEncoder().encode("jaaukya-in-v1:" + number)
-          );
-          lookup = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-          results = (
-            await (
-              await apiFetch(session, "/v1/circle/contacts/match", {
-                method: "POST",
-                body: JSON.stringify({ hashes: [lookup] }),
-              })
-            ).json()
-          ).matches;
-        } else {
-          results = (await activity(session, { action, handle: lookup })).matches;
+          setNotice("Phone lookup is paused — search by @username above or share an invitation link.");
+          return;
         }
+        const lookup = query.trim().replace(/^@/, "").toLowerCase();
+        const results: Match[] = (await activity(session, { action, handle: lookup })).matches;
         if (results.length) setMatch({ ...results[0], lookup });
-        else setNotice("No matching account found.");
+        else setNotice("No matching @username found.");
         return;
       }
       const result = await activity(session, { action, ...fields });
@@ -190,10 +179,10 @@ export function CircleInbox({
         }}
       >
         <input
-          aria-label="Find by mobile number or username"
+          aria-label="Find by username"
           required
           className={field}
-          placeholder="Add friend or family by mobile or @username"
+          placeholder="Add friend or family by @username"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -235,9 +224,40 @@ export function CircleInbox({
                 <p className="text-xs font-extrabold uppercase tracking-wide text-[#6B7280]">
                   {incoming ? "Received requests" : "Sent requests"} ({list.length})
                 </p>
-                {list.map(({ id, name, peer }) => (
-                  <div
+                {incoming && (
+                  <GestureHint
+                    storageKey="circle_req_hint"
+                    text="Swipe right to accept · Swipe left to decline"
+                  />
+                )}
+                {list.map(({ id, name, peer }, idx) => (
+                  <SwipeActionRow
                     key={id}
+                    disabled={!incoming}
+                    peekHintKey={incoming && idx === 0 ? "circle_req_swipe" : undefined}
+                    className="rounded-xl"
+                    leftAction={
+                      incoming
+                        ? {
+                            label: "Accept",
+                            icon: <Check size={14} />,
+                            tone: "emerald",
+                            onTrigger: () => void run("accept", { id, peer }),
+                          }
+                        : undefined
+                    }
+                    rightAction={
+                      incoming
+                        ? {
+                            label: "Decline",
+                            icon: <X size={14} />,
+                            tone: "rose",
+                            onTrigger: () => void run("decline", { id, peer }),
+                          }
+                        : undefined
+                    }
+                  >
+                  <div
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2.5"
                   >
                     <span className="min-w-0 flex-1 break-all text-sm font-bold text-[#141923]">{name}</span>
@@ -296,6 +316,7 @@ export function CircleInbox({
                       )}
                     </div>
                   </div>
+                  </SwipeActionRow>
                 ))}
               </div>
             )

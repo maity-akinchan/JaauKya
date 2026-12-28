@@ -179,4 +179,25 @@ describe("Jaau Kya? Shared Dependency Engine (parity with Kotlin Model.kt)", () 
       groundingStatus: "UNCONFIRMED", citations: [],
     });
   });
+
+  it("answers overarching Bento review prompts (stay, budget, Plan B, group, return, itinerary) deterministically", () => {
+    const trip = createSampleManaliTrip();
+    const stayAns = matchConcernLocally(trip, "Tell me about the stay at Pinecrest Homestay and any backup stay.", "en-IN");
+    expect(stayAns.groundingStatus).toBe("RECORDED");
+    expect(stayAns.answerSummary).toContain(trip.options[trip.selected].stay);
+
+    const budgetAns = matchConcernLocally(trip, "Break down the per-person budget and any missing quotes.", "hinglish");
+    expect(budgetAns.answerSummary).toMatch(/₹/);
+
+    const groupAns = matchConcernLocally(trip, "Who is going on this trip?", "en-IN");
+    expect(groupAns.groundingStatus).toBe("RECORDED");
+    expect(groupAns.answerSummary).toContain("Aanya");
+
+    const backupAns = matchConcernLocally(trip, "What is the backup plan if the schedule or weather changes?", "en-IN");
+    expect(backupAns.groundingStatus).toBe("RECORDED");
+    expect(backupAns.answerSummary).not.toMatch(/\bsafe\b/i);
+
+    const itinAns = matchConcernLocally(trip, "What are the travel dates and itinerary?", "en-IN");
+    expect(itinAns.groundingStatus).toBe("RECORDED");
+  });
 });

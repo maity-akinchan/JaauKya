@@ -618,6 +618,86 @@ fun matchConcernLocally(trip: Trip, question: String, language: String = "en-IN"
         )
     }
 
+    // Grounded plan-level synthesis mirroring shared/src/engine.ts
+    if (Regex("^(?:tell me about the stay\\b|check details about\\b|where are (?:you|they|we) staying|which (?:hotel|stay|homestay)|what is the stay|has (?:the group|a) (?:shortlisted )?a? ?stay|kahan ruk|kaunse hotel|কোথায় থাক|কোন হোটেলে)").containsMatchIn(q.trim())) {
+        val stayName = plan.stay.trim()
+        if (stayName.isNotEmpty()) {
+            val meta = listOfNotNull(
+                if (plan.nights > 0) "${plan.nights} ${if (plan.nights == 1) "night" else "nights"}" else null,
+                if (plan.rooms > 0) "${plan.rooms} ${if (plan.rooms == 1) "room" else "rooms"}" else null,
+                plan.backupStay.trim().takeIf { it.isNotEmpty() }?.let { "Backup stay: $it" },
+            ).joinToString(" · ")
+            val staySummary = when (language) {
+                "bn-IN" -> "থাকার জায়গা: $stayName${if (meta.isNotEmpty()) " ($meta)" else ""}।"
+                "hi-IN", "hinglish" -> "Planned stay: $stayName${if (meta.isNotEmpty()) " ($meta)" else ""}."
+                else -> "Planned stay is $stayName${if (meta.isNotEmpty()) " ($meta)" else ""}."
+            }
+            return ConcernAnalysis(language = language, groundingStatus = "RECORDED", answerSummary = staySummary, modelSource = "deterministic-fallback")
+        }
+    }
+
+    if (Regex("\\b(budget|per-person|per person|costs?|expenses?|quotes?|missing quotes?|over target|kharcha|kharch)\\b|खर्च|बजट|খরচ|বাজেট").containsMatchIn(q)) {
+        val cost = trip.cost
+        val share = cost.shares.firstOrNull()
+        if (share != null || plan.prices.isNotEmpty()) {
+            val shareLabel = share?.let(::money) ?: "unquoted"
+            val missingNote = if (cost.missing.isNotEmpty()) " Pending quotes: ${cost.missing.joinToString(", ")}." else " All listed items have quotes."
+            return ConcernAnalysis(
+                language = language,
+                groundingStatus = if (cost.missing.isEmpty() && share != null) "RECORDED" else "UNCONFIRMED",
+                answerSummary = "Current per-person estimate is $shareLabel.$missingNote",
+                suggestedChecklistTask = if (cost.missing.isNotEmpty()) SuggestedChecklistTask("Confirm pending quotes: ${cost.missing.take(2).joinToString(", ")}", "Budget") else null,
+                modelSource = "deterministic-fallback",
+            )
+        }
+    }
+
+    if (Regex("\\b(who is going|who's going|who’s going|who all|who is traveling|travelers|group members|companions|friends going|kaun kaun)\\b|कौन कौन|कितने लोग|কারা যাচ্ছে").containsMatchIn(q)) {
+        val going = trip.members.filter { it.going }.ifEmpty { trip.members }
+        if (going.isNotEmpty()) {
+            val names = going.joinToString(", ") { it.name }
+            return ConcernAnalysis(
+                language = language,
+                groundingStatus = "RECORDED",
+                answerSummary = "${going.size} ${if (going.size == 1) "traveler is" else "travelers are"} listed on this plan: $names.",
+                modelSource = "deterministic-fallback",
+            )
+        }
+    }
+
+    if (Regex("\\b(backup plan|plan b|backup stay|backup route|if plans? change|if things change|weather changes|schedule changes|road closes?)\\b|प्लान बी|रास्ता बंद|বিকল্প").containsMatchIn(q)) {
+        val parts = listOfNotNull(
+            plan.backup.trim().takeIf { it.isNotEmpty() }?.let { "Indoor/activity backup: $it" },
+            plan.backupStay.trim().takeIf { it.isNotEmpty() }?.let { "Backup stay: $it" },
+            plan.backupRoute.trim().takeIf { it.isNotEmpty() }?.let { "Alternate route: $it" },
+        )
+        if (parts.isNotEmpty()) {
+            return ConcernAnalysis(
+                language = language,
+                groundingStatus = "RECORDED",
+                answerSummary = "Recorded Plan B options: ${parts.joinToString(" · ")}. Please check local advisories before travel.",
+                modelSource = "deterministic-fallback",
+            )
+        }
+    }
+
+    if (Regex("\\b(itinerary|day-by-day|day by day|daily plan|travel dates|which dates|when is the trip)\\b|कब जा रहे|शेड्यूल|কবে যাচ্ছ|সূচি").containsMatchIn(q)) {
+        val stops = plan.itinerary.take(4).joinToString(" · ") { "Day ${it.day}: ${it.title}" }
+        val route = listOf(trip.origin, trip.destination).filter { it.isNotBlank() }.joinToString(" → ")
+        if (route.isNotEmpty() || trip.dates.isNotBlank() || stops.isNotEmpty()) {
+            return ConcernAnalysis(
+                language = language,
+                groundingStatus = "RECORDED",
+                answerSummary = listOfNotNull(
+                    route.ifEmpty { trip.title },
+                    trip.dates.takeIf { it.isNotBlank() }?.let { "($it)" },
+                    stops.takeIf { it.isNotEmpty() }?.let { "— $it" },
+                ).joinToString(" "),
+                modelSource = "deterministic-fallback",
+            )
+        }
+    }
+
     val summary = when (language) {
         "bn-IN" -> "দল এখনো এটি নিশ্চিত করেনি। চেকলিস্টে যোগ করে জিজ্ঞেস করুন।"
         "hi-IN", "hinglish" -> "Group ne abhi yeh confirm nahi kiya hai. Checklist mein add karein?"

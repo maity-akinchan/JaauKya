@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   getRegionByCode,
@@ -18,7 +19,10 @@ import {
 } from "@jaaukya/shared";
 import {
   Calendar,
+  Compass,
+  Copy,
   ExternalLink,
+  Images,
   MapPin,
   MessageSquare,
   Search,
@@ -28,6 +32,9 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
+import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { useToast } from "@/components/ui/ToastProvider";
 import type { AuthSession } from "@/lib/auth";
 import { fetchRegions, fetchUpcomingEvents, searchPlaces } from "@/lib/api";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
@@ -43,6 +50,8 @@ function ExplorePageContent({
   profile: UserProfile;
   signOut: () => void;
 }) {
+  const router = useRouter();
+  const { toast } = useToast();
   const [regions, setRegions] = useState<IndiaRegion[]>(() => [...INDIA_REGIONS]);
 
   // Directory filters
@@ -414,12 +423,57 @@ function ExplorePageContent({
           </div>
         </div>
 
+        <div className="mt-3">
+          <GestureHint
+            storageKey="explore_region_context_hint"
+            text="Right-click or hold any State / UT card to jump to its stories, events, or copy link"
+          />
+        </div>
+
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredRegions.map((region) => (
-            <Link
+            <ContextMenuTrigger
               key={region.code}
+              title={`${region.name} (${region.code})`}
+              items={[
+                {
+                  id: "open",
+                  label: `Open ${region.name} guide`,
+                  icon: <Compass size={14} />,
+                  onSelect: () => router.push(`/regions/${region.slug}`),
+                },
+                {
+                  id: "events",
+                  label: `See events in ${region.name}`,
+                  icon: <Calendar size={14} />,
+                  onSelect: () => {
+                    setEventsRegionCode(region.code);
+                    void handleEventsSearch(undefined, region.code);
+                    document.getElementById("events-region")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  },
+                },
+                {
+                  id: "stories",
+                  label: "Browse Stories & Reels",
+                  icon: <Images size={14} />,
+                  onSelect: () => router.push("/community"),
+                },
+                {
+                  id: "copy",
+                  label: "Copy region link",
+                  icon: <Copy size={14} />,
+                  onSelect: () => {
+                    const url = `${window.location.origin}/regions/${region.slug}`;
+                    void navigator.clipboard?.writeText(url).then(() => {
+                      toast({ message: `${region.name} link copied!`, tone: "success" });
+                    });
+                  },
+                },
+              ]}
+            >
+            <Link
               href={`/regions/${region.slug}`}
-              className="group flex flex-col justify-between rounded-[28px] bg-white p-4 shadow-xs transition hover:-translate-y-0.5 hover:bg-[#FFF4EA]"
+              className="group flex h-full flex-col justify-between rounded-[28px] bg-white p-4 shadow-xs transition hover:-translate-y-0.5 hover:bg-[#FFF4EA]"
             >
               <div>
                 <div className="flex items-center gap-3.5">
@@ -452,6 +506,7 @@ function ExplorePageContent({
                 ))}
               </div>
             </Link>
+            </ContextMenuTrigger>
           ))}
         </div>
       </section>

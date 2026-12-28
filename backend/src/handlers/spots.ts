@@ -160,7 +160,11 @@ export function createSpotsHandler(
         }
 
         const merged = [...byId.values()].filter(
-          (s) => (!category || s.category === category) && (auth.isAdmin || (s.moderationStatus ?? "active") === "active")
+          (s) =>
+            (!category || s.category === category) &&
+            (auth.isAdmin ||
+              (s.moderationStatus ?? "active") === "active" ||
+              (s.moderationStatus === "pending" && s.authorSub === auth.sub))
         );
         const highlightedSet = await repo.listUserHighlightedSpotIds(
           auth.sub,
@@ -208,8 +212,12 @@ export function createSpotsHandler(
           if (decision.status === "PENDING") moderationStatus = "pending";
         } catch (error) {
           if (error instanceof HttpError) throw error;
-          moderationStatus = "pending";
-          logStructured("WARN", "content_saved_pending_moderation", { contentType: "spot" });
+          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
+            moderationStatus = "pending";
+            logStructured("WARN", "content_saved_pending_moderation", { contentType: "spot" });
+          } else {
+            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "spot" });
+          }
         }
 
         const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo, "spot");
@@ -267,7 +275,10 @@ export function createSpotsHandler(
             }
           } catch (error) {
             if (error instanceof HttpError) throw error;
-            throw new HttpError(503, "MODERATION_UNAVAILABLE", "Please retry after moderation is available.");
+            if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
+              throw new HttpError(503, "MODERATION_UNAVAILABLE", "Please retry after moderation is available.");
+            }
+            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "spot_rating_note" });
           }
         }
 

@@ -34,7 +34,9 @@ const PresignInputPrecheckSchema = z.object({
 export type MediaHandlerRepo = MediaRepositoryPort &
   Partial<Pick<CommunityRepositoryPort, "getThread">> &
   Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> &
-  Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant" | "canReadSocialRoom">>;
+  Partial<Pick<TripRepositoryPort, "getMemberGrant" | "getParentGrant" | "listQuickUpdates" | "canReadSocialRoom">> & {
+    isViewOnceConsumed?: (scope: "social" | "trip", targetId: string, mediaId: string, viewerSub: string) => Promise<boolean>;
+  };
 
 export function createMediaHandler(
   repo: MediaHandlerRepo = defaultRepo(),
@@ -134,7 +136,15 @@ export function createMediaHandler(
             const member = repo.getMemberGrant
               ? await repo.getMemberGrant(record.targetId, auth.sub)
               : null;
-            if (!member) {
+            let allowedGuardianUpdate = false;
+            if (!member && repo.getParentGrant && repo.listQuickUpdates) {
+              const parentGrant = await repo.getParentGrant(record.targetId, auth.sub);
+              if (parentGrant && !parentGrant.revoked) {
+                const updates = await repo.listQuickUpdates(record.targetId);
+                allowedGuardianUpdate = updates.some((u) => u.mediaId === record.mediaId);
+              }
+            }
+            if (!member && !allowedGuardianUpdate) {
               throw new HttpError(
                 403,
                 "MEDIA_ACCESS_DENIED",
@@ -144,6 +154,20 @@ export function createMediaHandler(
               );
             }
           }
+        }
+        if (
+          (record.scope === "social" || record.scope === "trip") &&
+          record.ownerSub !== auth.sub &&
+          repo.isViewOnceConsumed &&
+          (await repo.isViewOnceConsumed(record.scope, record.targetId, record.mediaId, auth.sub))
+        ) {
+          throw new HttpError(
+            410,
+            "VIEW_ONCE_EXPIRED",
+            "View-once media already consumed.",
+            undefined,
+            "This view-once photo has already been opened."
+          );
         }
 
         const url = await storage.presignGet({

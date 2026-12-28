@@ -1,10 +1,15 @@
 package com.jaaukya.app
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,7 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -302,9 +310,7 @@ fun GalleryScreen(
                                         ),
                                 ) {
                                     if (isVideo) {
-                                        Box(Modifier.fillMaxSize().background(JaauKyaColors.PastelSky), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.PlayCircleFilled, "Video story", Modifier.size(40.dp), tint = JaauKyaColors.Coral)
-                                        }
+                                        VideoThumbnail(post.photoUrls.first(), Modifier.fillMaxSize())
                                     } else {
                                         GalleryPhoto(post.photoUrls.first(), post.title, Modifier.fillMaxSize(), thumbnail = true)
                                     }
@@ -376,6 +382,7 @@ fun GalleryScreen(
                                 post = post,
                                 region = regionName,
                                 isOwn = isOwn,
+                                isPageActive = pager.settledPage == index,
                                 onProfile = {
                                     region = null
                                     sharedAlbum = null
@@ -406,6 +413,78 @@ fun GalleryScreen(
 }
 
 @Composable
+private fun VideoThumbnail(url: String, modifier: Modifier = Modifier) {
+    var frame by remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        frame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(url, HashMap())
+                    retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }.getOrNull()
+        }
+    }
+    Box(modifier.background(JaauKyaColors.PastelSky), contentAlignment = Alignment.Center) {
+        val bmp = frame
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Video preview",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Surface(color = Color.Black.copy(0.45f), shape = CircleShape) {
+            Icon(Icons.Rounded.PlayArrow, "Video story", Modifier.padding(6.dp).size(24.dp), tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun StoryVideoPlayer(url: String, isActive: Boolean, modifier: Modifier = Modifier) {
+    var viewRef by remember(url) { mutableStateOf<VideoView?>(null) }
+    var prepared by remember(url) { mutableStateOf(false) }
+    var userPaused by remember(url) { mutableStateOf(false) }
+
+    LaunchedEffect(isActive, prepared, userPaused) {
+        val v = viewRef ?: return@LaunchedEffect
+        if (!prepared) return@LaunchedEffect
+        if (isActive && !userPaused) {
+            if (!v.isPlaying) runCatching { v.start() }
+        } else {
+            if (v.isPlaying) runCatching { v.pause() }
+        }
+    }
+    DisposableEffect(url) {
+        onDispose {
+            runCatching { viewRef?.stopPlayback() }
+            viewRef = null
+        }
+    }
+    AndroidView(
+        factory = { ctx ->
+            VideoView(ctx).apply {
+                viewRef = this
+                setVideoURI(Uri.parse(url))
+                setOnPreparedListener { mp ->
+                    mp.isLooping = true
+                    prepared = true
+                    if (isActive && !userPaused) start()
+                }
+                setOnClickListener {
+                    userPaused = !userPaused
+                }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
 private fun Avatar(author: Author) {
     Box(Modifier.size(36.dp).clip(CircleShape).background(JaauKyaColors.CoralSoft),
         contentAlignment = Alignment.Center) {
@@ -423,6 +502,7 @@ private fun GallerySlide(
     post: CommunityThread,
     region: String,
     isOwn: Boolean,
+    isPageActive: Boolean = true,
     onProfile: () -> Unit,
     onLike: () -> Unit,
     onComments: () -> Unit,
@@ -431,9 +511,28 @@ private fun GallerySlide(
     onPlan: () -> Unit,
     onReport: () -> Unit,
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var expanded by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
+    var quickMenuOpen by remember { mutableStateOf(false) }
+    var heartBurst by remember { mutableStateOf(false) }
+    val heartScale by animateFloatAsState(
+        targetValue = if (heartBurst) 1.25f else 0.35f,
+        animationSpec = tween(durationMillis = 260),
+        label = "heartScale",
+    )
+    val heartAlpha by animateFloatAsState(
+        targetValue = if (heartBurst) 1f else 0f,
+        animationSpec = tween(durationMillis = 320),
+        label = "heartAlpha",
+    )
+    LaunchedEffect(heartBurst) {
+        if (heartBurst) {
+            kotlinx.coroutines.delay(560)
+            heartBurst = false
+        }
+    }
     if (reporting) AlertDialog(
         onDismissRequest = { reporting = false }, title = { Text("Report this story?") },
         confirmButton = { TextButton({ reporting = false; onReport() }) { Text("Send for review") } },
@@ -455,13 +554,54 @@ private fun GallerySlide(
             .combinedClickable(
                 onClick = {},
                 onLongClick = {
-                    if (isOwn) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onManage()
-                    }
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    markAndroidHintSeen(context, "reels_double_tap_hint")
+                    quickMenuOpen = true
                 },
             ),
     ) {
+        Box(Modifier.fillMaxSize()) {
+            DropdownMenu(
+                expanded = quickMenuOpen,
+                onDismissRequest = { quickMenuOpen = false },
+            ) {
+                if (post.moderationStatus != "pending") {
+                    DropdownMenuItem(
+                        text = { Text(if (post.liked) "Unlike story" else "Like story", fontWeight = FontWeight.Bold) },
+                        leadingIcon = {
+                            Icon(
+                                if (post.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                null,
+                                tint = if (post.liked) JaauKyaColors.Coral else JaauKyaColors.Charcoal,
+                            )
+                        },
+                        onClick = { quickMenuOpen = false; onLike() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Open comments", fontWeight = FontWeight.Bold) },
+                        leadingIcon = { Icon(Icons.Rounded.ChatBubbleOutline, null) },
+                        onClick = { quickMenuOpen = false; onComments() },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Share story", fontWeight = FontWeight.Bold) },
+                    leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                    onClick = { quickMenuOpen = false; onShare() },
+                )
+                if (isOwn) {
+                    DropdownMenuItem(
+                        text = { Text("Edit caption & privacy", fontWeight = FontWeight.Bold) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        onClick = { quickMenuOpen = false; onManage() },
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = { Text("Report story", fontWeight = FontWeight.Bold, color = Color(0xFFC0392B)) },
+                        leadingIcon = { Icon(Icons.Rounded.Flag, null, tint = Color(0xFFC0392B)) },
+                        onClick = { quickMenuOpen = false; reporting = true },
+                    )
+                }
+            }
         Column(Modifier.fillMaxSize()) {
             // Author + Collaborators Header
             Row(
@@ -495,25 +635,57 @@ private fun GallerySlide(
                     val url = post.photoUrls[idx]
                     val isVideo = post.mediaTypes.getOrNull(idx) == "video"
                     if (isVideo) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    setVideoURI(Uri.parse(url))
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = true
-                                        start()
-                                    }
-                                    setOnClickListener {
-                                        if (isPlaying) pause() else start()
-                                    }
-                                }
-                            },
+                        StoryVideoPlayer(
+                            url = url,
+                            isActive = isPageActive && album.settledPage == idx,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        GalleryPhoto(url, post.title, Modifier.fillMaxSize())
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(post.id, idx, post.liked) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            if (post.moderationStatus != "pending") {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                markAndroidHintSeen(context, "reels_double_tap_hint")
+                                                heartBurst = true
+                                                if (!post.liked) onLike()
+                                            }
+                                        },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            markAndroidHintSeen(context, "reels_double_tap_hint")
+                                            quickMenuOpen = true
+                                        },
+                                    )
+                                },
+                        ) {
+                            GalleryPhoto(url, post.title, Modifier.fillMaxSize())
+                        }
                     }
                 }
+                if (heartAlpha > 0.01f) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        tint = JaauKyaColors.Coral,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(72.dp)
+                            .graphicsLayer {
+                                scaleX = heartScale
+                                scaleY = heartScale
+                                alpha = heartAlpha
+                            },
+                    )
+                }
+                GestureHintPill(
+                    storageKey = "reels_double_tap_hint",
+                    text = "Double-tap photo to ♥ · Hold for menu",
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
+                )
                 if (post.photoUrls.size > 1) {
                     Surface(
                         color = Color.White.copy(0.88f),
@@ -572,6 +744,7 @@ private fun GallerySlide(
                     )
                 }
             }
+        }
         }
     }
 }

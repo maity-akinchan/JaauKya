@@ -672,10 +672,12 @@ fun JaauKya(
                                     0 -> if (isParentOnly) {
                                         ParentInboxScreen(
                                             userName = activeProfile.displayName.ifBlank { activeSession.name },
+                                            avatarUrl = activeProfile.avatarUrl,
                                             proposals = familyProposals,
                                             aws = aws,
                                             onExploreRegions = { homeTab = 1 },
                                             onOpenProfile = { homeTab = profileTabIndex },
+                                            onOpenNotices = { showNotices = true },
                                             onRefresh = { hydrateFromBackend(activeSession) },
                                             onSwitchMode = if (isAdmin) null else ({ switchMode(it) }),
                                         )
@@ -720,6 +722,7 @@ fun JaauKya(
                                         aws = aws,
                                     )
                                     3 -> SocialScreen(
+                                        isTraveler = !isParentOnly,
                                         onOpenCircle = { homeTab = profileTabIndex },
                                         onConversation = { inConversation = it },
                                         aws = aws,
@@ -901,9 +904,11 @@ fun JaauKya(
 private fun ParentInboxScreen(
     aws: AwsGatewayClient,
     userName: String,
+    avatarUrl: String? = null,
     proposals: List<InboxProposal>,
     onExploreRegions: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenNotices: () -> Unit = {},
     onRefresh: () -> Unit,
     onSwitchMode: ((String) -> Unit)? = null,
 ) {
@@ -944,9 +949,24 @@ private fun ParentInboxScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
+                CircleIconButton(Icons.Rounded.Notifications, "Notifications", onClick = onOpenNotices)
+                Spacer(Modifier.width(8.dp))
                 CircleIconButton(Icons.Rounded.Refresh, "Refresh inbox", onClick = onRefresh)
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton(Icons.Rounded.Person, "Profile", onClick = onOpenProfile)
+                Surface(
+                    onClick = onOpenProfile,
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    color = JaauKyaColors.CoralSoft,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (avatarUrl?.startsWith("https://") == true) {
+                            GalleryPhoto(avatarUrl, userName, Modifier.fillMaxSize(), thumbnail = true)
+                        } else {
+                            Text(userName.take(1).uppercase().ifBlank { "J" }, fontWeight = FontWeight.ExtraBold, color = JaauKyaColors.Charcoal)
+                        }
+                    }
+                }
             }
         }
 

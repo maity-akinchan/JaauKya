@@ -1,5 +1,6 @@
 package com.jaaukya.app.ui
 
+import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -13,18 +14,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -351,6 +353,77 @@ fun InlineExpandableCard(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = content,
             )
+        }
+    }
+}
+
+private const val HINT_PREFS = "jaaukya_gesture_hints"
+
+fun markAndroidHintSeen(context: Context, storageKey: String) {
+    runCatching {
+        context.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(storageKey, true)
+            .apply()
+    }
+}
+
+@Composable
+fun GestureHintPill(
+    storageKey: String,
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var visible by remember(storageKey) {
+        val seen = runCatching {
+            context.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(storageKey, false)
+        }.getOrDefault(false)
+        mutableStateOf(!seen)
+    }
+
+    AnimatedVisibility(visible = visible, modifier = modifier) {
+        Surface(
+            shape = CircleShape,
+            color = JaauKyaColors.PastelCream,
+            border = androidx.compose.foundation.BorderStroke(1.dp, JaauKyaColors.CoralSoft),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = JaauKyaColors.Coral,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = text,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = JaauKyaColors.CoralDeep,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                IconButton(
+                    onClick = {
+                        markAndroidHintSeen(context, storageKey)
+                        visible = false
+                    },
+                    modifier = Modifier.size(20.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss tip",
+                        tint = JaauKyaColors.CoralDeep,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
         }
     }
 }

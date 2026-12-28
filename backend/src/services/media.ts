@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   ALLOWED_IMAGE_MIMES,
@@ -35,6 +35,7 @@ export interface MediaStoragePort {
     expiresInSeconds?: number;
   }): Promise<string>;
   presignGet(input: { objectKey: string; expiresInSeconds?: number }): Promise<string>;
+  deleteObject?(objectKey: string): Promise<void>;
 }
 
 export class AwsMediaStorageService implements MediaStoragePort {
@@ -89,6 +90,11 @@ export class AwsMediaStorageService implements MediaStoragePort {
     return this.signFn(this.s3, command, {
       expiresIn: input.expiresInSeconds ?? DEFAULT_MEDIA_URL_TTL_SECONDS,
     });
+  }
+
+  async deleteObject(objectKey: string): Promise<void> {
+    if (!this.isConfigured() || !objectKey) return;
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: objectKey }));
   }
 }
 

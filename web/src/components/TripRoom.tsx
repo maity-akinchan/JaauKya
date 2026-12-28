@@ -12,17 +12,24 @@ import {
 import {
   BarChart3,
   BedDouble,
+  Copy,
   ExternalLink,
   IndianRupee,
   MapPin,
   Mic,
   Paperclip,
   Plus,
+  Quote,
   Route,
   Send,
+  Sparkles,
   Square,
   X,
 } from "lucide-react";
+import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
+import { DropZone } from "@/components/ui/DropZone";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { useToast } from "@/components/ui/ToastProvider";
 import type { AuthSession } from "@/lib/auth";
 import {
   fetchTripPlanForPreview,
@@ -86,6 +93,7 @@ export function TripRoom({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const tip = useRotatingChatTip(`trip_${id}`);
+  const { toast } = useToast();
 
   const existingTags = useMemo(() => {
     const all = new Set<string>();
@@ -196,22 +204,24 @@ export function TripRoom({
     }
   }
 
-  async function handleFileSelected(file: File | undefined) {
+  async function handleFileSelected(file: File | undefined, forceViewOnce?: boolean) {
     if (!file || uploading) return;
     setUploading(true);
     setNotice("");
     setActiveTool("");
     try {
       const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "trip", id);
+      const useViewOnce = forceViewOnce ?? viewOnceNext;
       const sent = await send({
         overrideText: draft.trim(),
         mediaId: uploaded.mediaId,
         mediaType: uploaded.mediaType,
-        viewOnce: viewOnceNext || undefined,
+        viewOnce: useViewOnce || undefined,
       });
       if (sent) {
         setDraft("");
         setViewOnceNext(false);
+        toast({ message: useViewOnce ? "View-once attachment sent!" : "Attachment sent!", tone: "success" });
       }
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Couldn’t upload attachment.");
@@ -362,9 +372,16 @@ export function TripRoom({
   }
 
   return (
+    <DropZone
+      onFiles={(files, { shiftKey }) => void handleFileSelected(files[0], shiftKey || undefined)}
+      title="Drop to attach to Trip Chat"
+      subtitle="Hold Shift while dropping to send as View-Once"
+      disabled={!open || uploading}
+      className="mt-4 rounded-[28px]"
+    >
     <details
       open={open}
-      className="mt-4 rounded-[28px] bg-white p-4 shadow-xs sm:p-5"
+      className="rounded-[28px] bg-white p-4 shadow-xs sm:p-5"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer text-base font-extrabold text-[#141923]">
@@ -455,14 +472,64 @@ export function TripRoom({
       )}
 
       {/* Messages Stream */}
+      {messages.length > 0 && (
+        <div className="mt-2.5 flex justify-center">
+          <GestureHint
+            storageKey="trip_chat_context"
+            text="Right-click or hold any message to react or quote · Drop files to attach"
+          />
+        </div>
+      )}
       <ol className="mt-3 max-h-[48dvh] space-y-2.5 overflow-y-auto pr-1">
         <p className="px-2 text-center text-[11px] text-[#6B7280]">{tip}</p>
         {messages.map((m) => {
           const isAssistant = m.topic === "Assistant";
           const tags = m.tags?.length ? m.tags : extractChatTags(m.text);
+          const reactionsList: Array<{ key: ChatReactionKey; emoji: string; label: string }> = [
+            { key: "up", emoji: "👍", label: "Thumbs up" },
+            { key: "down", emoji: "👎", label: "Thumbs down" },
+            { key: "heart", emoji: "❤️", label: "Heart" },
+            { key: "celebrate", emoji: "🎉", label: "Celebrate" },
+          ];
           return (
-            <li
+            <ContextMenuTrigger
               key={m.id}
+              title={m.author}
+              reactions={reactionsList.map((r) => ({
+                ...r,
+                active: Boolean(m.reactions?.[r.key]?.includes(session.sub)),
+                onSelect: () => void handleReact(m.id, r.key),
+              }))}
+              items={[
+                ...(m.text
+                  ? [
+                      {
+                        id: "copy",
+                        label: "Copy message",
+                        icon: <Copy size={14} />,
+                        onSelect: () => {
+                          void navigator.clipboard?.writeText(m.text).then(() => {
+                            toast({ message: "Message copied!", tone: "success" });
+                          });
+                        },
+                      },
+                      {
+                        id: "quote",
+                        label: "Quote in reply",
+                        icon: <Quote size={14} />,
+                        onSelect: () => setDraft((d) => `> ${m.text.slice(0, 80)}\n${d}`),
+                      },
+                      {
+                        id: "saathi",
+                        label: "Ask @SafarSaathi",
+                        icon: <Sparkles size={14} />,
+                        onSelect: () => setDraft(`@SafarSaathi ${m.text.slice(0, 100)}`),
+                      },
+                    ]
+                  : []),
+              ]}
+            >
+            <li
               className={`rounded-2xl p-3 text-sm ${
                 isAssistant ? "bg-[#FFF4EA] text-[#141923]" : "bg-[#FAF8F5] text-[#141923]"
               }`}
@@ -569,6 +636,7 @@ export function TripRoom({
                 onReact={(reaction) => void handleReact(m.id, reaction)}
               />
             </li>
+            </ContextMenuTrigger>
           );
         })}
       </ol>
@@ -794,5 +862,6 @@ export function TripRoom({
 
       </div>
     </details>
+    </DropZone>
   );
 }

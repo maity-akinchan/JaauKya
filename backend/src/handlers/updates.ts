@@ -77,7 +77,7 @@ class AwsSnsNotifier implements UpdatesNotifierPort {
 }
 
 export function createUpdatesHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile">> = defaultRepo(),
+  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile">> & Partial< { getMediaRecord: (mediaId: string) => Promise<{ scope: string; targetId: string; ownerSub: string; contentType: string } | null> } > = defaultRepo(),
   scheduler: SchedulerPort = new AwsSchedulerPort(),
   notifier: UpdatesNotifierPort = new AwsSnsNotifier()
 ) {
@@ -110,6 +110,19 @@ export function createUpdatesHandler(
         const nowIso = new Date().toISOString();
         if (body.nextUpdateAtIso && Date.parse(body.nextUpdateAtIso) <= Date.parse(nowIso))
           throw new HttpError(400, "INVALID_REMINDER", "Choose a future check-in time.");
+        if (body.mediaId && repo.getMediaRecord) {
+          const rec = await repo.getMediaRecord(body.mediaId);
+          const expectedPrefix = `${body.mediaType ?? "image"}/`;
+          if (
+            !rec ||
+            rec.scope !== "trip" ||
+            rec.targetId !== tripId ||
+            rec.ownerSub !== auth.sub ||
+            !rec.contentType.startsWith(expectedPrefix)
+          ) {
+            throw new HttpError(403, "MEDIA_ACCESS_DENIED", "Attachment isn't available for this trip.");
+          }
+        }
         const update = {
           id: `upd-${crypto.randomUUID()}`,
           tripId,

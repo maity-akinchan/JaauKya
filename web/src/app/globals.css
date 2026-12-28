@@ -88,3 +88,52 @@ dialog::backdrop {
 [data-travel-theme] .bg-\[\#FCE0CE\] { background-color: var(--coral-soft); }
 [data-travel-theme] .text-\[\#EE7A44\] { color: var(--coral); }
 [data-travel-theme] .border-\[\#EE7A44\] { border-color: var(--coral); }
+
+/* Tactile micro-interactions & gesture animations */
+@keyframes jk-heart-pop {
+  0% { transform: translate(-50%, -50%) scale(0.35) rotate(-10deg); opacity: 0; }
+  25% { transform: translate(-50%, -55%) scale(1.25) rotate(6deg); opacity: 1; }
+  55% { transform: translate(-50%, -65%) scale(1) rotate(-3deg); opacity: 1; }
+  100% { transform: translate(-50%, -115%) scale(1.35) rotate(4deg); opacity: 0; }
+}
+
+@keyframes jk-menu-pop {
+  0% { transform: scale(0.94) translateY(4px); opacity: 0; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+@keyframes jk-swipe-peek {
+  0%, 100% { transform: translateX(0); }
+  35% { transform: translateX(-28px); }
+  65% { transform: translateX(12px); }
+}
+
+@keyframes jk-toast-in {
+  0% { transform: translateY(16px) scale(0.96); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.animate-heart-pop {
+  animation: jk-heart-pop 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-menu-pop {
+  animation: jk-menu-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-swipe-peek {
+  animation: jk-swipe-peek 950ms cubic-bezier(0.34, 1.56, 0.64, 1) 450ms 1;
+}
+
+.animate-toast-in {
+  animation: jk-toast-in 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-heart-pop,
+  .animate-menu-pop,
+  .animate-swipe-peek,
+  .animate-toast-in {
+    animation: none !important;
+  }
+}

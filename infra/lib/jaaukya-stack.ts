@@ -293,7 +293,9 @@ export class JaauKyaStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(25),
       environment: {
         TABLE_NAME: table.tableName,
+        MEDIA_BUCKET: mediaBucket.bucketName,
         TRIP_DELETION_QUEUE_URL: tripDeletionQueue.queueUrl,
+        MODERATION_FALLBACK_MODE: process.env.MODERATION_FALLBACK_MODE ?? "allow_deterministic",
         ...quotaEnvironment,
         ...aiSharedEnv,
       },
@@ -305,6 +307,7 @@ export class JaauKyaStack extends cdk.Stack {
       actions: ["comprehend:DetectPiiEntities"], resources: ["*"],
     }));
     table.grantReadWriteData(tripsFn);
+    mediaBucket.grantRead(tripsFn);
     tripDeletionQueue.grantSendMessages(tripsFn);
 
     const tripDeletionFn = new nodejs.NodejsFunction(this, "TripDeletionFn", {
@@ -488,6 +491,7 @@ export class JaauKyaStack extends cdk.Stack {
     });
     table.grantReadWriteData(communityFn);
     mediaBucket.grantRead(communityFn);
+    mediaBucket.grantDelete(communityFn);
     communityFn.addToRolePolicy(
       new iam.PolicyStatement({
         sid: "BedrockCommunityModeration",

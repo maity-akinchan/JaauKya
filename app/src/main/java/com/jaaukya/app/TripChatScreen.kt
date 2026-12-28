@@ -1,6 +1,9 @@
 package com.jaaukya.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
@@ -9,8 +12,10 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -29,7 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -344,6 +352,12 @@ internal fun TripChatScreen(
             color = JaauKyaColors.Muted,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
+        if (!current?.messages.isNullOrEmpty()) {
+            GestureHintPill(
+                storageKey = "trip_chat_hold_hint",
+                text = "Hold any message to react, copy, or quote",
+            )
+        }
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -382,6 +396,13 @@ internal fun TripChatScreen(
                                 .onFailure { notice = it.message ?: "Couldn’t update reaction." }
                         }
                     },
+                    onQuote = { snippet ->
+                        draft = "> ${snippet.take(80)}\n$draft"
+                    },
+                    onAskSaathi = { snippet ->
+                        draft = "@SafarSaathi ${snippet.take(100)}"
+                    },
+                    onCopied = { notice = "Message copied to clipboard." },
                     onApplyTool = if (onApplyPlan != null) { payload ->
                         val titleText = payload.displayTitle
                         when (payload.type) {
@@ -411,7 +432,7 @@ internal fun TripChatScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     ToolShortcut(Icons.Rounded.Poll, "Poll") { activeTool = "poll" }
                     ToolShortcut(Icons.Rounded.Hotel, "Stay") { activeTool = "stay" }
-                    ToolShortcut(Icons.Rounded.AltRoute, "Route") { activeTool = "route" }
+                    ToolShortcut(Icons.AutoMirrored.Rounded.AltRoute, "Route") { activeTool = "route" }
                     ToolShortcut(Icons.Rounded.CurrencyRupee, "Expense") { activeTool = "expense" }
                     ToolShortcut(Icons.Rounded.LocationOn, "Map") { activeTool = "map" }
                 }
@@ -618,6 +639,7 @@ private fun ToolShortcut(icon: ImageVector, label: String, onClick: () -> Unit) 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageCard(
     label: String,
@@ -627,16 +649,74 @@ private fun MessageCard(
     aws: AwsGatewayClient,
     onVote: (String) -> Unit,
     onReact: (String) -> Unit,
+    onQuote: ((String) -> Unit)? = null,
+    onAskSaathi: ((String) -> Unit)? = null,
+    onCopied: (() -> Unit)? = null,
     onApplyTool: ((ChatToolPayload) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var menuOpen by remember { mutableStateOf(false) }
     val toolPayload = message.toolPayload
     val tags = remember(message.tags, message.text) {
         message.tags.ifEmpty { extractChatTags(message.text) }
     }
+    Box {
+    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf("up" to "👍", "down" to "👎", "heart" to "❤️", "celebrate" to "🎉").forEach { (key, emoji) ->
+                TextButton(
+                    onClick = { menuOpen = false; onReact(key) },
+                    contentPadding = PaddingValues(4.dp),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Text(emoji, fontSize = 16.sp)
+                }
+            }
+        }
+        if (message.text.isNotBlank()) {
+            DropdownMenuItem(
+                text = { Text("Copy message", fontWeight = FontWeight.Bold) },
+                leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                onClick = {
+                    menuOpen = false
+                    runCatching {
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cb.setPrimaryClip(ClipData.newPlainText("Jaau Kya message", message.text))
+                        onCopied?.invoke()
+                    }
+                },
+            )
+            if (onQuote != null) {
+                DropdownMenuItem(
+                    text = { Text("Quote in reply", fontWeight = FontWeight.Bold) },
+                    leadingIcon = { Icon(Icons.Rounded.FormatQuote, null) },
+                    onClick = { menuOpen = false; onQuote(message.text) },
+                )
+            }
+            if (onAskSaathi != null) {
+                DropdownMenuItem(
+                    text = { Text("Ask @SafarSaathi", fontWeight = FontWeight.Bold) },
+                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = JaauKyaColors.Coral) },
+                    onClick = { menuOpen = false; onAskSaathi(message.text) },
+                )
+            }
+        }
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (assistant) JaauKyaColors.PastelCream else JaauKyaColors.SurfaceWhite,
+        modifier = Modifier.combinedClickable(
+            onClick = {},
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                markAndroidHintSeen(context, "trip_chat_hold_hint")
+                menuOpen = true
+            },
+        ),
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = JaauKyaColors.CoralDeep)
@@ -721,5 +801,6 @@ private fun MessageCard(
                 onReact = onReact,
             )
         }
+    }
     }
 }

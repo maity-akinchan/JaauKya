@@ -1636,4 +1636,132 @@ describe("Travel photo feed", () => {
     expect(next.threads).toHaveLength(1);
     expect(first.threads).not.toContainEqual(next.threads[0]);
   });
+
+  it("supports close-friend visibility edits, collaborator clearing, cascading story deletion, and guardian check-in media", async () => {
+    const { call, repo, post, mediaId } = await setup();
+    const community = createCommunityHandler(
+      repo,
+      { moderateContent: async () => ({ status: "APPROVED", provider: "deterministic-guard" }) },
+      new MockMediaStorage()
+    );
+    const media = createMediaHandler(repo, new MockMediaStorage());
+
+    // Create public story with tagged collaborator
+    const { thread } = await call("author", "/v1/regions/IN-HP/threads", {
+      ...post,
+      visibility: "public",
+      taggedSubs: ["friend"],
+    });
+    expect(thread.taggedNames).toEqual(["Maya"]);
+
+    // Mark friend as closeFriend in Circle, then PATCH visibility to close_friends without passing audienceSubs
+    await repo.updateCircleLabels("author", "link", { relation: "friend", closeFriend: true });
+    const patchRes = (await community(
+      mockEvent({
+        method: "PATCH",
+        path: `/v1/threads/${thread.id}`,
+        pathParameters: { threadId: thread.id },
+        sub: "author",
+        body: { visibility: "close_friends", taggedSubs: [] },
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(patchRes.statusCode).toBe(200);
+    const patched = JSON.parse(patchRes.body!).thread;
+    expect(patched.visibility).toBe("close_friends");
+    expect(patched.taggedNames).toEqual([]);
+    expect((await call("friend", "/v1/feed")).threads.map((t: { id: string }) => t.id)).toContain(thread.id);
+    expect((await call("stranger", "/v1/feed")).threads).toEqual([]);
+
+    // Add comment, then DELETE story and confirm cascading cleanup
+    await call("friend", `/v1/threads/${thread.id}/comments`, { body: "Awesome shot!" });
+    const delRes = (await community(
+      mockEvent({
+        method: "DELETE",
+        path: `/v1/threads/${thread.id}`,
+        pathParameters: { threadId: thread.id },
+        sub: "author",
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(delRes.statusCode).toBe(200);
+    expect(await repo.getThread(thread.id)).toBeNull();
+    expect(await repo.listThreadComments(thread.id)).toEqual([]);
+    expect(await repo.getMediaRecord(mediaId)).toBeNull();
+
+    // Guardian can view check-in QuickUpdate media, but NOT private trip chat media
+    const trip = createSampleManaliTrip();
+    await repo.createTrip(trip, { tripId: trip.id, userSub: "author", role: "OWNER" });
+    await repo.putFamilyVersion(
+      trip.id,
+      {
+        number: 1,
+        recipient: "Mum",
+        recipientSub: "guardian-1",
+        note: "Note",
+        promise: "Check in",
+        date: "Today",
+        trip,
+        feedback: [],
+        revoked: false,
+        costs: true,
+      },
+      {
+        tripId: trip.id,
+        parentSub: "guardian-1",
+        recipientLabel: "Mum",
+        latestVersion: 1,
+        revoked: false,
+        updatedAt: new Date().toISOString(),
+      }
+    );
+    const checkInMedia = await createPresignedUpload({
+      scope: "trip",
+      ownerSub: "author",
+      targetId: trip.id,
+      contentType: "image/jpeg",
+      fileSizeBytes: 50,
+      repo,
+      storage: new MockMediaStorage(),
+    });
+    const privateChatMedia = await createPresignedUpload({
+      scope: "trip",
+      ownerSub: "author",
+      targetId: trip.id,
+      contentType: "image/jpeg",
+      fileSizeBytes: 50,
+      repo,
+      storage: new MockMediaStorage(),
+    });
+    await repo.putQuickUpdate({
+      id: "upd-1",
+      tripId: trip.id,
+      authorSub: "author",
+      authorName: "Author",
+      kind: "arrived",
+      message: "Reached hotel",
+      createdAt: new Date().toISOString(),
+      mediaId: checkInMedia.mediaId,
+      mediaType: "image",
+    });
+    const guardianCheckIn = (await media(
+      mockEvent({
+        method: "GET",
+        path: `/v1/media/${checkInMedia.mediaId}`,
+        pathParameters: { mediaId: checkInMedia.mediaId },
+        sub: "guardian-1",
+        groups: ["parent"],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(guardianCheckIn.statusCode).toBe(200);
+
+    const guardianPrivateChat = (await media(
+      mockEvent({
+        method: "GET",
+        path: `/v1/media/${privateChatMedia.mediaId}`,
+        pathParameters: { mediaId: privateChatMedia.mediaId },
+        sub: "guardian-1",
+        groups: ["parent"],
+      })
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(guardianPrivateChat.statusCode).toBe(403);
+  });
 });

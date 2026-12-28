@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Compass,
+  Copy,
   Hash,
   Inbox as InboxIcon,
   MessageCircle,
@@ -14,6 +15,7 @@ import {
   PhoneOff,
   Pin,
   Plus,
+  Quote,
   RefreshCw,
   Search,
   Send,
@@ -25,6 +27,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
+import { DropZone } from "@/components/ui/DropZone";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { SwipeActionRow } from "@/components/ui/SwipeActionRow";
+import { useToast } from "@/components/ui/ToastProvider";
+import { Tooltip } from "@/components/ui/Tooltip";
 import {
   extractChatTags,
   matchTripsFromUtterance,
@@ -65,6 +73,7 @@ type Kind = "direct" | "group" | "invite";
 type FilterTab = "all" | "direct" | "group" | "trips";
 type Room = {
   peer?: string;
+  avatarUrl?: string;
   unread?: boolean;
   id: string;
   title: string;
@@ -136,11 +145,13 @@ function ChatAvatar({
   label,
   seed,
   kind,
+  avatarUrl,
   size = "md",
 }: {
   label: string;
   seed: string;
   kind: "guide" | "direct" | "group" | "trip" | "invite";
+  avatarUrl?: string;
   size?: "sm" | "md";
 }) {
   const dims = size === "sm" ? "h-10 w-10 text-xs" : "h-12 w-12 text-sm";
@@ -151,6 +162,15 @@ function ChatAvatar({
       >
         <Sparkles className={size === "sm" ? "h-4 w-4" : "h-5 w-5"} />
       </span>
+    );
+  }
+  if (kind === "direct" && avatarUrl?.startsWith("https://")) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={label}
+        className={`shrink-0 rounded-full object-cover shadow-xs ${dims}`}
+      />
     );
   }
   const palette = avatarClassFor(seed);
@@ -195,7 +215,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
   const [proposals, setProposals] = useState<InboxProposal[]>([]);
   const [selected, select] = useState("");
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
-  const [connectSection, setConnectSection] = useState<"chats" | "people">("chats");
+  const [connectSection, setConnectSection] = useState<"chats" | "people">(isTraveler ? "chats" : "people");
   const [peopleGroup, setPeopleGroup] = useState<"All" | "Friends" | "Close friends" | "Family">("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [kind, setKind] = useState<Kind>("direct");
@@ -216,6 +236,15 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
   const dmRecorderRef = useRef<MediaRecorder | null>(null);
   const dmChunksRef = useRef<Blob[]>([]);
   const chatTip = useRotatingChatTip(selected || "inbox");
+  const { toast } = useToast();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("saathi") === "1") {
+      setConnectSection("chats");
+      select(SAFAR_SAATHI_ID);
+    }
+  }, []);
   const dmExistingTags = useMemo(() => {
     const all = new Set<string>();
     for (const m of messages) {
@@ -617,6 +646,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
       pinned?: boolean;
       rightLabel?: string;
       avatarSeed: string;
+      avatarUrl?: string;
     }> = [];
 
     if (filterTab === "all" && (!q || "safarsaathi".includes(q) || "trip".includes(q) || "guide".includes(q))) {
@@ -663,6 +693,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
           badge: r.requests.length ? String(r.requests.length) : r.unread ? "New" : undefined,
           rightLabel: r.kind === "group" ? "Group" : "DM",
           avatarSeed: r.id,
+          avatarUrl: r.avatarUrl,
         });
       });
     }
@@ -832,7 +863,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                     return (
                       <p className="rounded-2xl bg-[#FAF8F5] px-4 py-5 text-center text-xs text-[#6B7280]">
                         {peopleGroup === "Family"
-                          ? "No family reviewers connected yet. Find them by username or mobile number above."
+                          ? "No family reviewers connected yet. Find them by @username above or share an invitation link."
                           : "No connections in this group yet."}
                       </p>
                     );
@@ -845,7 +876,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                         return (
                           <div key={c.connectionId} className="flex items-center justify-between gap-3 py-3">
                             <div className="flex min-w-0 items-center gap-3">
-                              <ChatAvatar label={c.displayName} seed={c.contactSub || c.connectionId} kind="direct" size="sm" />
+                              <ChatAvatar label={c.displayName} seed={c.contactSub || c.connectionId} kind="direct" avatarUrl={c.avatarUrl} size="sm" />
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-bold text-[#141923]">{c.displayName}</p>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -943,15 +974,46 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
           )}
 
           {/* Unified Horizontal Chat Banners */}
+          {unifiedRows.length > 0 && (
+            <GestureHint
+              storageKey="connect_chat_hint"
+              text="Swipe right on any chat to open · Right-click or hold for quick options"
+            />
+          )}
           <div className="overflow-hidden rounded-[28px] bg-white shadow-xs divide-y divide-[#F2EFEA]">
-            {unifiedRows.map((row) => (
-              <button
+            {unifiedRows.map((row, idx) => (
+              <SwipeActionRow
                 key={row.id}
+                peekHintKey={idx === 1 ? "connect_chat_peek" : undefined}
+                leftAction={{
+                  label: "Open",
+                  icon: <MessageCircle size={14} />,
+                  tone: "coral",
+                  onTrigger: () => open(row.id),
+                }}
+              >
+              <ContextMenuTrigger
+                title={row.title}
+                items={[
+                  { id: "open", label: "Open conversation", icon: <MessageCircle size={14} />, onSelect: () => open(row.id) },
+                  {
+                    id: "copy",
+                    label: "Copy chat name",
+                    icon: <Copy size={14} />,
+                    onSelect: () => {
+                      void navigator.clipboard?.writeText(row.title).then(() => {
+                        toast({ message: `Copied "${row.title}"`, tone: "success" });
+                      });
+                    },
+                  },
+                ]}
+              >
+              <button
                 type="button"
                 onClick={() => open(row.id)}
-                className="flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition hover:bg-[#FAF8F5] active:bg-[#F3EFE9]"
+                className="flex w-full items-center gap-3.5 bg-white px-4 py-3.5 text-left transition hover:bg-[#FAF8F5] active:bg-[#F3EFE9]"
               >
-                <ChatAvatar label={row.title} seed={row.avatarSeed} kind={row.kind} />
+                <ChatAvatar label={row.title} seed={row.avatarSeed} kind={row.kind} avatarUrl={row.avatarUrl} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[15px] font-bold text-[#141923]">{row.title}</span>
@@ -970,6 +1032,8 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                   </div>
                 </div>
               </button>
+              </ContextMenuTrigger>
+              </SwipeActionRow>
             ))}
 
             {!loaded && isTraveler && (
@@ -1381,6 +1445,39 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
 
       {/* Active DM / Group / Invite Conversation */}
       {room && (
+        <DropZone
+          disabled={!joined || dmUploading || busy}
+          title="Drop to send in this chat"
+          subtitle="Hold Shift while dropping to send as View-Once"
+          className="rounded-[28px]"
+          onFiles={async (files, { shiftKey }) => {
+            const file = files[0];
+            if (!file || dmUploading) return;
+            setDmUploading(true);
+            setError("");
+            try {
+              const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "social", room.id);
+              const tags = extractChatTags(dmDraft);
+              const useViewOnce = shiftKey || dmViewOnce;
+              const sent = await post({
+                action: "message",
+                text: dmDraft.trim(),
+                tags: tags.length ? tags : undefined,
+                mediaId: uploaded.mediaId,
+                mediaType: uploaded.mediaType,
+                viewOnce: useViewOnce || undefined,
+              });
+              if (sent) {
+                setDmViewOnce(false);
+                toast({ message: useViewOnce ? "View-once file sent!" : "Attachment sent!", tone: "success" });
+              }
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Couldn’t upload attachment.");
+            } finally {
+              setDmUploading(false);
+            }
+          }}
+        >
         <section className={panel + " space-y-4"}>
           {room.kind === "invite" && (
             <div className="space-y-3 rounded-2xl bg-[#FFF4E6] p-4 text-sm">
@@ -1435,19 +1532,79 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                 {room?.peer && <button className="block py-2 font-bold text-red-700" onClick={()=>void blockPerson(room.peer!)}>Block person</button>}
               </details>
               <p className="px-2 text-center text-[11px] text-[#6B7280]">{chatTip}</p>
+              {messages.length > 0 && (
+                <div className="flex justify-center">
+                  <GestureHint
+                    storageKey="dm_message_context"
+                    text="Right-click or hold any message to react or quote · Drop files to attach"
+                  />
+                </div>
+              )}
               <div className="max-h-[50dvh] space-y-2.5 overflow-y-auto" aria-live="polite">
                 {messages.map((m) => {
                   const mine = m.authorSub === session.sub;
                   const tags = m.tags?.length ? m.tags : extractChatTags(m.text);
+                  const reactToDm = async (reaction: ChatReactionKey) => {
+                    try {
+                      const res = await apiFetch(session, "/v1/social/" + room.id, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "react", messageId: m.id, reaction }),
+                      });
+                      const data = await res.json();
+                      if (data.message) {
+                        setMessages((prev) => prev.map((x) => (x.id === data.message.id ? data.message : x)));
+                      }
+                    } catch {
+                      setError("Couldn’t update reaction right now.");
+                    }
+                  };
+                  const dmReactions: Array<{ key: ChatReactionKey; emoji: string; label: string }> = [
+                    { key: "up", emoji: "👍", label: "Thumbs up" },
+                    { key: "down", emoji: "👎", label: "Thumbs down" },
+                    { key: "heart", emoji: "❤️", label: "Heart" },
+                    { key: "celebrate", emoji: "🎉", label: "Celebrate" },
+                  ];
                   return (
                     <div key={m.id} className={`flex items-end gap-2 ${mine ? "justify-end" : "justify-start"}`}>
                       {!mine && (
                         <ChatAvatar label={m.authorName} seed={m.authorSub} kind="direct" size="sm" />
                       )}
+                      <ContextMenuTrigger
+                        title={m.authorName}
+                        reactions={dmReactions.map((r) => ({
+                          ...r,
+                          active: Boolean(m.reactions?.[r.key]?.includes(session.sub)),
+                          onSelect: () => void reactToDm(r.key),
+                        }))}
+                        items={[
+                          ...(m.text
+                            ? [
+                                {
+                                  id: "copy",
+                                  label: "Copy message",
+                                  icon: <Copy size={14} />,
+                                  onSelect: () => {
+                                    void navigator.clipboard?.writeText(m.text).then(() => {
+                                      toast({ message: "Message copied!", tone: "success" });
+                                    });
+                                  },
+                                },
+                                {
+                                  id: "quote",
+                                  label: "Quote in reply",
+                                  icon: <Quote size={14} />,
+                                  onSelect: () => setDmDraft((d) => `> ${m.text.slice(0, 80)}\n${d}`),
+                                },
+                              ]
+                            : []),
+                        ]}
+                        className="w-fit max-w-[82%]"
+                      >
                       <div
                         style={mine?{backgroundColor:colors[tone]}:undefined}
                         className={
-                          "w-fit max-w-[82%] rounded-2xl px-4 py-2.5 text-sm " +
+                          "w-full rounded-2xl px-4 py-2.5 text-sm " +
                           (mine
                             ? "rounded-br-sm bg-[#123f42] text-white"
                             : "rounded-bl-sm bg-[#EAF4F4] text-[#141923]")
@@ -1504,6 +1661,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                           {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                         </small>
                       </div>
+                      </ContextMenuTrigger>
                     </div>
                   );
                 })}
@@ -1558,26 +1716,30 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
                     void post({ action: "message", text, tags: tags.length ? tags : undefined });
                   }}
                 >
-                  <button
-                    type="button"
-                    aria-label={dmViewOnce ? "Disable view once" : "Send next attachment view once"}
-                    aria-pressed={dmViewOnce}
-                    onClick={() => setDmViewOnce((v) => !v)}
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold transition ${
-                      dmViewOnce ? "bg-[#EE7A44] text-white" : "bg-[#FAF8F5] text-[#6B7280]"
-                    }`}
-                  >
-                    1
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Attach photo, video, or audio"
-                    disabled={dmUploading || busy}
-                    onClick={() => dmFileInputRef.current?.click()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-[#141923] hover:bg-[#EAF4F4] disabled:opacity-40"
-                  >
-                    <Paperclip size={17} />
-                  </button>
+                  <Tooltip label={dmViewOnce ? "View-once enabled" : "Send next file as View-Once"} side="top">
+                    <button
+                      type="button"
+                      aria-label={dmViewOnce ? "Disable view once" : "Send next attachment view once"}
+                      aria-pressed={dmViewOnce}
+                      onClick={() => setDmViewOnce((v) => !v)}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold transition ${
+                        dmViewOnce ? "bg-[#EE7A44] text-white" : "bg-[#FAF8F5] text-[#6B7280]"
+                      }`}
+                    >
+                      1
+                    </button>
+                  </Tooltip>
+                  <Tooltip label="Attach photo, video, or audio (or drag & drop)" side="top">
+                    <button
+                      type="button"
+                      aria-label="Attach photo, video, or audio"
+                      disabled={dmUploading || busy}
+                      onClick={() => dmFileInputRef.current?.click()}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-[#141923] hover:bg-[#EAF4F4] disabled:opacity-40"
+                    >
+                      <Paperclip size={17} />
+                    </button>
+                  </Tooltip>
                   <button
                     type="button"
                     aria-label={dmRecording ? "Stop and send voice note" : "Record voice note"}
@@ -1666,6 +1828,7 @@ function Inbox({ session, isTraveler, language }: { session: AuthSession; isTrav
             </>
           )}
         </section>
+        </DropZone>
       )}
     </div>
   );

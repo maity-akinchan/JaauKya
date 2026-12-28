@@ -331,7 +331,8 @@ export function createProfileHandler(
           if (!contact.contactSub) return contact;
           const current = await repo.getProfile(contact.contactSub);
           if (isVerifiedContact(current, contact.email) && current.userSub === contact.contactSub) {
-            return contact;
+            const avatarUrl = await hydrateAvatarUrl(current, repo, mediaStorage);
+            return avatarUrl ? { ...contact, avatarUrl } : contact;
           }
           return { ...contact, contactSub: undefined, status: "invited" };
         }));

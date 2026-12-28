@@ -17,9 +17,12 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
+  Compass,
+  Copy,
   MapPin,
   MessageSquare,
   Plus,
+  Share2,
   Sparkles,
   Users,
 } from "lucide-react";
@@ -28,6 +31,9 @@ import { AuthGate } from "@/components/AuthGate";
 import { ModeSwitchOverlay, ModeToggleSwitch } from "@/components/ModeSwitchOverlay";
 import { NewTripWizard } from "@/components/NewTripWizard";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
+import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { useToast } from "@/components/ui/ToastProvider";
 import { isAdminSession, type AuthSession } from "@/lib/auth";
 import {
   createCustomTrip,
@@ -53,6 +59,7 @@ function HomePageContent({
   signOut: () => void;
 }) {
   const router = useRouter();
+  const { toast } = useToast();
   const [profile, setProfile] = useState<UserProfile>(initialProfile);
   const [switchingMode, setSwitchingMode] = useState<"parent" | "traveler" | null>(null);
 
@@ -74,6 +81,14 @@ function HomePageContent({
   useEffect(() => {
     setProfile(initialProfile);
   }, [initialProfile]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("newTrip") === "1") {
+      setShowNewTrip(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -392,11 +407,47 @@ function HomePageContent({
               </p>
             </div>
           ) : (
+            <>
+            <GestureHint
+              storageKey="home_trip_context_hint"
+              text="Right-click or hold any trip card for quick links"
+              className="mb-3"
+            />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {trips.map((t) => {
                 const region = t.regionCode ? getRegionByCode(t.regionCode) : undefined;
+                const tripUrl = `/trips/${encodeURIComponent(t.id)}?mode=preview`;
                 return (
-                  <article key={t.id} className="rounded-[28px] bg-[#E6F3F6] p-4 shadow-xs">
+                  <ContextMenuTrigger
+                    key={t.id}
+                    title={t.title}
+                    items={[
+                      {
+                        id: "open",
+                        label: "Open trip planner",
+                        icon: <Compass size={14} />,
+                        onSelect: () => router.push(tripUrl),
+                      },
+                      {
+                        id: "family",
+                        label: "Family Review proposals",
+                        icon: <Share2 size={14} />,
+                        onSelect: () => router.push(`${tripUrl}#family-proposals-title`),
+                      },
+                      {
+                        id: "copy",
+                        label: "Copy trip summary",
+                        icon: <Copy size={14} />,
+                        onSelect: () => {
+                          const summary = `${t.title} (${t.origin} → ${t.destination}, ${t.dates})`;
+                          void navigator.clipboard?.writeText(summary).then(() => {
+                            toast({ message: "Trip summary copied!", tone: "success" });
+                          });
+                        },
+                      },
+                    ]}
+                  >
+                  <article className="h-full rounded-[28px] bg-[#E6F3F6] p-4 shadow-xs transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-sm">
                     <div className="mx-auto mb-3 w-32">
                       {region ? (
                         <RegionVectorArt region={region} variant="circle" />
@@ -415,16 +466,18 @@ function HomePageContent({
                       </p>
                       <p className="mt-1 text-xs font-semibold text-[#141923]">{t.dates}</p>
                       <Link
-                        href={`/trips/${encodeURIComponent(t.id)}?mode=preview`}
-                        className="mt-3 inline-block rounded-full bg-[#EE7A44] px-5 py-2 text-xs font-bold text-white"
+                        href={tripUrl}
+                        className="mt-3 inline-block rounded-full bg-[#EE7A44] px-5 py-2 text-xs font-bold text-white transition hover:brightness-105"
                       >
                         Show details
                       </Link>
                     </div>
                   </article>
+                  </ContextMenuTrigger>
                 );
               })}
             </div>
+            </>
           )}
         </section>
       )}

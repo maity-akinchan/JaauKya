@@ -1,4 +1,5 @@
 import { alertItem, noBlockChecks } from "../services/circle.js";
+import { AwsMediaStorageService, hydrateAvatarUrl, type MediaStoragePort } from "../services/media.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -61,7 +62,8 @@ const conflict = () => new HttpError(409, "ROOM_CHANGED", "Refresh the conversat
 
 export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, repo: Repo,
   db = client, TableName = process.env.TABLE_NAME ?? "JaauKyaTable",
-  answerMention?: (question: string) => Promise<string>) {
+  answerMention?: (question: string) => Promise<string>,
+  mediaStorage: MediaStoragePort = new AwsMediaStorageService()) {
   if (!auth.isTraveler) throw denied();
   const sub = auth.sub;
   const id = event.pathParameters?.roomId;
@@ -96,7 +98,16 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
         ExpressionAttributeValues: { ":pk": "USER#" + sub, ":prefix": "INBOX#" },
         ScanIndexForward: false, Limit: 25, ExclusiveStartKey: cursor }));
       const entries = await Promise.all((page.Items ?? []).map(i => load(i.roomId)));
-      for (const entry of entries) if (entry) rooms.push({ ...view(entry.room, entry.me), unread: !!entry.unreadId });
+      for (const entry of entries) {
+        if (!entry) continue;
+        const base = view(entry.room, entry.me);
+        let avatarUrl: string | undefined;
+        if (base.peer && repo.getProfile) {
+          const peerProfile = await repo.getProfile(base.peer).catch(() => null);
+          avatarUrl = await hydrateAvatarUrl(peerProfile, repo, mediaStorage);
+        }
+        rooms.push({ ...base, ...(avatarUrl ? { avatarUrl } : {}), unread: !!entry.unreadId });
+      }
       cursor = page.LastEvaluatedKey;
     } while (cursor);
     return jsonResponse(200, { rooms });

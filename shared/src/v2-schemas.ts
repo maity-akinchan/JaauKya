@@ -72,6 +72,7 @@ export const CircleConnectionSchema = z.object({
   email: z.string().email().optional(),
   phone: z.string().trim().max(32).optional(),
   contactSub: z.string().optional(),
+  avatarUrl: z.string().optional(),
   closeFriend: z.boolean().optional(),
   relation: CircleRelationSchema.default("friend"),
   role: SelfAssignableRoleSchema.default("traveler"),

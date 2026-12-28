@@ -9,6 +9,8 @@ import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { PhotoComposer } from "@/components/gallery/PhotoComposer";
 import { PhotoGridCard, PhotoPost, PhotoComments, type GalleryAuthor } from "@/components/gallery/PhotoPost";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { fetchPhotoFeed, fetchRegions, toggleThreadHelpful } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
@@ -206,10 +208,21 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
         </button>}
       </div>
       <div aria-label="Story view" role="group" className="flex gap-0.5 rounded-full border border-[#EAE4DA] bg-white p-1">
-        <button type="button" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={viewStyle(view === "grid")}><Grid2X2 size={16} /> Grid</button>
-        <button type="button" aria-pressed={view === "feed"} onClick={() => setView("feed")} className={viewStyle(view === "feed")}><Clapperboard size={16} /> Feed</button>
+        <Tooltip label="Browse stories in a grid">
+          <button type="button" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={viewStyle(view === "grid")}><Grid2X2 size={16} /> Grid</button>
+        </Tooltip>
+        <Tooltip label="Full-screen Reels view · Double-tap ♥">
+          <button type="button" aria-pressed={view === "feed"} onClick={() => setView("feed")} className={viewStyle(view === "feed")}><Clapperboard size={16} /> Feed</button>
+        </Tooltip>
       </div>
     </div>
+
+    {posts.length > 0 && view === "grid" && (
+      <GestureHint
+        storageKey="stories_grid_context_hint"
+        text="Tip: Right-click or hold any story card for quick like & share"
+      />
+    )}
 
     {album && <section aria-label="Shared trip album" className="flex items-center justify-between gap-3 rounded-[24px] border border-[#EAE4DA] bg-white p-4">
       <div>
@@ -227,7 +240,7 @@ function TravelGallery({ session, profile, ownPhotos }: { session: AuthSession; 
     <section aria-label={`Photos in ${regionLabel}`} aria-busy={loading}>
       {loading ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" role="status"><span className="sr-only">Loading photos</span>{[0, 1, 2].map((item) => <div key={item} className="aspect-[4/5] animate-pulse rounded-[22px] bg-[#EAE4DA] motion-reduce:animate-none" />)}</div>
       : posts.length ? view === "grid" ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
-        {posts.map((post) => <PhotoGridCard key={post.id} post={post} regionName={regions.find((item) => item.code === post.regionCode)?.name ?? post.regionCode} onOpen={() => { setJumpTo(post.id); setView("feed"); }} />)}
+        {posts.map((post) => <PhotoGridCard key={post.id} post={post} regionName={regions.find((item) => item.code === post.regionCode)?.name ?? post.regionCode} onOpen={() => { setJumpTo(post.id); setView("feed"); }} onLike={() => void like(post)} />)}
       </div> : <div ref={feed} tabIndex={0} aria-label="Vertical story feed" className="relative mx-auto h-[min(710px,74dvh)] min-h-[380px] max-w-xl snap-y snap-mandatory space-y-4 overflow-y-auto overscroll-contain rounded-[28px] bg-[#FAF8F5] p-1">
         {posts.map((post) => (
           <PhotoPost

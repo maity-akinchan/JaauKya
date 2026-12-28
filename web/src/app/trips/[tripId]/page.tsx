@@ -22,14 +22,19 @@ import {
   Bus,
   CheckCircle2,
   Clock,
+  Copy,
   Hotel,
   MessageCircle,
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
+import { ChatMediaPreview } from "@/components/ChatRichParts";
 import { FamilyProposals } from "@/components/FamilyProposals";
 import { ParentCompanionChat } from "@/components/ParentCompanionChat";
 import { ParentReviewCards } from "@/components/ParentReviewCards";
 import { RegionVectorArt } from "@/components/RegionVectorArt";
+import { GestureHint } from "@/components/ui/GestureHint";
+import { SwipeActionRow } from "@/components/ui/SwipeActionRow";
+import { useToast } from "@/components/ui/ToastProvider";
 import type { AuthSession } from "@/lib/auth";
 import {
   apiFetch,
@@ -108,6 +113,7 @@ function TripDetailContent({
   const [savingCheck, setSavingCheck] = useState(false);
   const [checkNotice, setCheckNotice] = useState("");
   const [section, setSection] = useState<ReviewSection>("overview");
+  const { toast } = useToast();
   const [saathiPrompt, setSaathiPrompt] = useState<string | null>(null);
   const saathiRef = useRef<HTMLElement | null>(null);
   const [records, setRecords] = useState<TripQuickUpdate[] | null>(null);
@@ -524,11 +530,35 @@ function TripDetailContent({
                 {!trip.tasks.length && !isPreviewMode && (
                   <p className="text-sm text-[#6B7280]">No checks shared in this version.</p>
                 )}
-                {trip.tasks.map((task) => {
+                {trip.tasks.length > 0 && (
+                  <GestureHint
+                    storageKey="trip_checklist_swipe_hint"
+                    text="Swipe right on any question to copy it for WhatsApp or a hotel call"
+                  />
+                )}
+                {trip.tasks.map((task, idx) => {
                   const st = evaluateTaskStatus(trip, task);
                   const ans = task.answers[task.answers.length - 1];
                   return (
-                    <div key={task.id} className="rounded-2xl bg-[#FAF8F5] p-3.5">
+                    <SwipeActionRow
+                      key={task.id}
+                      peekHintKey={idx === 0 ? "trip_checklist_swipe_peek" : undefined}
+                      className="rounded-2xl"
+                      leftAction={{
+                        label: "Copy",
+                        icon: <Copy size={14} />,
+                        tone: "coral",
+                        onTrigger: () => {
+                          const text = ans && st !== "Check again"
+                            ? `${task.question} — ${ans.text}`
+                            : task.question;
+                          void navigator.clipboard?.writeText(text).then(() => {
+                            toast({ message: "Checklist item copied!", tone: "success" });
+                          });
+                        },
+                      }}
+                    >
+                    <div className="rounded-2xl bg-[#FAF8F5] p-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <p className="text-sm font-bold text-[#141923]">{task.question}</p>
                         <span
@@ -548,6 +578,7 @@ function TripDetailContent({
                         </p>
                       )}
                     </div>
+                    </SwipeActionRow>
                   );
                 })}
               </div>
@@ -583,6 +614,16 @@ function TripDetailContent({
                   <div key={u.id} className="rounded-2xl bg-[#EAF4F4] p-3.5 text-sm">
                     {isPreviewMode && <p className="font-bold text-[#141923]">{u.authorName}</p>}
                     <p className="mt-0.5 text-[#141923]">{u.message}</p>
+                    {u.mediaId && (
+                      <ChatMediaPreview
+                        session={session}
+                        mediaId={u.mediaId}
+                        mediaType={u.mediaType ?? "image"}
+                        viewOnce={u.viewOnce}
+                        alreadyViewed={u.viewedBy?.includes(session.sub)}
+                        isMine={u.authorSub === session.sub}
+                      />
+                    )}
                     <p className="mt-1 inline-flex items-center gap-1 text-xs text-[#6B7280]">
                       <Clock className="h-3 w-3" aria-hidden="true" /> {new Date(u.createdAt).toLocaleString()}
                     </p>

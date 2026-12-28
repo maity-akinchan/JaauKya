@@ -24,8 +24,11 @@ import {
   searchLocationPlaces,
   type LocationSearchResult,
 } from "@/lib/api";
+import { useToast } from "@/components/ui/ToastProvider";
+import { Tooltip } from "@/components/ui/Tooltip";
 
 const CATEGORIES = ["Winter", "Mountains", "Beach", "Heritage", "Weekend", "Road Trip"];
+const STEP_LABELS = ["Destination", "Dates & budget", "Map pin", "Invite friends", "Share with family"];
 
 export function NewTripWizard({
   session,
@@ -58,6 +61,7 @@ export function NewTripWizard({
   const [error, setError] = useState("");
   const [createdTrip, setCreatedTrip] = useState<Trip | null>(null);
   const [copied, setCopied] = useState(false);
+  const { toast } = useToast();
 
   const friends = circle.filter(
     (c) => c.contactSub && c.status === "active" && c.role === "traveler" && c.relation === "friend"
@@ -168,15 +172,25 @@ export function NewTripWizard({
       </div>
 
       {/* Stepper Dots */}
-      <div className="mt-4 flex gap-1.5">
-        {[0, 1, 2, 3, 4].map((idx) => (
-          <div
-            key={idx}
-            className={`h-1.5 flex-1 rounded-full transition ${
-              idx <= step ? "bg-[#EE7A44]" : "bg-[#ECEFF3]"
-            }`}
-          />
-        ))}
+      <div className="mt-4 flex gap-1.5" role="group" aria-label="Trip creation steps">
+        {[0, 1, 2, 3, 4].map((idx) => {
+          const canJump = step < 4 && idx <= step;
+          return (
+            <Tooltip key={idx} label={`${idx + 1}. ${STEP_LABELS[idx]}`} className="flex-1">
+              <button
+                type="button"
+                disabled={!canJump}
+                aria-label={`Step ${idx + 1}: ${STEP_LABELS[idx]}`}
+                onClick={() => {
+                  if (canJump) setStep(idx);
+                }}
+                className={`h-2 w-full rounded-full transition ${
+                  idx <= step ? "bg-[#EE7A44]" : "bg-[#ECEFF3]"
+                } ${canJump ? "cursor-pointer hover:brightness-95" : "cursor-default"}`}
+              />
+            </Tooltip>
+          );
+        })}
       </div>
 
       {error && (
@@ -349,6 +363,7 @@ export function NewTripWizard({
                     else {
                       await navigator.clipboard.writeText(shareText + "\n" + url);
                       setCopied(true);
+                      toast({ message: "Invite copied — ready to send!", tone: "success" });
                     }
                   } catch (err) {
                     if (!(err instanceof DOMException && err.name === "AbortError")) setError("Couldn’t share the invite. Please try again.");

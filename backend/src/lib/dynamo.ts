@@ -1670,7 +1670,74 @@ export class DynamoTripRepository implements FullRepositoryPort {
         },
       })
     );
+    // Best-effort cleanup of child comments, likes, and media records
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const children = await this.doc.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: "PK = :pk",
+          ExpressionAttributeValues: { ":pk": `THREAD#${threadId}` },
+          ProjectionExpression: "PK, SK",
+          ExclusiveStartKey: cursor,
+        })
+      );
+      await Promise.all(
+        (children.Items ?? []).map((item) =>
+          this.doc
+            .send(new DeleteCommand({ TableName: this.tableName, Key: { PK: item.PK, SK: item.SK } }))
+            .catch(() => {})
+        )
+      );
+      cursor = children.LastEvaluatedKey;
+    } while (cursor);
+    await Promise.all(
+      (existing.mediaIds ?? []).map((mediaId) =>
+        this.doc
+          .send(new DeleteCommand({ TableName: this.tableName, Key: { PK: `MEDIA#${mediaId}`, SK: "META" } }))
+          .catch(() => {})
+      )
+    );
     return true;
+  }
+
+  async isViewOnceConsumed(
+    scope: "social" | "trip",
+    targetId: string,
+    mediaId: string,
+    viewerSub: string
+  ): Promise<boolean> {
+    if (scope === "social") {
+      const res = await this.doc.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ExpressionAttributeValues: { ":pk": `ROOM#${targetId}`, ":prefix": "MSG#" },
+          Limit: 100,
+          ScanIndexForward: false,
+          ConsistentRead: true,
+        })
+      );
+      const msg = (res.Items ?? []).map((i) => i.message).find((m) => m?.mediaId === mediaId);
+      return Boolean(msg?.viewOnce && Array.isArray(msg.viewedBy) && msg.viewedBy.includes(viewerSub));
+    }
+    const [chatRes, updates] = await Promise.all([
+      this.doc.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ExpressionAttributeValues: { ":pk": `TRIP#${targetId}`, ":prefix": "CHAT#" },
+          Limit: 100,
+          ScanIndexForward: false,
+          ConsistentRead: true,
+        })
+      ),
+      this.listQuickUpdates(targetId),
+    ]);
+    const chatMsg = (chatRes.Items ?? []).map((i) => i.message as TripMessage | undefined).find((m) => m?.mediaId === mediaId);
+    if (chatMsg?.viewOnce && chatMsg.viewedBy?.includes(viewerSub)) return true;
+    const upd = updates.find((u) => u.mediaId === mediaId);
+    return Boolean(upd?.viewOnce && upd.viewedBy?.includes(viewerSub));
   }
 
   async materializeThread(thread: CommunityThread): Promise<CommunityThread> {
