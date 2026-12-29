@@ -30,6 +30,7 @@ import { ContextMenuTrigger } from "@/components/ui/ContextMenu";
 import { DropZone } from "@/components/ui/DropZone";
 import { GestureHint } from "@/components/ui/GestureHint";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useVoiceNoteRecorder } from "@/hooks/useVoiceNoteRecorder";
 import type { AuthSession } from "@/lib/auth";
 import {
   fetchTripPlanForPreview,
@@ -75,7 +76,6 @@ export function TripRoom({
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [viewOnceNext, setViewOnceNext] = useState(false);
-  const [recording, setRecording] = useState(false);
   const [offline, setOffline] = useState(false);
   const [open, setOpen] = useState(true);
 
@@ -90,8 +90,22 @@ export function TripRoom({
   const [pollOpt2, setPollOpt2] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const { recordingVoice: recording, toggleRecording: toggleVoiceNote } = useVoiceNoteRecorder({
+    busy: uploading || busy,
+    onError: (msg) => setNotice(msg),
+    onRecorded: async (file) => {
+      setUploading(true);
+      setNotice("");
+      try {
+        const uploaded = await uploadChatAttachment(session, file, file.name, file.type, "trip", id);
+        await send({ overrideText: "Voice message", mediaId: uploaded.mediaId, mediaType: "audio" });
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "Couldn’t send voice note.");
+      } finally {
+        setUploading(false);
+      }
+    },
+  });
   const tip = useRotatingChatTip(`trip_${id}`);
   const { toast } = useToast();
 
@@ -155,14 +169,6 @@ export function TripRoom({
       clearTimeout(timer);
     };
   }, [open, id, session]);
-
-  useEffect(() => {
-    return () => {
-      if (recorderRef.current && recorderRef.current.state !== "inactive") {
-        recorderRef.current.stop();
-      }
-    };
-  }, []);
 
   async function send(opts?: {
     toolPayload?: ChatToolPayload;
@@ -228,61 +234,6 @@ export function TripRoom({
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  }
-
-  async function toggleVoiceNote() {
-    if (recording) {
-      recorderRef.current?.stop();
-      setRecording(false);
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setNotice("Voice notes aren’t supported on this browser.");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-          ? "audio/mp4"
-          : "";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const resolvedMime = (mimeType || recorder.mimeType || "audio/webm").split(";")[0];
-        const blob = new Blob(chunksRef.current, { type: resolvedMime });
-        if (blob.size < 256) return;
-        setUploading(true);
-        setNotice("");
-        try {
-          const ext = resolvedMime.includes("mp4") ? "m4a" : "webm";
-          const uploaded = await uploadChatAttachment(
-            session,
-            blob,
-            `voice-${Date.now()}.${ext}`,
-            resolvedMime,
-            "trip",
-            id
-          );
-          await send({ overrideText: "Voice message", mediaId: uploaded.mediaId, mediaType: "audio" });
-        } catch (err) {
-          setNotice(err instanceof Error ? err.message : "Couldn’t send voice note.");
-        } finally {
-          setUploading(false);
-        }
-      };
-      recorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-      setNotice("Recording voice note… tap stop to send.");
-    } catch {
-      setNotice("Allow microphone access to record a voice note.");
     }
   }
 

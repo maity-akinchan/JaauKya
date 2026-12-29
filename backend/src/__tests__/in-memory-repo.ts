@@ -1,4 +1,5 @@
 import {
+  applyReactionToggle,
   type AdminAuditEntry,
   type CircleConnection,
   type CommunityComment,
@@ -560,7 +561,6 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     return clone;
   }
 
-  private readonly messages = new Map<string, TripMessage[]>();
   private readonly conversations = new Map<string, ConversationTurn[]>();
   private readonly threadHelpful = new Set<string>();
   private readonly regionPosters = new Map<string, RegionPosterOverride>();
@@ -617,17 +617,7 @@ export class InMemoryJaauKyaRepository implements FullRepositoryPort {
     const key = `${tripId}#${messageId}`;
     const msg = this.chatMessages.get(key);
     if (!msg) return null;
-    const reactions: Record<string, string[]> = {};
-    for (const [k, users] of Object.entries(msg.reactions ?? {})) reactions[k] = [...users];
-    const current = reactions[reaction] ?? [];
-    if (current.includes(userSub)) {
-      reactions[reaction] = current.filter((u) => u !== userSub);
-    } else {
-      if (reaction === "up" && reactions.down) reactions.down = reactions.down.filter((u) => u !== userSub);
-      if (reaction === "down" && reactions.up) reactions.up = reactions.up.filter((u) => u !== userSub);
-      reactions[reaction] = [...current, userSub];
-    }
-    for (const k of Object.keys(reactions)) if (!reactions[k].length) delete reactions[k];
+    const reactions = applyReactionToggle(msg.reactions, reaction, userSub);
     const updated: TripMessage & { tripId: string } = { ...msg, tripId, reactions };
     this.chatMessages.set(key, updated);
     const { tripId: _t, ...clean } = updated;

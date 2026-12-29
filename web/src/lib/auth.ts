@@ -27,6 +27,12 @@ interface DecodedJwtPayload {
   exp?: number;
 }
 
+interface AuthTokensPayload {
+  IdToken?: string;
+  AccessToken?: string;
+  RefreshToken?: string;
+}
+
 export function decodeJwtPayload(token: string): DecodedJwtPayload | null {
   try {
     const parts = token.split(".");
@@ -130,10 +136,10 @@ export function loadSession(): AuthSession | null {
       return null;
     }
     const groups = Array.isArray(parsed.groups) ? parsed.groups.map(String) : [];
-    const role: UserRole =
-      parsed.role === "admin" || parsed.role === "parent" || parsed.role === "traveler"
-        ? parsed.role
-        : deriveRoleFromGroups(groups);
+    const role = deriveRoleFromGroups(
+      groups,
+      parsed.role === "parent" || parsed.role === "traveler" ? parsed.role : "traveler"
+    );
     return {
       idToken: String(parsed.idToken),
       accessToken: String(parsed.accessToken ?? ""),
@@ -142,7 +148,7 @@ export function loadSession(): AuthSession | null {
       email: String(parsed.email ?? ""),
       name: String(parsed.name ?? "Member"),
       groups,
-      role: groups.includes("admin") ? "admin" : role === "admin" ? "traveler" : role,
+      role,
       expiresAt,
     };
   } catch {
@@ -164,12 +170,12 @@ export function clearSession(): void {
   }
 }
 
-function getIdpConfig(admin = false): { endpoint: string; clientId: string } {
+function getIdpConfig(admin = false, requireApiBase = true): { endpoint: string; clientId: string } {
   const region = process.env.NEXT_PUBLIC_AWS_REGION?.trim();
   const clientId = (admin
     ? process.env.NEXT_PUBLIC_ADMIN_COGNITO_CLIENT_ID
     : process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID)?.trim();
-  if (!clientId || !region || !process.env.NEXT_PUBLIC_API_BASE_URL?.trim()) {
+  if (!clientId || !region || (requireApiBase && !process.env.NEXT_PUBLIC_API_BASE_URL?.trim())) {
     throw new Error(CONSUMER_MESSAGES.authUnavailable);
   }
   return {
@@ -217,43 +223,62 @@ function mapAuthError(payload: Record<string, unknown>, fallback: string): strin
   return sanitizeConsumerMessage(rawMsg, fallback);
 }
 
-/**
- * Authenticates a user account with email and password.
- */
-export async function signInCognito(email: string, password: string): Promise<AuthSession> {
-  const { endpoint, clientId } = getIdpConfig();
-  const trimmedEmail = email.trim().toLowerCase();
-
+async function idpRequest(
+  target: string,
+  body: Record<string, unknown>,
+  fallbackError: string,
+  options: { admin?: boolean; requireApiBase?: boolean } = {}
+): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
+  const { endpoint, clientId } = getIdpConfig(options.admin, options.requireApiBase);
   let res: Response;
   try {
     res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-amz-json-1.1",
-        "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
+        "X-Amz-Target": target,
       },
-      body: JSON.stringify({
-        AuthFlow: "USER_PASSWORD_AUTH",
-        ClientId: clientId,
-        AuthParameters: {
-          USERNAME: trimmedEmail,
-          PASSWORD: password,
-        },
-      }),
+      body: JSON.stringify({ ClientId: clientId, ...body }),
     });
   } catch {
-    throw new Error(CONSUMER_MESSAGES.signInFailed);
+    throw new Error(fallbackError);
   }
+  return { ok: res.ok, payload: await safeParseJson(res) };
+}
 
-  const payload = await safeParseJson(res);
-  const authResult = payload.AuthenticationResult as
-    | { IdToken?: string; AccessToken?: string; RefreshToken?: string }
-    | undefined;
+function finalizeAdminSession(
+  authResult: AuthTokensPayload | undefined,
+  trimmedEmail: string
+): { session: AuthSession; needsMfa: false } {
+  if (!authResult?.IdToken) throw new Error(CONSUMER_MESSAGES.signInFailed);
+  const session = buildSessionFromTokens({
+    idToken: authResult.IdToken,
+    accessToken: String(authResult.AccessToken ?? ""),
+    refreshToken: authResult.RefreshToken,
+    emailFallback: trimmedEmail,
+  });
+  if (!session.groups.includes("admin")) throw new Error(CONSUMER_MESSAGES.adminRequired);
+  saveSession(session);
+  return { session, needsMfa: false };
+}
 
-  if (!res.ok || !authResult?.IdToken) {
+/**
+ * Authenticates a user account with email and password.
+ */
+export async function signInCognito(email: string, password: string): Promise<AuthSession> {
+  const trimmedEmail = email.trim().toLowerCase();
+  const { ok, payload } = await idpRequest(
+    "AWSCognitoIdentityProviderService.InitiateAuth",
+    {
+      AuthFlow: "USER_PASSWORD_AUTH",
+      AuthParameters: { USERNAME: trimmedEmail, PASSWORD: password },
+    },
+    CONSUMER_MESSAGES.signInFailed
+  );
+  const authResult = payload.AuthenticationResult as AuthTokensPayload | undefined;
+  if (!ok || !authResult?.IdToken) {
     throw new Error(mapAuthError(payload, CONSUMER_MESSAGES.signInFailed));
   }
-
   const session = buildSessionFromTokens({
     idToken: String(authResult.IdToken),
     accessToken: String(authResult.AccessToken ?? ""),
@@ -269,80 +294,48 @@ export async function signInAdminCognito(
   password: string,
   totpCode?: string
 ): Promise<{ session?: AuthSession; needsMfa: boolean }> {
-  const region = process.env.NEXT_PUBLIC_AWS_REGION?.trim();
-  const clientId = process.env.NEXT_PUBLIC_ADMIN_COGNITO_CLIENT_ID?.trim();
-  if (!region || !clientId) throw new Error(CONSUMER_MESSAGES.authUnavailable);
-  const endpoint = `https://cognito-idp.${region}.amazonaws.com/`;
   const trimmedEmail = email.trim().toLowerCase();
-  const headers = {
-    "Content-Type": "application/x-amz-json-1.1",
-    "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
-  };
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        AuthFlow: "USER_PASSWORD_AUTH",
-        ClientId: clientId,
-        AuthParameters: { USERNAME: trimmedEmail, PASSWORD: password },
-      }),
-    });
-  } catch {
-    throw new Error(CONSUMER_MESSAGES.signInFailed);
-  }
-  const challenge = await safeParseJson(response);
-  if (!response.ok) throw new Error(mapAuthError(challenge, CONSUMER_MESSAGES.signInFailed));
+  const { ok, payload: challenge } = await idpRequest(
+    "AWSCognitoIdentityProviderService.InitiateAuth",
+    {
+      AuthFlow: "USER_PASSWORD_AUTH",
+      AuthParameters: { USERNAME: trimmedEmail, PASSWORD: password },
+    },
+    CONSUMER_MESSAGES.signInFailed,
+    { admin: true, requireApiBase: false }
+  );
+  if (!ok) throw new Error(mapAuthError(challenge, CONSUMER_MESSAGES.signInFailed));
+
   if (challenge.ChallengeName === "SOFTWARE_TOKEN_MFA") {
     if (!totpCode?.trim()) return { needsMfa: true };
     const challengeSession = typeof challenge.Session === "string" ? challenge.Session : "";
-    let mfaResponse: Response;
-    try {
-      mfaResponse = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          ...headers,
-          "X-Amz-Target": "AWSCognitoIdentityProviderService.RespondToAuthChallenge",
+    const mfa = await idpRequest(
+      "AWSCognitoIdentityProviderService.RespondToAuthChallenge",
+      {
+        ChallengeName: "SOFTWARE_TOKEN_MFA",
+        Session: challengeSession,
+        ChallengeResponses: {
+          USERNAME: trimmedEmail,
+          SOFTWARE_TOKEN_MFA_CODE: totpCode.trim(),
         },
-        body: JSON.stringify({
-          ChallengeName: "SOFTWARE_TOKEN_MFA",
-          ClientId: clientId,
-          Session: challengeSession,
-          ChallengeResponses: { USERNAME: trimmedEmail, SOFTWARE_TOKEN_MFA_CODE: totpCode.trim() },
-        }),
-      });
-    } catch {
-      throw new Error(CONSUMER_MESSAGES.signInFailed);
-    }
-    const result = await safeParseJson(mfaResponse);
-    if (!mfaResponse.ok) throw new Error(mapAuthError(result, CONSUMER_MESSAGES.signInFailed));
-    const authResult = result.AuthenticationResult as { IdToken?: string; AccessToken?: string; RefreshToken?: string } | undefined;
-    if (!authResult?.IdToken) throw new Error(CONSUMER_MESSAGES.signInFailed);
-    const session = buildSessionFromTokens({
-      idToken: authResult.IdToken,
-      accessToken: String(authResult.AccessToken ?? ""),
-      refreshToken: authResult.RefreshToken,
-      emailFallback: trimmedEmail,
-    });
-    if (!session.groups.includes("admin")) throw new Error(CONSUMER_MESSAGES.adminRequired);
-    saveSession(session);
-    return { session, needsMfa: false };
+      },
+      CONSUMER_MESSAGES.signInFailed,
+      { admin: true, requireApiBase: false }
+    );
+    if (!mfa.ok) throw new Error(mapAuthError(mfa.payload, CONSUMER_MESSAGES.signInFailed));
+    return finalizeAdminSession(
+      mfa.payload.AuthenticationResult as AuthTokensPayload | undefined,
+      trimmedEmail
+    );
   }
+
   if (challenge.ChallengeName) {
     throw new Error("Admin sign-in requires a registered authenticator app. Contact the account operator.");
   }
-  const authResult = challenge.AuthenticationResult as { IdToken?: string; AccessToken?: string; RefreshToken?: string } | undefined;
-  if (!authResult?.IdToken) throw new Error(CONSUMER_MESSAGES.signInFailed);
-  const session = buildSessionFromTokens({
-    idToken: authResult.IdToken,
-    accessToken: String(authResult.AccessToken ?? ""),
-    refreshToken: authResult.RefreshToken,
-    emailFallback: trimmedEmail,
-  });
-  if (!session.groups.includes("admin")) throw new Error(CONSUMER_MESSAGES.adminRequired);
-  saveSession(session);
-  return { session, needsMfa: false };
+  return finalizeAdminSession(
+    challenge.AuthenticationResult as AuthTokensPayload | undefined,
+    trimmedEmail
+  );
 }
 
 /**
@@ -350,27 +343,18 @@ export async function signInAdminCognito(
  */
 export async function refreshAuthSession(current: AuthSession): Promise<AuthSession | null> {
   if (!current.refreshToken) return null;
-  const { endpoint, clientId } = getIdpConfig(isAdminSession(current));
   try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-amz-json-1.1",
-        "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
-      },
-      body: JSON.stringify({
+    const { ok, payload } = await idpRequest(
+      "AWSCognitoIdentityProviderService.InitiateAuth",
+      {
         AuthFlow: "REFRESH_TOKEN_AUTH",
-        ClientId: clientId,
-        AuthParameters: {
-          REFRESH_TOKEN: current.refreshToken,
-        },
-      }),
-    });
-    const payload = await safeParseJson(res);
-    const authResult = payload.AuthenticationResult as
-      | { IdToken?: string; AccessToken?: string }
-      | undefined;
-    if (!res.ok || !authResult?.IdToken) {
+        AuthParameters: { REFRESH_TOKEN: current.refreshToken },
+      },
+      CONSUMER_MESSAGES.signInFailed,
+      { admin: isAdminSession(current) }
+    );
+    const authResult = payload.AuthenticationResult as AuthTokensPayload | undefined;
+    if (!ok || !authResult?.IdToken) {
       clearSession();
       return null;
     }
@@ -397,37 +381,23 @@ export async function signUpCognito(input: {
   password: string;
   name: string;
 }): Promise<{ userConfirmed: boolean; deliveryHint?: string }> {
-  const { endpoint, clientId } = getIdpConfig();
   const trimmedEmail = input.email.trim().toLowerCase();
   const trimmedName = input.name.trim() || trimmedEmail.split("@")[0] || "Member";
-
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-amz-json-1.1",
-        "X-Amz-Target": "AWSCognitoIdentityProviderService.SignUp",
-      },
-      body: JSON.stringify({
-        ClientId: clientId,
-        Username: trimmedEmail,
-        Password: input.password,
-        UserAttributes: [
-          { Name: "email", Value: trimmedEmail },
-          { Name: "name", Value: trimmedName },
-        ],
-      }),
-    });
-  } catch {
-    throw new Error(CONSUMER_MESSAGES.signUpFailed);
-  }
-
-  const payload = await safeParseJson(res);
-  if (!res.ok) {
+  const { ok, payload } = await idpRequest(
+    "AWSCognitoIdentityProviderService.SignUp",
+    {
+      Username: trimmedEmail,
+      Password: input.password,
+      UserAttributes: [
+        { Name: "email", Value: trimmedEmail },
+        { Name: "name", Value: trimmedName },
+      ],
+    },
+    CONSUMER_MESSAGES.signUpFailed
+  );
+  if (!ok) {
     throw new Error(mapAuthError(payload, CONSUMER_MESSAGES.signUpFailed));
   }
-
   const delivery = payload.CodeDeliveryDetails as { Destination?: string } | undefined;
   return {
     userConfirmed: Boolean(payload.UserConfirmed),
@@ -439,29 +409,15 @@ export async function signUpCognito(input: {
  * Confirms a newly created account with the emailed verification code.
  */
 export async function confirmSignUpCognito(email: string, code: string): Promise<void> {
-  const { endpoint, clientId } = getIdpConfig();
-  const trimmedEmail = email.trim().toLowerCase();
-
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-amz-json-1.1",
-        "X-Amz-Target": "AWSCognitoIdentityProviderService.ConfirmSignUp",
-      },
-      body: JSON.stringify({
-        ClientId: clientId,
-        Username: trimmedEmail,
-        ConfirmationCode: code.trim(),
-      }),
-    });
-  } catch {
-    throw new Error(CONSUMER_MESSAGES.confirmFailed);
-  }
-
-  const payload = await safeParseJson(res);
-  if (!res.ok) {
+  const { ok, payload } = await idpRequest(
+    "AWSCognitoIdentityProviderService.ConfirmSignUp",
+    {
+      Username: email.trim().toLowerCase(),
+      ConfirmationCode: code.trim(),
+    },
+    CONSUMER_MESSAGES.confirmFailed
+  );
+  if (!ok) {
     throw new Error(mapAuthError(payload, CONSUMER_MESSAGES.confirmFailed));
   }
 }
@@ -470,26 +426,12 @@ export async function confirmSignUpCognito(email: string, code: string): Promise
  * Resends the email verification code.
  */
 export async function resendConfirmationCode(email: string): Promise<void> {
-  const { endpoint, clientId } = getIdpConfig();
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-amz-json-1.1",
-        "X-Amz-Target": "AWSCognitoIdentityProviderService.ResendConfirmationCode",
-      },
-      body: JSON.stringify({
-        ClientId: clientId,
-        Username: email.trim().toLowerCase(),
-      }),
-    });
-  } catch {
-    throw new Error(CONSUMER_MESSAGES.confirmFailed);
-  }
-
-  const payload = await safeParseJson(res);
-  if (!res.ok) {
+  const { ok, payload } = await idpRequest(
+    "AWSCognitoIdentityProviderService.ResendConfirmationCode",
+    { Username: email.trim().toLowerCase() },
+    CONSUMER_MESSAGES.confirmFailed
+  );
+  if (!ok) {
     throw new Error(mapAuthError(payload, CONSUMER_MESSAGES.confirmFailed));
   }
 }

@@ -1,8 +1,14 @@
 package com.jaaukya.app
 
-import com.jaaukya.app.network.AwsGatewayClient
-import com.jaaukya.app.network.TripChatMember
-import com.jaaukya.app.network.TripChatRoom
+import com.jaaukya.app.data.*
+import com.jaaukya.app.data.network.*
+import com.jaaukya.app.domain.*
+import com.jaaukya.app.platform.*
+import com.jaaukya.app.ui.*
+import com.jaaukya.app.ui.components.*
+import com.jaaukya.app.ui.screens.*
+import com.jaaukya.app.ui.screens.region.*
+import com.jaaukya.app.ui.screens.social.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

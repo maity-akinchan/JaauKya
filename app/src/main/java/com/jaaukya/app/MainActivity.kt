@@ -1,11 +1,19 @@
 package com.jaaukya.app
 
+import com.jaaukya.app.data.*
+import com.jaaukya.app.data.network.*
+import com.jaaukya.app.domain.*
+import com.jaaukya.app.platform.*
+import com.jaaukya.app.ui.*
+import com.jaaukya.app.ui.components.*
+import com.jaaukya.app.ui.screens.*
+import com.jaaukya.app.ui.screens.region.*
+import com.jaaukya.app.ui.screens.social.*
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.jaaukya.app.network.AwsGatewayClient
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -19,6 +19,7 @@ import {
   type Trip,
 } from "@jaaukya/shared";
 import { requireActiveAuth } from "../lib/auth.js";
+import { resolveAuthorizedTripView } from "../lib/trip-auth.js";
 import {
   defaultRepo,
   type ConversationTurn,
@@ -370,22 +371,8 @@ export function createAssistantHandler(
         }).refine((v) => !v.versionNumber || !!v.tripId));
         let trip: Trip | null = null;
         if (body.tripId) {
-          const member = await repo.getMemberGrant(body.tripId, auth.sub);
-          if (member && !body.versionNumber) {
-            trip = await repo.getTrip(body.tripId);
-          } else {
-            const grant = await repo.getParentGrant(body.tripId, auth.sub);
-            if (member?.role !== "OWNER" && (!grant || grant.revoked)) {
-              throw new HttpError(403, "ACCESS_DENIED", "Trip access denied.");
-            }
-            const version = body.versionNumber ?? grant?.latestVersion;
-            const proposal = version ? await repo.getFamilyVersion(body.tripId, version) : null;
-            if (!proposal || proposal.revoked || (member?.role !== "OWNER" && proposal.recipientSub !== auth.sub)) {
-              throw new HttpError(404, "VERSION_NOT_FOUND", "Proposal unavailable.");
-            }
-            trip = proposal.trip;
-          }
-          if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip unavailable.");
+          const resolved = await resolveAuthorizedTripView(repo, body.tripId, auth, body.versionNumber);
+          trip = resolved.trip;
         }
         const key = process.env.GEMINI_API_KEY;
         if (!key) throw new HttpError(503, "LIVE_UNAVAILABLE", "Live voice is unavailable.");
@@ -449,34 +436,21 @@ export function createAssistantHandler(
         const body = parseJsonBody(event, AskConcernRequestSchema);
 
         // Enforce strict privacy boundary: parent callers ONLY query their authorized snapshot!
-        let authorizedTrip: Trip | null = null;
-        let proposalNumber: number | undefined;
-        const memberGrant = await repo.getMemberGrant(tripId, auth.sub);
-        if (memberGrant && !body.versionNumber) {
-          authorizedTrip = await repo.getTrip(tripId);
-        } else {
-          const parentGrant = await repo.getParentGrant(tripId, auth.sub);
-          if (memberGrant?.role !== "OWNER" && (!parentGrant || parentGrant.revoked)) {
-            throw new HttpError(403, "ACCESS_DENIED", "Not authorized to query this trip.");
-          }
-          const version = body.versionNumber ?? parentGrant?.latestVersion;
-          const target = version ? await repo.getFamilyVersion(tripId, version) : null;
-          if (!target || target.revoked || (memberGrant?.role !== "OWNER" && target.recipientSub !== auth.sub)) {
-            throw new HttpError(404, "VERSION_NOT_FOUND", "No active family proposal available.");
-          }
-          authorizedTrip = target.trip;
-          proposalNumber = target.number;
-        }
-
-        if (!authorizedTrip) {
-          throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
-        }
+        const {
+          trip: authorizedTrip,
+          proposalNumber,
+          memberRole,
+        } = await resolveAuthorizedTripView(repo, tripId, auth, body.versionNumber, {
+          accessDenied: "Not authorized to query this trip.",
+          versionNotFound: "No active family proposal available.",
+          tripNotFound: "Trip not found.",
+        });
 
         await enforceUserQuota(repo, auth.sub, "assistant");
 
         // Only an explicit command in the organiser’s private assistant can
         // mutate the working draft. Model output never authorizes a write.
-        if (body.allowTripEdits && proposalNumber === undefined && memberGrant?.role === "OWNER") {
+        if (body.allowTripEdits && proposalNumber === undefined && memberRole === "OWNER") {
           const command = body.question.trim().match(
             /^(?:please\s+)?(?:set|change|update)\s+(?:the\s+)?(trip name|destination|origin|dates|backup plan|backup route|stay|hotel|return time|return service)\s+to\s+(.+)$/i
           );

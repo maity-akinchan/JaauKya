@@ -1,5 +1,14 @@
 package com.jaaukya.app
 
+import com.jaaukya.app.data.*
+import com.jaaukya.app.data.network.*
+import com.jaaukya.app.domain.*
+import com.jaaukya.app.platform.*
+import com.jaaukya.app.ui.*
+import com.jaaukya.app.ui.components.*
+import com.jaaukya.app.ui.screens.*
+import com.jaaukya.app.ui.screens.region.*
+import com.jaaukya.app.ui.screens.social.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*

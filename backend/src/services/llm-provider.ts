@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import { GoogleGenAI } from "@google/genai";
 import { moderateTextLocally } from "@jaaukya/shared";
+import { withTimeout } from "../lib/async.js";
 import { logStructured } from "../lib/http.js";
 
 export type LlmProviderName = "bedrock" | "gemini";
@@ -115,20 +116,6 @@ export interface ResilientLlmOptions {
   defaultTimeoutMs?: number;
   circuitFailureThreshold?: number;
   circuitCooldownMs?: number;
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 export class ResilientLlmService implements LlmProviderPort {

@@ -20,22 +20,26 @@ type JwtAuthorizerPayload = {
   };
 };
 
+export function getJwtClaims(
+  event: APIGatewayProxyEventV2
+): Record<string, string | number | boolean | string[]> | undefined {
+  const authorizer = (event.requestContext as unknown as { authorizer?: JwtAuthorizerPayload })
+    ?.authorizer;
+  return authorizer?.jwt?.claims;
+}
+
 /**
  * Extracts verified Cognito JWT claims injected by API Gateway HTTP API JWT Authorizer.
  * Never trusts unsigned headers in production. Admin privilege is derived strictly from
  * verified Cognito JWT `cognito:groups` containing `"admin"`.
  */
 export function extractAuth(event: APIGatewayProxyEventV2): AuthContext {
-  const authorizer = (event.requestContext as unknown as { authorizer?: JwtAuthorizerPayload })
-    ?.authorizer;
-  const claims = authorizer?.jwt?.claims;
+  const claims = getJwtClaims(event);
   if (!claims || typeof claims.sub !== "string" || !claims.sub) {
     throw new HttpError(
       401,
       "UNAUTHORIZED",
-      "Missing verified Cognito JWT claims.",
-      undefined,
-      "Please sign in to continue."
+      "Missing verified Cognito JWT claims."
     );
   }
 

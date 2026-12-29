@@ -11,6 +11,7 @@ import type { MediaRepositoryPort, ProfileRepositoryPort, TripRepositoryPort } f
 import { isVerifiedContact } from "../lib/identity.js";
 import { HttpError, jsonResponse, parseJsonBody } from "../lib/http.js";
 import { enforceUserQuota } from "../lib/quota.js";
+import { hasSafarSaathiMention, stripSafarSaathiMention } from "../lib/text.js";
 
 const create = z.object({
   kind: z.enum(["direct", "group", "invite"]),
@@ -228,8 +229,8 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
       ] }));
     }
     await deliver(message);
-    if (room.kind === "group" && /@safar\s*saathi\b/i.test(message.text)) {
-      const question = message.text.replace(/@safar\s*saathi\b/gi, "").trim();
+    if (room.kind === "group" && hasSafarSaathiMention(message.text)) {
+      const question = stripSafarSaathiMention(message.text);
       let text = "Ask me a travel planning question. To work on a saved trip, DM me and type #trip.";
       if (question && answerMention) {
         try {
@@ -246,13 +247,22 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
     }
     return jsonResponse(201, { ok: true, message });
   }
+  const findRoomMessage = async (messageId: string) => {
+    const page = await db.send(new QueryCommand({
+      TableName,
+      ConsistentRead: true,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" },
+      Limit: 100,
+      ScanIndexForward: false,
+    }));
+    const row = (page.Items ?? []).find((item) => item.message?.id === messageId);
+    if (!row) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+    return row;
+  };
   if (input.action === "react") {
     if (!joined) throw denied();
-    const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
-      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-      ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" }, Limit: 100, ScanIndexForward: false }));
-    const row = (page.Items ?? []).find((item) => item.message?.id === input.messageId);
-    if (!row) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+    const row = await findRoomMessage(input.messageId);
     const updated = {
       ...row.message,
       reactions: applyReactionToggle(row.message.reactions, input.reaction, sub),
@@ -262,11 +272,7 @@ export async function social(event: APIGatewayProxyEventV2, auth: AuthContext, r
   }
   if (input.action === "view") {
     if (!joined) throw denied();
-    const page = await db.send(new QueryCommand({ TableName, ConsistentRead: true,
-      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-      ExpressionAttributeValues: { ":pk": key(id).PK, ":prefix": "MSG#" }, Limit: 100, ScanIndexForward: false }));
-    const row = (page.Items ?? []).find((item) => item.message?.id === input.messageId);
-    if (!row) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+    const row = await findRoomMessage(input.messageId);
     const viewedBy = [...new Set([...(row.message.viewedBy ?? []), sub])];
     const updated = { ...row.message, viewedBy };
     await db.send(new PutCommand({ TableName, Item: { ...row, message: updated } }));

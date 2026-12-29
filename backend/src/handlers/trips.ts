@@ -21,15 +21,18 @@ import {
   activePlan,
 } from "@jaaukya/shared";
 import { z } from "zod";
-import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
+  type MediaRepositoryPort,
   type ProfileRepositoryPort,
   type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+import { moderateWithQuota } from "../lib/moderation-guard.js";
 import { enforceUserQuota } from "../lib/quota.js";
-import { assertModerationApproved, AwsModerationService, type ModerationPort } from "../services/moderation.js";
+import { detectScriptLanguage, hasSafarSaathiMention, stripSafarSaathiMention } from "../lib/text.js";
+import { AwsModerationService, type ModerationPort } from "../services/moderation.js";
 import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
 
 // A blank ID from a new web draft is valid only at this boundary. Keep the
@@ -93,7 +96,9 @@ const AddMemberBodySchema = z.object({
 });
 
 export function createTripsHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> = defaultRepo(),
+  repo: TripRepositoryPort &
+    Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile" | "listCircleConnections">> &
+    Partial<Pick<MediaRepositoryPort, "getMediaRecord">> = defaultRepo(),
   guide: BedrockClientPort = new AwsBedrockClient(),
   moderation: ModerationPort = new AwsModerationService(),
   enqueueDeletion: (tripId: string) => Promise<void> = async tripId => {
@@ -107,13 +112,12 @@ export function createTripsHandler(
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       if (path === "/v1/social" || path.startsWith("/v1/social/")) {
         return social(event, auth, repo, undefined, undefined, async (question) => {
-          const language = /[\u0980-\u09ff]/.test(question) ? "bn-IN"
-            : /[\u0900-\u097f]/.test(question) ? "hi-IN" : "en-IN";
+          const language = detectScriptLanguage(question);
           const emptyTrip = TripSchema.parse({ id: "group", title: "General travel planning", options: [{}], members: [] });
           try {
             const answer = await guide.askGrounded({ trip: emptyTrip, question, language });
@@ -254,7 +258,7 @@ export function createTripsHandler(
           }
         }));
         if (body.mediaId) {
-          const attachment = await (repo as { getMediaRecord?: (id: string) => Promise<{ scope: string; targetId: string; ownerSub: string; contentType: string } | null> }).getMediaRecord?.(body.mediaId);
+          const attachment = await repo.getMediaRecord?.(body.mediaId);
           const mediaTypeMatches = attachment?.contentType.startsWith(`${body.mediaType}/`);
           if (!attachment || attachment.scope !== "trip" || attachment.targetId !== tripId ||
             attachment.ownerSub !== auth.sub || !mediaTypeMatches) {
@@ -265,18 +269,18 @@ export function createTripsHandler(
         let moderationStatus: "active" | "pending" = "active";
         if (body.text) {
           try {
-            await enforceUserQuota(repo, auth.sub, "moderation");
-            const decision = await moderation.moderateContent({ text: body.text, context: "comment" });
-            assertModerationApproved(decision);
-            if (decision.status === "PENDING") moderationStatus = "pending";
+            moderationStatus = await moderateWithQuota({
+              moderation,
+              repo,
+              userSub: auth.sub,
+              text: body.text,
+              context: "comment",
+            });
+            if (moderationStatus === "pending") logStructured("WARN", "chat_saved_pending_moderation");
           } catch (error) {
             if (error instanceof HttpError) throw error;
-            if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
-              moderationStatus = "pending";
-              logStructured("WARN", "chat_saved_pending_moderation");
-            } else {
-              logStructured("WARN", "chat_moderation_llm_unavailable_deterministic_approved");
-            }
+            if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") throw error;
+            logStructured("WARN", "chat_moderation_llm_unavailable_deterministic_approved");
           }
         }
         const message = {
@@ -288,7 +292,7 @@ export function createTripsHandler(
           author: /@|^safarsaathi$/i.test(auth.name.trim()) ? "Trip member" : auth.name || "Trip member",
           moderationStatus,
         };
-        const mentionsGuide = /@safar\s*saathi\b/i.test(body.text);
+        const mentionsGuide = hasSafarSaathiMention(body.text);
         if (body.topic === "SafarSaathi" || mentionsGuide) {
           if (moderationStatus === "pending") {
             await repo.postMessage(tripId, message, auth.sub);
@@ -296,10 +300,10 @@ export function createTripsHandler(
           }
           const trip = await repo.getTrip(tripId);
           if (!trip) throw new HttpError(404, "TRIP_NOT_FOUND", "Trip not found.");
-          const cleanQuestion = body.text.replace(/@safar\s*saathi\b/gi, "").trim() || body.text;
+          const cleanQuestion = stripSafarSaathiMention(body.text) || body.text;
           // A group answer sees only this question and shared facts, never private exchanges.
           const shared = { ...trip, versions: [], checkIns: [], tasks: trip.tasks.filter(t => t.visible) };
-          const language = /[\u0980-\u09ff]/.test(cleanQuestion) ? "bn-IN" : /[\u0900-\u097f]/.test(cleanQuestion) ? "hi-IN" : "en-IN";
+          const language = detectScriptLanguage(cleanQuestion);
           let summary: string;
           try {
             await enforceUserQuota(repo, auth.sub, "trip_assistant");

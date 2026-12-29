@@ -1,5 +1,14 @@
 package com.jaaukya.app.ui
 
+import com.jaaukya.app.*
+import com.jaaukya.app.data.*
+import com.jaaukya.app.data.network.*
+import com.jaaukya.app.domain.*
+import com.jaaukya.app.platform.*
+import com.jaaukya.app.ui.components.*
+import com.jaaukya.app.ui.screens.*
+import com.jaaukya.app.ui.screens.region.*
+import com.jaaukya.app.ui.screens.social.*
 import android.annotation.SuppressLint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -25,8 +34,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.jaaukya.app.AsyncLocalOrRemoteImage
-import com.jaaukya.app.IndiaRegion
 
 fun parseHexColor(hex: String, fallback: Color = JaauKyaColors.PastelSky): Color {
     return runCatching {

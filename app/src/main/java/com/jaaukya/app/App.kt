@@ -1,5 +1,14 @@
 package com.jaaukya.app
 
+import com.jaaukya.app.data.*
+import com.jaaukya.app.data.network.*
+import com.jaaukya.app.domain.*
+import com.jaaukya.app.platform.*
+import com.jaaukya.app.ui.*
+import com.jaaukya.app.ui.components.*
+import com.jaaukya.app.ui.screens.*
+import com.jaaukya.app.ui.screens.region.*
+import com.jaaukya.app.ui.screens.social.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -29,10 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jaaukya.app.network.AwsGatewayClient
-import com.jaaukya.app.network.AwsSession
-import com.jaaukya.app.network.ConsumerApiException
-import com.jaaukya.app.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -186,7 +191,7 @@ fun JaauKya(
                         val failed = candidate.members.distinctBy { it.userSub }.mapNotNull { person ->
                             val sub = person.userSub ?: return@mapNotNull null
                             if (sub == awsSession?.sub) return@mapNotNull null
-                            val member = com.jaaukya.app.network.TripChatMember(sub, person.name)
+                            val member = com.jaaukya.app.data.network.TripChatMember(sub, person.name)
                             if (aws.changeTripAccess(created.id, member, true).isFailure) person.name else null
                         }
                         if (failed.isNotEmpty()) syncNotice = "Trip saved. Retry in chat for " + failed.joinToString()

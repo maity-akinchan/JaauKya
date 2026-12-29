@@ -2,15 +2,16 @@ import { notifyTrip } from "../services/notices.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { CreateScheduleCommand, SchedulerClient } from "@aws-sdk/client-scheduler";
-import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import { QuickUpdateRequestSchema } from "@jaaukya/shared";
-import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
+  type MediaRepositoryPort,
   type ProfileRepositoryPort,
   type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+import { AwsSnsTopicPublisher } from "../lib/sns-notifier.js";
 
 export interface SchedulerPort {
   scheduleCheckInReminder(input: {
@@ -59,31 +60,25 @@ class AwsSchedulerPort implements SchedulerPort {
 }
 
 class AwsSnsNotifier implements UpdatesNotifierPort {
-  constructor(
-    private readonly topicArn: string | undefined = process.env.SNS_TOPIC_ARN,
-    private readonly sns: SNSClient = new SNSClient({})
-  ) {}
-
-  async publishUpdate(subject: string, message: string): Promise<void> {
-    if (!this.topicArn) return;
-    await this.sns.send(
-      new PublishCommand({
-        TopicArn: this.topicArn,
-        Subject: subject.slice(0, 100),
-        Message: message,
-      })
-    );
+  private readonly publisher: AwsSnsTopicPublisher;
+  constructor(topicArn: string | undefined = process.env.SNS_TOPIC_ARN) {
+    this.publisher = new AwsSnsTopicPublisher(topicArn);
+  }
+  publishUpdate(subject: string, message: string): Promise<void> {
+    return this.publisher.publishMessage(subject, message);
   }
 }
 
 export function createUpdatesHandler(
-  repo: TripRepositoryPort & Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile">> & Partial< { getMediaRecord: (mediaId: string) => Promise<{ scope: string; targetId: string; ownerSub: string; contentType: string } | null> } > = defaultRepo(),
+  repo: TripRepositoryPort &
+    Partial<Pick<ProfileRepositoryPort, "circleStore" | "getProfile">> &
+    Partial<Pick<MediaRepositoryPort, "getMediaRecord">> = defaultRepo(),
   scheduler: SchedulerPort = new AwsSchedulerPort(),
   notifier: UpdatesNotifierPort = new AwsSnsNotifier()
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const tripId = event.pathParameters?.tripId;
       if (!tripId) throw new HttpError(404, "NOT_FOUND", "Missing tripId.");

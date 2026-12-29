@@ -3,6 +3,7 @@
 import { ALLOWED_IMAGE_MIMES, MAX_IMAGE_UPLOAD_BYTES, MAX_SOCIAL_UPLOAD_BYTES, type CircleConnection, type CommunityThread, type IndiaRegion, type Trip } from "@jaaukya/shared";
 import { Camera, Film, GripVertical, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useObjectUrl } from "@/hooks/useObjectUrl";
 import { createThread, fetchCircle, fetchTrips, uploadPhoto, uploadStoryMedia, validateImageFile } from "@/lib/api";
 import type { AuthSession } from "@/lib/auth";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
@@ -252,12 +253,7 @@ export function PhotoComposer({ session, regions, initialRegion, onClose, onPubl
 }
 
 function DraftPreview({ file }: { file: File }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    const preview = URL.createObjectURL(file);
-    setUrl(preview);
-    return () => URL.revokeObjectURL(preview);
-  }, [file]);
+  const url = useObjectUrl(file);
   if (!url) return null;
   if (file.type === "video/mp4") {
     return <div className="relative h-full w-full bg-[#141923]"><video src={url} muted playsInline className="h-full w-full object-cover" /><Film size={16} className="absolute bottom-1 left-1 text-white" /></div>;

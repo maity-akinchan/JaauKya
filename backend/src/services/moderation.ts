@@ -5,7 +5,9 @@ import {
   ModerationDecisionSchema,
   type ModerationDecision,
 } from "@jaaukya/shared";
+import { withTimeout } from "../lib/async.js";
 import { HttpError, logStructured } from "../lib/http.js";
+import { BENGALI_RE, DEVANAGARI_RE } from "../lib/text.js";
 import {
   fenceUntrustedData,
   ResilientLlmService,
@@ -47,7 +49,7 @@ export class ModerationUnavailableError extends Error {
 }
 
 function requiresHumanPiiReview(text: string): boolean {
-  return /[\u0900-\u097f\u0980-\u09ff]/u.test(text) ||
+  return DEVANAGARI_RE.test(text) || BENGALI_RE.test(text) ||
     /\b(hai|hain|hoon|hu|kya|kaise|mein|nahi|nahin|kripya|accha|acha|theek)\b/i.test(text);
 }
 
@@ -66,20 +68,6 @@ function localPiiDecision(text: string): ModerationDecision | null {
         provider: "deterministic-guard",
       }
     : null;
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 export class AwsModerationService implements ModerationPort {

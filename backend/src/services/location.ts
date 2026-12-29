@@ -11,6 +11,7 @@ import {
   type Spot,
   type SpotCategory,
 } from "@jaaukya/shared";
+import { withTimeout } from "../lib/async.js";
 import { logStructured } from "../lib/http.js";
 
 export interface LocationRoutesPort {
@@ -176,7 +177,6 @@ export class AwsLocationPlacesService implements LocationPlacesPort {
 
     const maxResults = Math.min(Math.max(input.limit ?? 8, 1), 20);
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const command = new SearchTextCommand({
         QueryText: queryText,
@@ -188,15 +188,7 @@ export class AwsLocationPlacesService implements LocationPlacesPort {
         Language: "en",
       });
 
-      const response = await Promise.race([
-        this.client.send(command),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`geo_places timed out after ${this.timeoutMs}ms`)),
-            this.timeoutMs
-          );
-        }),
-      ]);
+      const response = await withTimeout(this.client.send(command), this.timeoutMs, "geo_places");
 
       return (response.ResultItems ?? [])
         .map((item) => mapGeoPlaceItemToSpot(item, region?.code, input.category))
@@ -207,8 +199,6 @@ export class AwsLocationPlacesService implements LocationPlacesPort {
         reason: err instanceof Error ? err.message : String(err),
       });
       return [];
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   }
 }
@@ -236,22 +226,13 @@ export class AwsLocationRoutesService implements LocationRoutesPort {
           ? "Scooter"
           : "Car";
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const command = new CalculateRoutesCommand({
         Origin: [input.from.lng, input.from.lat],
         Destination: [input.to.lng, input.to.lat],
         TravelMode: travelMode,
       });
-      const response = await Promise.race([
-        this.client.send(command),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`geo_routes timed out after ${this.timeoutMs}ms`)),
-            this.timeoutMs
-          );
-        }),
-      ]);
+      const response = await withTimeout(this.client.send(command), this.timeoutMs, "geo_routes");
       const summary = response.Routes?.[0]?.Summary;
       const distanceMeters = summary?.Distance;
       const durationSeconds = summary?.Duration;
@@ -276,8 +257,6 @@ export class AwsLocationRoutesService implements LocationRoutesPort {
         reason: err instanceof Error ? err.message : String(err),
       });
       return estimateRouteLeg(input.from, input.to, input.mode);
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   }
 }

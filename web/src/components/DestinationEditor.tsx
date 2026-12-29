@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useObjectUrl } from "@/hooks/useObjectUrl";
 import { INDIA_REGIONS, SPOT_CATEGORIES, type Spot, type SpotCategory } from "@jaaukya/shared";
 import type { AuthSession } from "@/lib/auth";
 import { createAdminCuratedSpot, fetchRegionSpots, uploadPhoto, validateImageFile } from "@/lib/api";
@@ -11,13 +12,8 @@ const button = "rounded-full border border-[#CBD3D7] px-4 py-2 text-sm font-semi
 type Artwork = { id?:string; file?:File; url:string };
 
 function ArtworkPreview({item,label}:{item:Artwork;label:string}) {
-  const [url,setUrl] = useState(item.url);
-  useEffect(()=>{
-    if (!item.file) {setUrl(item.url); return;}
-    const local = URL.createObjectURL(item.file);
-    setUrl(local);
-    return ()=>URL.revokeObjectURL(local);
-  },[item]);
+  const localUrl = useObjectUrl(item.file);
+  const url = item.file ? localUrl : item.url;
   return url ? <img src={url} alt={label} className="aspect-[16/9] w-full rounded-xl object-cover" /> : <span>Preview unavailable</span>;
 }
 

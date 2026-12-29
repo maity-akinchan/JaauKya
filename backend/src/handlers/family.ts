@@ -2,7 +2,6 @@ import { notifyAccount, notifyTrip } from "../services/notices.js";
 import { isVerifiedContact } from "../lib/identity.js";
 import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import {
   computeDiff,
   TaskSchema,
@@ -13,13 +12,14 @@ import {
   PublishVersionRequestSchema,
 } from "@jaaukya/shared";
 import { z } from "zod";
-import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
   type ProfileRepositoryPort,
   type TripRepositoryPort,
 } from "../lib/dynamo.js";
 import { handleHttp, HttpError, jsonResponse, logStructured, parseJsonBody } from "../lib/http.js";
+import { AwsSnsTopicPublisher } from "../lib/sns-notifier.js";
 
 // Compare only mutually visible fields. Hiding a quote is not a price drop,
 // and withdrawing a checklist item must not echo its private text.
@@ -55,20 +55,12 @@ export interface NotificationPort {
 }
 
 class SnsNotificationPort implements NotificationPort {
-  constructor(
-    private readonly topicArn: string | undefined,
-    private readonly sns: SNSClient = new SNSClient({})
-  ) {}
-
-  async publishFamilyEvent(subject: string, message: string): Promise<void> {
-    if (!this.topicArn) return;
-    await this.sns.send(
-      new PublishCommand({
-        TopicArn: this.topicArn,
-        Subject: subject.slice(0, 100),
-        Message: message,
-      })
-    );
+  private readonly publisher: AwsSnsTopicPublisher;
+  constructor(topicArn: string | undefined) {
+    this.publisher = new AwsSnsTopicPublisher(topicArn);
+  }
+  publishFamilyEvent(subject: string, message: string): Promise<void> {
+    return this.publisher.publishMessage(subject, message);
   }
 }
 
@@ -86,7 +78,7 @@ export function createFamilyHandler(
 
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const tripId = event.pathParameters?.tripId;

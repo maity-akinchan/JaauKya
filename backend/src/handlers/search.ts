@@ -181,21 +181,20 @@ export function createSearchHandler(
           ? `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`
           : undefined;
 
-        const aiHelper =
-          aiSynthesis instanceof AwsAiSynthesisService
-            ? await aiSynthesis.synthesizePlaceReviews({
-                name: body.name,
-                city: body.city || topGeo?.city || region?.capital || "",
-                externalReviews: webRes.results,
-                locationAddress: topGeo?.address,
-              })
-            : {
-                summary:
-                  webRes.results.length > 0
-                    ? `Found ${webRes.results.length} public review links for ${body.name}.`
-                    : `Shortlisted ${body.name}. Add your quote or review link for the group.`,
-                usedAi: false,
-              };
+        const aiHelper = aiSynthesis.synthesizePlaceReviews
+          ? await aiSynthesis.synthesizePlaceReviews({
+              name: body.name,
+              city: body.city || topGeo?.city || region?.capital || "",
+              externalReviews: webRes.results,
+              locationAddress: topGeo?.address,
+            })
+          : {
+              summary:
+                webRes.results.length > 0
+                  ? `Found ${webRes.results.length} public review links for ${body.name}.`
+                  : `Shortlisted ${body.name}. Add your quote or review link for the group.`,
+              usedAi: false,
+            };
 
         const payload: EnrichPlaceResponse = {
           name: body.name,

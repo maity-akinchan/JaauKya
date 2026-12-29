@@ -37,8 +37,16 @@ export interface SynthesisResult {
   usedAi: boolean;
 }
 
+export interface PlaceReviewsSynthesisInput {
+  name: string;
+  city: string;
+  externalReviews: ExternalSearchResult[];
+  locationAddress?: string;
+}
+
 export interface AiSynthesisPort {
   synthesizePlacesAndEvents(input: SynthesisInput): Promise<SynthesisResult>;
+  synthesizePlaceReviews?(input: PlaceReviewsSynthesisInput): Promise<{ summary: string; usedAi: boolean }>;
 }
 
 const DEFAULT_TIMEOUT_MS = 4500;

@@ -30,14 +30,8 @@ import {
   uploadPhoto,
   validateImageFile,
 } from "@/lib/api";
+import { LANGUAGE_LABELS } from "@/lib/languages";
 import { CONSUMER_MESSAGES, toConsumerErrorMessage } from "@/lib/errors";
-
-const LANGUAGE_LABELS: Record<PreferredLanguage, string> = {
-  "en-IN": "English (India)",
-  "hi-IN": "हिन्दी (Hindi)",
-  "bn-IN": "বাংলা (Bengali)",
-  hinglish: "Hinglish",
-};
 
 function ProfilePageContent({
   session,

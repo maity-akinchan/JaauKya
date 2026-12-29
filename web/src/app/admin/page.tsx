@@ -72,6 +72,16 @@ function AdminPortalInner({
   const [actionReason, setActionReason] = useState("");
   const [busyId, setBusyId] = useState("");
 
+  const loadUsers = useCallback(async () => {
+    try {
+      const usr = await fetchAdminUsers(session, { role: roleFilter, q: userSearch });
+      setUsers(usr.users);
+      setUsersNextCursor(usr.nextCursor);
+    } catch (err) {
+      setError(toConsumerErrorMessage(err, CONSUMER_MESSAGES.fetchFailed));
+    }
+  }, [session, roleFilter, userSearch]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -98,7 +108,9 @@ function AdminPortalInner({
     } finally {
       setLoading(false);
     }
-  }, [session, roleFilter, userSearch]);
+    // Initial full load should not re-run all 4 endpoints on every search keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
 
   const loadMoreUsers = useCallback(async () => {
     if (!usersNextCursor) return;
@@ -140,6 +152,10 @@ function AdminPortalInner({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    void loadUsers();
+  }, [loadUsers]);
 
   function requireReason(defaultFallback: string): string {
     const trimmed = actionReason.trim();

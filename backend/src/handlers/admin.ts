@@ -2,12 +2,12 @@ import crypto from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { presentThread, threadModerationText } from "../services/gallery.js";
 import {
-  AdminAddUserToGroupCommand,
   AdminDisableUserCommand,
   AdminEnableUserCommand,
-  AdminRemoveUserFromGroupCommand,
   CognitoIdentityProviderClient,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { syncCognitoRoleGroup } from "../lib/cognito-groups.js";
+import { parseLimitParam } from "../lib/pagination.js";
 import {
   AdminCurateSpotRequestSchema,
   AdminModerateContentRequestSchema,
@@ -36,11 +36,8 @@ import {
   logStructured,
   parseJsonBody,
 } from "../lib/http.js";
-import {
-  assertModerationApproved,
-  AwsModerationService,
-  type ModerationPort,
-} from "../services/moderation.js";
+import { moderateWithQuota } from "../lib/moderation-guard.js";
+import { AwsModerationService, type ModerationPort } from "../services/moderation.js";
 import { enforceUserQuota } from "../lib/quota.js";
 
 export interface AdminCognitoPort {
@@ -60,27 +57,13 @@ export class AwsAdminCognitoService implements AdminCognitoPort {
 
   async setUserRoleGroup(input: { username: string; role: UserRole }): Promise<void> {
     if (!this.userPoolId.trim() || !input.username.trim()) return;
-    await this.client.send(
-      new AdminAddUserToGroupCommand({
-        UserPoolId: this.userPoolId,
-        Username: input.username,
-        GroupName: input.role,
-      })
+    await syncCognitoRoleGroup(
+      this.client,
+      this.userPoolId,
+      input.username,
+      input.role,
+      ALL_COGNITO_ROLE_GROUPS
     );
-    for (const other of ALL_COGNITO_ROLE_GROUPS) {
-      if (other === input.role) continue;
-      await this.client
-        .send(
-          new AdminRemoveUserFromGroupCommand({
-            UserPoolId: this.userPoolId,
-            Username: input.username,
-            GroupName: other,
-          })
-        )
-        .catch(() => {
-          // Ignore if user was not a member of the group
-        });
-    }
   }
 
   async setAccountEnabled(input: { username: string; enabled: boolean }): Promise<void> {
@@ -224,8 +207,7 @@ export function createAdminHandler(
         const statusFilter = event.queryStringParameters?.status?.trim();
         const q = event.queryStringParameters?.q?.trim().toLowerCase() ?? "";
 
-        const requestedLimit = Number(event.queryStringParameters?.limit ?? 100);
-        const limit = Number.isSafeInteger(requestedLimit) ? Math.min(Math.max(1, requestedLimit), 200) : 100;
+        const limit = parseLimitParam(event.queryStringParameters?.limit, 100, 200);
         const page = repo.listProfilesPage
           ? await repo.listProfilesPage(event.queryStringParameters?.cursor, limit)
           : { profiles: await repo.listAllProfiles() };
@@ -321,8 +303,7 @@ export function createAdminHandler(
 
       // GET /v1/admin/moderation
       if (method === "GET" && path === "/v1/admin/moderation") {
-        const reportLimitRaw = Number(event.queryStringParameters?.limit ?? 100);
-        const reportLimit = Number.isSafeInteger(reportLimitRaw) ? Math.min(Math.max(1, reportLimitRaw), 200) : 100;
+        const reportLimit = parseLimitParam(event.queryStringParameters?.limit, 100, 200);
         const [reportPage, storedSpots, storedThreads, pendingMessages, pendingComments] = await Promise.all([
           repo.listContentReportsPage
             ? repo.listContentReportsPage(event.queryStringParameters?.cursor, reportLimit)
@@ -448,22 +429,17 @@ export function createAdminHandler(
           } else {
             throw new HttpError(400, "INVALID_TARGET_TYPE", "Retry is available for pending content.");
           }
-          try {
-            await enforceUserQuota(repo, auth.sub, "moderation");
-            const decision = await moderation.moderateContent({
-              text,
-              context: targetTypeParam === "spot" ? "spot" : targetTypeParam === "thread" ? "thread" : "comment",
-            });
-            const status: Exclude<ContentStatus, "flagged"> = decision.status === "PENDING"
-              ? "pending"
-              : decision.status === "APPROVED" ? "active" : "hidden";
+          const applyRetryStatus = async (status: Exclude<ContentStatus, "flagged">) => {
             if (targetTypeParam === "spot") await repo.updateSpotModerationStatus(targetIdParam, status);
             else if (targetTypeParam === "thread") await repo.updateThreadModerationStatus(targetIdParam, status);
             else if (targetTypeParam === "comment") {
               const separator = targetIdParam.indexOf("~");
-              await repo.updateCommentModerationStatus?.(targetIdParam.slice(0, separator), targetIdParam.slice(separator + 1), status);
-            }
-            else {
+              await repo.updateCommentModerationStatus?.(
+                targetIdParam.slice(0, separator),
+                targetIdParam.slice(separator + 1),
+                status
+              );
+            } else {
               if (!repo.updateChatMessageModerationStatus) {
                 throw new HttpError(501, "CHAT_MODERATION_UNAVAILABLE", "Chat moderation updates are unavailable.");
               }
@@ -474,27 +450,22 @@ export function createAdminHandler(
                 status
               );
             }
+          };
+          try {
+            await enforceUserQuota(repo, auth.sub, "moderation");
+            const decision = await moderation.moderateContent({
+              text,
+              context: targetTypeParam === "spot" ? "spot" : targetTypeParam === "thread" ? "thread" : "comment",
+            });
+            const status: Exclude<ContentStatus, "flagged"> = decision.status === "PENDING"
+              ? "pending"
+              : decision.status === "APPROVED" ? "active" : "hidden";
+            await applyRetryStatus(status);
             const audit = await recordAudit(repo, auth, "CONTENT_RETRIED", targetTypeParam, targetIdParam, body.reason);
             return jsonResponse(200, { status, audit });
           } catch (error) {
             if (error instanceof HttpError) throw error;
-            if (targetTypeParam === "spot") await repo.updateSpotModerationStatus(targetIdParam, "pending");
-            else if (targetTypeParam === "thread") await repo.updateThreadModerationStatus(targetIdParam, "pending");
-            else if (targetTypeParam === "comment") {
-              const separator = targetIdParam.indexOf("~");
-              await repo.updateCommentModerationStatus?.(targetIdParam.slice(0, separator), targetIdParam.slice(separator + 1), "pending");
-            }
-            else {
-              if (!repo.updateChatMessageModerationStatus) {
-                throw new HttpError(501, "CHAT_MODERATION_UNAVAILABLE", "Chat moderation updates are unavailable.");
-              }
-              const separator = targetIdParam.indexOf("~");
-              await repo.updateChatMessageModerationStatus(
-                targetIdParam.slice(0, separator),
-                targetIdParam.slice(separator + 1),
-                "pending"
-              );
-            }
+            await applyRetryStatus("pending");
             return jsonResponse(202, { status: "pending", retryRequired: true });
           }
         }
@@ -595,20 +566,17 @@ export function createAdminHandler(
             throw new HttpError(403, "ARTWORK_REQUIRED", "Only catalogue artwork for this region can be attached.");
           }
         }
-        let moderationStatus: "active" | "pending" = "active";
-        try {
-          await enforceUserQuota(repo, auth.sub, "moderation");
-          const decision = await moderation.moderateContent({
-            text: [body.name, body.city, body.address, body.summary, body.tags.join(" ")].join("\n"),
-            context: "spot",
-          });
-          assertModerationApproved(decision);
-          if (decision.status === "PENDING") moderationStatus = "pending";
-        } catch (error) {
+        const moderationStatus = await moderateWithQuota({
+          moderation,
+          repo,
+          userSub: auth.sub,
+          text: [body.name, body.city, body.address, body.summary, body.tags.join(" ")].join("\n"),
+          context: "spot",
+        }).catch((error) => {
           if (error instanceof HttpError) throw error;
-          moderationStatus = "pending";
           logStructured("WARN", "curated_spot_saved_pending_moderation");
-        }
+          return "pending" as const;
+        });
 
         const spot: Spot = {
           id: current?.id ?? "spot-curated-" + crypto.randomUUID(),
@@ -684,8 +652,7 @@ export function createAdminHandler(
 
       // GET /v1/admin/audit
       if (method === "GET" && path === "/v1/admin/audit") {
-        const rawLimit = Number(event.queryStringParameters?.limit ?? 100);
-        const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, Math.floor(rawLimit)), 200) : 100;
+        const limit = parseLimitParam(event.queryStringParameters?.limit, 100, 200);
         const page = repo.listAdminAuditsPage
           ? await repo.listAdminAuditsPage(event.queryStringParameters?.cursor, limit)
           : { audits: await repo.listAdminAudits(limit) };

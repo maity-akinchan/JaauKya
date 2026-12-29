@@ -1,5 +1,14 @@
 package com.jaaukya.app
 
+import com.jaaukya.app.data.*
+import com.jaaukya.app.data.network.*
+import com.jaaukya.app.domain.*
+import com.jaaukya.app.platform.*
+import com.jaaukya.app.ui.*
+import com.jaaukya.app.ui.components.*
+import com.jaaukya.app.ui.screens.*
+import com.jaaukya.app.ui.screens.region.*
+import com.jaaukya.app.ui.screens.social.*
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,8 +17,6 @@ import android.provider.ContactsContract
 import android.util.Base64
 import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
-import com.jaaukya.app.network.AwsGatewayClient
-import com.jaaukya.app.network.ConsumerApiException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
@@ -59,7 +66,7 @@ class V2FeaturesTest {
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
         val client = AwsGatewayClient(context, "https://api.jaaukya.test", "test", httpClient = mockHttp)
-        client.saveSession(com.jaaukya.app.network.AwsSession("jwt", "access", email = "test@example.org", name = "Test"))
+        client.saveSession(com.jaaukya.app.data.network.AwsSession("jwt", "access", email = "test@example.org", name = "Test"))
         try {
             assertTrue(client.publishFamilyVersion(trip, contact.copy(contactSub = null), "", "", false, false).isFailure)
             assertTrue(client.publishFamilyVersion(trip.copy(revision = 0), contact, "", "", false, false).isFailure)

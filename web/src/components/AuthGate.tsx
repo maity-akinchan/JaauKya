@@ -9,6 +9,7 @@ import {
   type SelfAssignableRole,
   type UserProfile,
 } from "@jaaukya/shared";
+import { LANGUAGE_LABELS } from "@/lib/languages";
 import {
   AlertTriangle,
   Eye,
@@ -48,13 +49,6 @@ interface AuthGateProps {
 }
 
 type AuthTab = "signin" | "signup" | "confirm";
-
-const LANGUAGE_LABELS: Record<PreferredLanguage, string> = {
-  "en-IN": "English",
-  "hi-IN": "हिन्दी",
-  "bn-IN": "বাংলা",
-  hinglish: "Hinglish",
-};
 
 /**
  * Enforces strict zero-bypass security across every route:

@@ -39,13 +39,9 @@ import {
   validateMediaIds,
   type MediaStoragePort,
 } from "../services/media.js";
-import {
-  assertModerationApproved,
-  AwsModerationService,
-  type ModerationPort,
-} from "../services/moderation.js";
+import { moderateWithQuota } from "../lib/moderation-guard.js";
+import { AwsModerationService, type ModerationPort } from "../services/moderation.js";
 import { galleryAccess, galleryMetadata, presentThread, threadModerationText } from "../services/gallery.js";
-import { enforceUserQuota } from "../lib/quota.js";
 
 export type CommunityHandlerRepo = CommunityRepositoryPort &
   Partial<Pick<TripRepositoryPort, "consumeUserQuota" | "getMemberGrant" | "getTrip">> &
@@ -232,21 +228,20 @@ export function createCommunityHandler(
         const moderationText = threadModerationText({ ...body, ...metadata });
         let moderationStatus: "active" | "pending" = "active";
         try {
-          await enforceUserQuota(repo, auth.sub, "moderation");
-          const decision = await moderation.moderateContent({
+          moderationStatus = await moderateWithQuota({
+            moderation,
+            repo,
+            userSub: auth.sub,
             text: moderationText,
             context: "thread",
           });
-          assertModerationApproved(decision);
-          if (decision.status === "PENDING") moderationStatus = "pending";
+          if (moderationStatus === "pending") {
+            logStructured("WARN", "content_saved_pending_moderation", { contentType: "thread" });
+          }
         } catch (error) {
           if (error instanceof HttpError) throw error;
-          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
-            moderationStatus = "pending";
-            logStructured("WARN", "content_saved_pending_moderation", { contentType: "thread" });
-          } else {
-            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "thread" });
-          }
+          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") throw error;
+          logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "thread" });
         }
 
         const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo, "thread");
@@ -321,12 +316,14 @@ export function createCommunityHandler(
         };
         if (body.title !== undefined || body.body !== undefined || body.spotName !== undefined) {
           try {
-            await enforceUserQuota(repo, auth.sub, "moderation");
-            const decision = await moderation.moderateContent({
+            const status = await moderateWithQuota({
+              moderation,
+              repo,
+              userSub: auth.sub,
               text: threadModerationText(updated),
               context: "thread",
             });
-            assertModerationApproved(decision);
+            if (status === "pending") updated.moderationStatus = "pending";
           } catch (error) {
             if (error instanceof HttpError) throw error;
             if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
@@ -382,18 +379,20 @@ export function createCommunityHandler(
         const body = parseJsonBody(event, CreateCommentRequestSchema);
         let moderationStatus: "active" | "pending" = "active";
         try {
-          await enforceUserQuota(repo, auth.sub, "moderation");
-          const decision = await moderation.moderateContent({ text: body.body, context: "comment" });
-          assertModerationApproved(decision);
-          if (decision.status === "PENDING") moderationStatus = "pending";
+          moderationStatus = await moderateWithQuota({
+            moderation,
+            repo,
+            userSub: auth.sub,
+            text: body.body,
+            context: "comment",
+          });
+          if (moderationStatus === "pending") {
+            logStructured("WARN", "content_saved_pending_moderation", { contentType: "comment" });
+          }
         } catch (error) {
           if (error instanceof HttpError) throw error;
-          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
-            moderationStatus = "pending";
-            logStructured("WARN", "content_saved_pending_moderation", { contentType: "comment" });
-          } else {
-            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "comment" });
-          }
+          if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") throw error;
+          logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "comment" });
         }
 
         const comment: CommunityComment = {

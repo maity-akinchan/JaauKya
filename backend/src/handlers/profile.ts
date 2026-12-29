@@ -4,14 +4,13 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import {
-  AdminAddUserToGroupCommand,
-  AdminRemoveUserFromGroupCommand,
   CognitoIdentityProviderClient,
   GetUserCommand,
   UpdateUserAttributesCommand,
   VerifyUserAttributeCommand,
   GetUserAttributeVerificationCodeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { syncCognitoRoleGroup } from "../lib/cognito-groups.js";
 import {
   CircleRelationSchema,
   CreateCircleConnectionRequestSchema,
@@ -24,7 +23,7 @@ import {
   type UserRole,
 } from "@jaaukya/shared";
 import { isVerifiedContact, verifiedIdentityEmail, type DirectoryProfile } from "../lib/identity.js";
-import { requireActiveAuth } from "../lib/auth.js";
+import { getJwtClaims, requireActiveAuth } from "../lib/auth.js";
 import { enforceUserQuota } from "../lib/quota.js";
 import { defaultRepo, type MediaRepositoryPort, type ProfileRepositoryPort, type TripRepositoryPort } from "../lib/dynamo.js";
 import { AwsMediaStorageService, hydrateAvatarUrl, validateMediaIds, type MediaStoragePort } from "../services/media.js";
@@ -58,27 +57,11 @@ export class AwsCognitoGroupSyncService implements CognitoGroupSyncPort {
       return;
     }
     const targetGroup: SelfAssignableRole = input.role;
-    const otherGroup: SelfAssignableRole = input.role === "traveler" ? "parent" : "traveler";
-
     try {
-      await this.client.send(
-        new AdminAddUserToGroupCommand({
-          UserPoolId: this.userPoolId,
-          Username: input.username,
-          GroupName: targetGroup,
-        })
-      );
-      await this.client
-        .send(
-          new AdminRemoveUserFromGroupCommand({
-            UserPoolId: this.userPoolId,
-            Username: input.username,
-            GroupName: otherGroup,
-          })
-        )
-        .catch(() => {
-          // Ignore if user was not in the opposite group
-        });
+      await syncCognitoRoleGroup(this.client, this.userPoolId, input.username, targetGroup, [
+        "traveler",
+        "parent",
+      ]);
     } catch (err) {
       logStructured("WARN", "cognito_group_sync_failed", {
         username: input.username,
@@ -90,12 +73,7 @@ export class AwsCognitoGroupSyncService implements CognitoGroupSyncPort {
 }
 
 function extractCognitoUsername(event: APIGatewayProxyEventV2, fallbackSub: string): string {
-  const authorizer = (
-    event.requestContext as unknown as {
-      authorizer?: { jwt?: { claims?: Record<string, unknown> } };
-    }
-  )?.authorizer;
-  const raw = authorizer?.jwt?.claims?.["cognito:username"];
+  const raw = getJwtClaims(event)?.["cognito:username"];
   return typeof raw === "string" && raw.trim() ? raw.trim() : fallbackSub;
 }
 

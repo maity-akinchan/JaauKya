@@ -12,7 +12,7 @@ import {
   type SpotCategory,
 } from "@jaaukya/shared";
 import { z } from "zod";
-import { extractAuth, resolveEffectiveRoles } from "../lib/auth.js";
+import { requireActiveAuth } from "../lib/auth.js";
 import {
   defaultRepo,
   type CommunityRepositoryPort,
@@ -35,6 +35,7 @@ import {
   validateMediaIds,
   type MediaStoragePort,
 } from "../services/media.js";
+import { moderateWithQuota } from "../lib/moderation-guard.js";
 import {
   assertModerationApproved,
   AwsModerationService,
@@ -71,7 +72,7 @@ export function createSpotsHandler(
 ) {
   return async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> =>
     handleHttp(event, async () => {
-      const auth = await resolveEffectiveRoles(extractAuth(event), repo);
+      const auth = await requireActiveAuth(event, repo);
       const method = event.requestContext.http.method.toUpperCase();
       const path = event.rawPath;
       const regionCodeParam = event.pathParameters?.regionCode;
@@ -206,18 +207,22 @@ export function createSpotsHandler(
           .join("\n");
         let moderationStatus: "active" | "pending" = "active";
         try {
-          await enforceUserQuota(repo, auth.sub, "moderation");
-          const decision = await moderation.moderateContent({ text: moderationText, context: "spot" });
-          assertModerationApproved(decision);
-          if (decision.status === "PENDING") moderationStatus = "pending";
+          moderationStatus = await moderateWithQuota({
+            moderation,
+            repo,
+            userSub: auth.sub,
+            text: moderationText,
+            context: "spot",
+          });
+          if (moderationStatus === "pending") {
+            logStructured("WARN", "content_saved_pending_moderation", { contentType: "spot" });
+          }
         } catch (error) {
           if (error instanceof HttpError) throw error;
           if (process.env.MODERATION_FALLBACK_MODE !== "allow_deterministic") {
-            moderationStatus = "pending";
-            logStructured("WARN", "content_saved_pending_moderation", { contentType: "spot" });
-          } else {
-            logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "spot" });
+            throw error;
           }
+          logStructured("WARN", "moderation_llm_unavailable_deterministic_approved", { contentType: "spot" });
         }
 
         const validMediaIds = await validateMediaIds(body.mediaIds, auth.sub, repo, "spot");
